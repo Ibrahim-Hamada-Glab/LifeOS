@@ -903,6 +903,9 @@ export function BlockEditor({
               <Fragment key={block.id}>
                 <div
                   data-block-id={block.id}
+                  onKeyDown={(event) => {
+                    if (isSlashOpen && event.key === "Escape") setSlash(null);
+                  }}
                   className="group relative flex items-start gap-1.5 rounded-lg px-1 py-0.5 hover:bg-bg/40"
                 >
                   {/* Block Gutter Controls */}
@@ -963,10 +966,17 @@ export function BlockEditor({
                     ) : block.type === "table" ? (
                       <TableBlock
                         table={block.table ?? createTable()}
-                        onChange={(table) => updateBlock(block.id, { table })}
+                        onChange={(table) => {
+                          if (isSlashOpen) setSlash(null);
+                          updateBlock(block.id, { table });
+                        }}
                         onLeave={(delta) => focusNeighbor(index, delta)}
                         onExitBelow={() => insertBlockAfter(index)}
-                        onFocus={() => setActiveBlockId(block.id)}
+                        onFocus={() => {
+                          // Keys pressed in a cell belong to the table, so the block menu cannot stay open
+                          if (isSlashOpen) setSlash(null);
+                          setActiveBlockId(block.id);
+                        }}
                         onBlur={onBlur}
                         blockRef={(el) => {
                           if (el) blockRefs.current.set(block.id, el);
