@@ -1,0 +1,421 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T18:39:42+00:00",
+  "title": "Design System: LifeOS",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal Indigo",
+        "canonical": "#6366f1",
+        "tonalRamp": [
+          "oklch(15% 0.082 277)",
+          "oklch(27% 0.143 277)",
+          "oklch(38% 0.184 277)",
+          "oklch(50% 0.204 277)",
+          "oklch(61% 0.204 277)",
+          "oklch(73% 0.163 277)",
+          "oklch(84% 0.102 277)",
+          "oklch(95% 0.041 277)"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Pressed Indigo",
+        "canonical": "#4f46e5",
+        "tonalRamp": [
+          "oklch(15% 0.092 277)",
+          "oklch(27% 0.161 277)",
+          "oklch(38% 0.207 277)",
+          "oklch(50% 0.230 277)",
+          "oklch(61% 0.230 277)",
+          "oklch(73% 0.184 277)",
+          "oklch(84% 0.115 277)",
+          "oklch(95% 0.046 277)"
+        ]
+      },
+      "accent-fg": {
+        "role": "primary",
+        "displayName": "Readable Indigo",
+        "canonical": "#4f46e5",
+        "tonalRamp": [
+          "oklch(15% 0.092 277)",
+          "oklch(27% 0.161 277)",
+          "oklch(38% 0.207 277)",
+          "oklch(50% 0.230 277)",
+          "oklch(61% 0.230 277)",
+          "oklch(73% 0.184 277)",
+          "oklch(84% 0.115 277)",
+          "oklch(95% 0.046 277)"
+        ]
+      },
+      "accent-fg-dark": {
+        "role": "primary",
+        "displayName": "Readable Indigo (dark theme)",
+        "canonical": "#a5b4fc",
+        "tonalRamp": [
+          "oklch(15% 0.042 275)",
+          "oklch(27% 0.073 275)",
+          "oklch(38% 0.094 275)",
+          "oklch(50% 0.104 275)",
+          "oklch(61% 0.104 275)",
+          "oklch(73% 0.083 275)",
+          "oklch(84% 0.052 275)",
+          "oklch(95% 0.021 275)"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Desk",
+        "canonical": "#f8fafc",
+        "tonalRamp": [
+          "oklch(15% 0.001 248)",
+          "oklch(27% 0.002 248)",
+          "oklch(38% 0.003 248)",
+          "oklch(50% 0.003 248)",
+          "oklch(61% 0.003 248)",
+          "oklch(73% 0.003 248)",
+          "oklch(84% 0.002 248)",
+          "oklch(95% 0.001 248)"
+        ]
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "Desk (dark theme)",
+        "canonical": "#0b0d14",
+        "tonalRamp": [
+          "oklch(15% 0.006 272)",
+          "oklch(27% 0.011 272)",
+          "oklch(38% 0.014 272)",
+          "oklch(50% 0.015 272)",
+          "oklch(61% 0.015 272)",
+          "oklch(73% 0.012 272)",
+          "oklch(84% 0.008 272)",
+          "oklch(95% 0.003 272)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(27% 0.000 90)",
+          "oklch(38% 0.000 90)",
+          "oklch(50% 0.000 90)",
+          "oklch(61% 0.000 90)",
+          "oklch(73% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Panel (dark theme)",
+        "canonical": "#121521",
+        "tonalRamp": [
+          "oklch(15% 0.010 273)",
+          "oklch(27% 0.017 273)",
+          "oklch(38% 0.022 273)",
+          "oklch(50% 0.025 273)",
+          "oklch(61% 0.025 273)",
+          "oklch(73% 0.020 273)",
+          "oklch(84% 0.012 273)",
+          "oklch(95% 0.005 273)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e2e8f0",
+        "tonalRamp": [
+          "oklch(15% 0.005 256)",
+          "oklch(27% 0.009 256)",
+          "oklch(38% 0.011 256)",
+          "oklch(50% 0.013 256)",
+          "oklch(61% 0.013 256)",
+          "oklch(73% 0.010 256)",
+          "oklch(84% 0.006 256)",
+          "oklch(95% 0.003 256)"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark theme)",
+        "canonical": "#1f2436",
+        "tonalRamp": [
+          "oklch(15% 0.014 272)",
+          "oklch(27% 0.024 272)",
+          "oklch(38% 0.031 272)",
+          "oklch(50% 0.035 272)",
+          "oklch(61% 0.035 272)",
+          "oklch(73% 0.028 272)",
+          "oklch(84% 0.017 272)",
+          "oklch(95% 0.007 272)"
+        ]
+      },
+      "fg": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#0f172a",
+        "tonalRamp": [
+          "oklch(15% 0.016 266)",
+          "oklch(27% 0.028 266)",
+          "oklch(38% 0.036 266)",
+          "oklch(50% 0.040 266)",
+          "oklch(61% 0.040 266)",
+          "oklch(73% 0.032 266)",
+          "oklch(84% 0.020 266)",
+          "oklch(95% 0.008 266)"
+        ]
+      },
+      "fg-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark theme)",
+        "canonical": "#e6e9f2",
+        "tonalRamp": [
+          "oklch(15% 0.005 271)",
+          "oklch(27% 0.009 271)",
+          "oklch(38% 0.011 271)",
+          "oklch(50% 0.013 271)",
+          "oklch(61% 0.013 271)",
+          "oklch(73% 0.010 271)",
+          "oklch(84% 0.006 271)",
+          "oklch(95% 0.003 271)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Quiet Ink",
+        "canonical": "#526077",
+        "tonalRamp": [
+          "oklch(15% 0.016 260)",
+          "oklch(27% 0.029 260)",
+          "oklch(38% 0.037 260)",
+          "oklch(50% 0.041 260)",
+          "oklch(61% 0.041 260)",
+          "oklch(73% 0.033 260)",
+          "oklch(84% 0.020 260)",
+          "oklch(95% 0.008 260)"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Quiet Ink (dark theme)",
+        "canonical": "#98a2b8",
+        "tonalRamp": [
+          "oklch(15% 0.014 266)",
+          "oklch(27% 0.024 266)",
+          "oklch(38% 0.031 266)",
+          "oklch(50% 0.034 266)",
+          "oklch(61% 0.034 266)",
+          "oklch(73% 0.027 266)",
+          "oklch(84% 0.017 266)",
+          "oklch(95% 0.007 266)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Dashboard greeting and note title."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles and headline numbers."
+      },
+      "subhead": {
+        "displayName": "Subhead",
+        "purpose": "Headings inside a detail view."
+      },
+      "dialog-title": {
+        "displayName": "Dialog title",
+        "purpose": "Dialogs and empty states."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Content, buttons, inputs and navigation."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Metadata, counts and compact controls."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Tags and dense metadata."
+      }
+    },
+    "shadows": [
+      {
+        "name": "notice",
+        "value": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
+        "purpose": "short messages above the page."
+      },
+      {
+        "name": "menu",
+        "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+        "purpose": "menus and popovers."
+      },
+      {
+        "name": "dialog",
+        "value": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+        "purpose": "dialogs, the chat slide-over and a card being dragged."
+      }
+    ],
+    "motion": [
+      {
+        "name": "theme-switch",
+        "value": "200ms",
+        "purpose": "Color fade when the theme changes."
+      },
+      {
+        "name": "slide",
+        "value": "200ms ease-out",
+        "purpose": "Drawer and chat slide-over."
+      },
+      {
+        "name": "progress",
+        "value": "300ms",
+        "purpose": "Progress bar width."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action in a view or dialog.",
+      "html": "<button class=\"ds-primary\">Save task</button>",
+      "css": ".ds-primary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: #6366f1; color: #fff; border: 0; } .ds-primary:hover { background: #4f46e5; } .ds-primary:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; } .ds-primary:active { background: #4f46e5; } .ds-primary:disabled { opacity: .6; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Cancel and other lower-priority actions.",
+      "html": "<button class=\"ds-secondary\">Cancel</button>",
+      "css": ".ds-secondary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); } .ds-secondary:hover { border-color: #6366f1; } .ds-secondary:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; } .ds-secondary:active { border-color: #6366f1; } .ds-secondary:disabled { opacity: .6; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Single-line text field.",
+      "html": "<input class=\"ds-input\" aria-label=\"Task title\" placeholder=\"Add a task\">",
+      "css": ".ds-input { box-sizing: border-box; height: 40px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 14px; font-family: Inter, system-ui, sans-serif; } .ds-input::placeholder { color: var(--muted); } .ds-input:hover { border-color: #6366f1; } .ds-input:focus-visible { border-color: #6366f1; outline: 2px solid #6366f1; outline-offset: 2px; }"
+    },
+    {
+      "name": "Navigation Item",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sidebar rows; the first shows the current page.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" href=\"#\" aria-current=\"page\">Dashboard</a><a class=\"ds-nav-item\" href=\"#\">Notes</a></nav>",
+      "css": ".ds-nav { display: grid; gap: 4px; width: 220px; } .ds-nav-item { display: flex; align-items: center; height: 40px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 14px; font-weight: 500; text-decoration: none; font-family: Inter, system-ui, sans-serif; } .ds-nav-item:hover, .ds-nav-item:active { background: rgb(99 102 241 / .1); color: var(--fg); } .ds-nav-item[aria-current] { background: rgb(99 102 241 / .15); color: var(--accent-fg); } .ds-nav-item:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }"
+    },
+    {
+      "name": "Priority Tag",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Status recipe: 10% fill, 30% border, readable text.",
+      "html": "<span class=\"ds-tag\">High</span>",
+      "css": ".ds-tag { display: inline-block; padding: 2px 6px; border: 1px solid rgb(244 63 94 / .3); border-radius: 6px; background: rgb(244 63 94 / .1); color: light-dark(#be123c, #fda4af); font-size: 11px; font-weight: 500; font-family: Inter, system-ui, sans-serif; }"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Page panel with a heading and content.",
+      "html": "<section class=\"ds-panel\"><h2 class=\"ds-panel-title\">Today's Tasks</h2><p class=\"ds-panel-text\">Nothing due today.</p></section>",
+      "css": ".ds-panel { padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--fg); font-family: Inter, system-ui, sans-serif; } .ds-panel-title { margin: 0 0 12px; font-size: 16px; font-weight: 600; } .ds-panel-text { margin: 0; color: var(--muted); font-size: 14px; }"
+    },
+    {
+      "name": "Progress Bar",
+      "kind": "custom",
+      "description": "Progress beside its number.",
+      "html": "<div class=\"ds-progress\"><span class=\"ds-track\"><span class=\"ds-fill\"></span></span><span>60%</span></div>",
+      "css": ".ds-progress { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; font-weight: 500; font-family: Inter, system-ui, sans-serif; } .ds-track { flex: 1; height: 8px; overflow: hidden; border-radius: 9999px; background: var(--line); } .ds-fill { display: block; width: 60%; height: 100%; border-radius: 9999px; background: #6366f1; transition: width 300ms; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Control Room",
+    "overview": "LifeOS shows a whole day at a glance. It is calm, dense and precise: slate surfaces, thin borders, compact controls, and one indigo signal that marks what is active or can be acted on. Nothing competes with the owner's own content.\n\nOrder comes from alignment, borders and small steps in tone, not from decoration. Each panel answers one question, and the same control looks the same in every area. Status color appears only when it carries meaning.\n\nIt is not a flashy AI product, a gamified habit app, a corporate admin panel or a marketing page. It stays personal by being quiet and exact.",
+    "keyCharacteristics": [
+      "Flat panels with thin borders on a slightly different background",
+      "One indigo accent over slate neutrals",
+      "Compact type, mostly 12px and 14px",
+      "Light and dark themes with the same structure",
+      "Layouts that mirror fully between left-to-right and right-to-left"
+    ],
+    "rules": [
+      {
+        "name": "The One Signal Rule",
+        "body": "Indigo means active, selected or actionable. Never use it as decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Color Plus Words Rule",
+        "body": "Status is never shown by color alone. Pair it with a label or an icon.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Scripts Rule",
+        "body": "Every text style must work in Inter and IBM Plex Sans Arabic. Owner content sets its own direction with `dir=\"auto\"` or `bdi`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Mirror Rule",
+        "body": "Use logical properties (`ms`, `me`, `ps`, `pe`, `start`, `end`) for position and spacing. Directional icons flip in right-to-left.",
+        "section": "layout"
+      },
+      {
+        "name": "The Floating Only Rule",
+        "body": "If it does not float above the page, it gets a border and no shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use the theme variables (`bg`, `surface`, `line`, `fg`, `muted`, `accent`, `accent-fg`) so both themes stay correct.",
+      "Do use Readable Indigo for indigo text, and keep text at 4.5:1 contrast or better in both themes.",
+      "Do keep a visible focus indicator on every control.",
+      "Do check each screen in left-to-right and right-to-left, in light and dark, and at phone width.",
+      "Do use rose for errors and destructive actions.",
+      "Do respect the reduced-motion setting. Keep transitions between 200ms and 300ms."
+    ],
+    "donts": [
+      "Don't use purple gradients, glowing edges or glass effects.",
+      "Don't add badges, confetti, mascots or loud streaks. A streak is a number and a small icon.",
+      "Don't build crowded toolbars or heavy tables that feel like a corporate admin panel.",
+      "Don't use oversized headings or decoration inside the app. 30px is the largest text.",
+      "Don't put shadows on panels, cards or anything else that sits on the page.",
+      "Don't use text smaller than 11px."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "5be5040efe5c6cf24ed833666616a6073f576fe5509c41ee3332cd771072e4e5"
+  }
+}
