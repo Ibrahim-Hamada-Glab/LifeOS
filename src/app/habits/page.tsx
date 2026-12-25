@@ -1,16 +1,33 @@
 import type { Metadata } from "next";
-import { Card, ItemList, PageHeader } from "@/components/section";
-import { listHabits } from "@/services/habits";
+import { HabitsWorkspace } from "@/components/habits/habits-workspace";
+import { todayLocal } from "@/lib/date";
+import { listHabitLogs, listHabits } from "@/services/habits";
+import { listJournalEntries } from "@/services/journal";
 
 export const metadata: Metadata = { title: "Habits & Journal" };
 
-export default function HabitsPage() {
+type HabitsPageProps = {
+  searchParams: Promise<{ tab?: string; date?: string }>;
+};
+
+export default async function HabitsPage({ searchParams }: HabitsPageProps) {
+  const params = await searchParams;
+  const today = todayLocal();
+  const initialTab = params.tab === "journal" ? "journal" : "habits";
+  const initialDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : today;
+
+  const habits = listHabits();
+  const logs = listHabitLogs();
+  const journals = listJournalEntries();
+
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="Habits & Journal" description="Your daily habits. Tracking and the journal arrive in a later phase." />
-      <Card>
-        <ItemList items={listHabits()} empty="No habits yet." />
-      </Card>
-    </div>
+    <HabitsWorkspace
+      today={today}
+      initialTab={initialTab}
+      initialJournalDate={initialDate}
+      initialHabits={habits}
+      initialLogs={logs}
+      initialJournals={journals}
+    />
   );
 }
