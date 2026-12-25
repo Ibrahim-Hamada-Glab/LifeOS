@@ -1,0 +1,702 @@
+import type { Database } from "better-sqlite3";
+import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
+import { addDays, todayLocal } from "@/lib/date";
+import { NotFoundError } from "@/services/errors";
+import { getHabit, habitLogSchema, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
+import { getJournalEntry, listJournalEntries, saveJournalEntry, saveJournalSchema } from "@/services/journal";
+import { createPage, createPageSchema, getPage, updatePage, updatePageSchema } from "@/services/pages";
+import { search } from "@/services/search";
+import { createTask, createTaskSchema, listTasks, taskFilterSchema, updateTask, updateTaskSchema } from "@/services/tasks";
+import { dateSchema, idSchema } from "@/services/validation";
+import type { StoredToolCall } from "./types";
+
+const MAX_RECENT_JOURNAL_ENTRIES = 7;
+const DEFAULT_HABIT_LOOKBACK_DAYS = 6;
+const MAX_TOOL_LIST_ROWS = 100;
+const { content: _pageContent, ...pageSummaryColumns } = getTableColumns(pages);
+
+export type JsonSchema = {
+  type: "object" | "string" | "boolean" | "integer" | "number" | "array";
+  description?: string;
+  enum?: readonly string[];
+  items?: JsonSchema;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  nullable?: boolean;
+};
+
+export type ChatToolDefinition = {
+  name: string;
+  kind: "read" | "write";
+  description: string;
+  parameters: JsonSchema;
+  pendingLabel: (args: Record<string, unknown>) => string;
+  execute: (args: Record<string, unknown>) => { summary: string; result: unknown };
+};
+
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+function stringArg(args: Record<string, unknown>, key: string): string {
+  return typeof args[key] === "string" ? args[key].trim() : "";
+}
+
+/** Normalizes LLM-produced tool arguments: drops undefined keys and turns empty strings into null for nullable fields. */
+export function normalizeArgs(
+  args: Record<string, unknown>,
+  nullableFields: readonly string[] = [],
+  allowedKeys?: readonly string[],
+): Record<string, unknown> {
+  const nullable = new Set(nullableFields);
+  const allowed = allowedKeys ? new Set(allowedKeys) : null;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined) continue;
+    if (allowed && !allowed.has(key)) continue;
+    if (nullable.has(key) && value === "") {
+      out[key] = null;
+    } else if (!nullable.has(key) && value === null) {
+      continue;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
+  const needle = filter.tag?.toLowerCase();
+  const whereClause = and(
+    filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
+    filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
+    needle ? sql`json_array_length(${pages.tags}) > 0` : undefined,
+  );
+
+  // SQLite lower() without ICU only folds ASCII; stream (id, tagsJson) via a single cursor and stop at cap + 1.
+  if (needle) {
+    const db = getDb();
+    const idTagsQuery = db
+      .select({ id: pages.id, tagsJson: pages.tags })
+      .from(pages)
+      .where(whereClause)
+      .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+      .toSQL();
+
+    const matchedIds: string[] = [];
+    const client = (db as unknown as { $client: Database }).$client;
+    const stmt = client.prepare<unknown[], { id: string; tagsJson: string }>(idTagsQuery.sql);
+    for (const row of stmt.iterate(...idTagsQuery.params)) {
+      let tagList: unknown;
+      try {
+        tagList = JSON.parse(row.tagsJson);
+      } catch {
+        continue;
+      }
+      if (Array.isArray(tagList) && tagList.some((t) => typeof t === "string" && t.toLowerCase() === needle)) {
+        matchedIds.push(row.id);
+        if (matchedIds.length > MAX_TOOL_LIST_ROWS) break;
+      }
+    }
+
+    const truncated = matchedIds.length > MAX_TOOL_LIST_ROWS;
+    const pageIds = truncated ? matchedIds.slice(0, MAX_TOOL_LIST_ROWS) : matchedIds;
+    if (pageIds.length === 0) return { items: [], truncated: false };
+
+    const items = db
+      .select(pageSummaryColumns)
+      .from(pages)
+      .where(inArray(pages.id, pageIds))
+      .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+      .all();
+    return { items, truncated };
+  }
+
+  const rows = getDb()
+    .select(pageSummaryColumns)
+    .from(pages)
+    .where(whereClause)
+    .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+    .limit(MAX_TOOL_LIST_ROWS + 1)
+    .all();
+
+  const truncated = rows.length > MAX_TOOL_LIST_ROWS;
+  return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
+}
+
+function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
+  const rows = getDb()
+    .select()
+    .from(projects)
+    .where(status ? eq(projects.status, status) : undefined)
+    .orderBy(desc(projects.createdAt))
+    .limit(MAX_TOOL_LIST_ROWS + 1)
+    .all();
+
+  const truncated = rows.length > MAX_TOOL_LIST_ROWS;
+  return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
+}
+
+function queryRecentJournalEntries(limit: number) {
+  return getDb()
+    .select()
+    .from(journalEntries)
+    .orderBy(desc(journalEntries.date))
+    .limit(limit)
+    .all();
+}
+
+/** All read and write workspace tools backed by `src/services/`. */
+export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
+  // ── Read Tools ──────────────────────────────────────────────────────────
+  {
+    name: "get_today_summary",
+    kind: "read",
+    description:
+      "Get a complete snapshot of today: tasks due today or overdue, habits and today's completion status, today's journal entry, active projects, and pinned notes.",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+    pendingLabel: () => "Loading today's summary…",
+    execute: () => {
+      const today = todayLocal();
+      const dueOrOverdue = listTasks({ dueTo: today }).filter((t) => t.status !== "done");
+      const dueToday = dueOrOverdue.filter((t) => t.dueDate === today);
+      const overdue = dueOrOverdue.filter((t) => t.dueDate !== null && t.dueDate < today);
+      const inProgress = listTasks({ status: "in_progress" });
+
+      const allHabits = listHabits();
+      const todayLogs = listHabitLogs({ from: today, to: today });
+      const logByHabit = new Map(todayLogs.map((l) => [l.habitId, l.completed]));
+      const habits = allHabits.map((h) => ({
+        id: h.id,
+        title: h.title,
+        icon: h.icon,
+        completedToday: logByHabit.get(h.id) ?? false,
+      }));
+
+      let journal = null;
+      try {
+        journal = getJournalEntry(today);
+      } catch (err) {
+        if (!(err instanceof NotFoundError)) throw err;
+      }
+
+      const activeProjects = queryProjectsFiltered("active").items;
+      const pinnedNotes = queryPagesFiltered({ favoritesOnly: true }).items;
+
+      return {
+        summary: `Loaded today's summary (${plural(dueToday.length, "task")} due today, ${plural(overdue.length, "overdue")})`,
+        result: {
+          date: today,
+          dueToday,
+          overdue,
+          inProgress,
+          habits,
+          journal,
+          activeProjects,
+          pinnedNotes,
+        },
+      };
+    },
+  },
+  {
+    name: "search_all",
+    kind: "read",
+    description: "Search across all notes, tasks, projects, habits, and journal entries for a keyword or phrase.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search text to look for across the workspace." },
+      },
+      required: ["query"],
+    },
+    pendingLabel: (args) => {
+      const q = stringArg(args, "query");
+      return q ? `Searching for "${q}"…` : "Searching workspace…";
+    },
+    execute: (args) => {
+      const { query } = z.object({ query: z.string().trim().min(1).max(200) }).parse(args);
+      const results = search(query);
+      return {
+        summary: `Searched "${query}" (${plural(results.length, "match", "matches")})`,
+        result: results,
+      };
+    },
+  },
+  {
+    name: "list_notes",
+    kind: "read",
+    description: "List notes (pages) with titles, tags, favorite status, and project links (without full body content).",
+    parameters: {
+      type: "object",
+      properties: {
+        projectId: { type: "string", description: "Optional project ID to filter notes by." },
+        favoritesOnly: { type: "boolean", description: "If true, return only pinned/favorite notes." },
+        tag: { type: "string", description: "Optional tag name to filter notes by." },
+      },
+    },
+    pendingLabel: () => "Listing notes…",
+    execute: (args) => {
+      const filter = z
+        .object({
+          projectId: idSchema.optional(),
+          favoritesOnly: z.boolean().optional(),
+          tag: z.string().trim().min(1).optional(),
+        })
+        .parse(args);
+
+      const { items: notes, truncated } = queryPagesFiltered({
+        projectId: filter.projectId,
+        favoritesOnly: filter.favoritesOnly,
+        tag: filter.tag,
+      });
+
+      return {
+        summary: truncated
+          ? `Listed first ${notes.length} notes (more exist; refine filters)`
+          : `Listed ${plural(notes.length, "note")}`,
+        result: notes,
+      };
+    },
+  },
+  {
+    name: "get_note",
+    kind: "read",
+    description: "Read the full content and metadata of a single note by its ID.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The note (page) ID." },
+      },
+      required: ["id"],
+    },
+    pendingLabel: () => "Reading note…",
+    execute: (args) => {
+      const { id } = z.object({ id: idSchema }).parse(args);
+      const note = getPage(id);
+      return {
+        summary: `Read note: ${note.title}`,
+        result: note,
+      };
+    },
+  },
+  {
+    name: "list_tasks",
+    kind: "read",
+    description: "List tasks, optionally filtered by status, project ID, or due date range (YYYY-MM-DD).",
+    parameters: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: TASK_STATUSES, description: "Filter by task status." },
+        projectId: { type: "string", description: "Filter by project ID." },
+        dueFrom: { type: "string", description: "Start of due date range (YYYY-MM-DD)." },
+        dueTo: { type: "string", description: "End of due date range (YYYY-MM-DD)." },
+      },
+    },
+    pendingLabel: () => "Listing tasks…",
+    execute: (args) => {
+      const filter = taskFilterSchema.parse(args);
+      const items = listTasks(filter);
+      return {
+        summary: `Listed ${plural(items.length, "task")}`,
+        result: items,
+      };
+    },
+  },
+  {
+    name: "list_projects",
+    kind: "read",
+    description: "List projects, optionally filtered by status.",
+    parameters: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: PROJECT_STATUSES, description: "Optional project status filter." },
+      },
+    },
+    pendingLabel: () => "Listing projects…",
+    execute: (args) => {
+      const { status } = z.object({ status: z.enum(PROJECT_STATUSES).optional() }).parse(args);
+      const { items, truncated } = queryProjectsFiltered(status);
+      return {
+        summary: truncated
+          ? `Listed first ${items.length} projects (more exist; refine filters)`
+          : `Listed ${plural(items.length, "project")}`,
+        result: items,
+      };
+    },
+  },
+  {
+    name: "list_habits",
+    kind: "read",
+    description: "List all daily habits along with their completion logs for a date range (defaults to the past 7 days).",
+    parameters: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "Start date (YYYY-MM-DD). Defaults to 6 days ago." },
+        to: { type: "string", description: "End date (YYYY-MM-DD). Defaults to today." },
+      },
+    },
+    pendingLabel: () => "Listing habits…",
+    execute: (args) => {
+      const { from, to } = z
+        .object({
+          from: dateSchema.optional(),
+          to: dateSchema.optional(),
+        })
+        .parse(args);
+
+      const endDate = to ?? todayLocal();
+      const startDate = from ?? addDays(endDate, -DEFAULT_HABIT_LOOKBACK_DAYS);
+      const allHabits = listHabits();
+      const logs = listHabitLogs({ from: startDate, to: endDate });
+
+      const logsByHabit = new Map<string, Array<{ date: string; completed: boolean }>>();
+      for (const log of logs) {
+        const list = logsByHabit.get(log.habitId) ?? [];
+        list.push({ date: log.date, completed: log.completed });
+        logsByHabit.set(log.habitId, list);
+      }
+
+      const result = allHabits.map((habit) => ({
+        ...habit,
+        logs: logsByHabit.get(habit.id) ?? [],
+      }));
+
+      return {
+        summary: `Listed ${plural(allHabits.length, "habit")}`,
+        result: { from: startDate, to: endDate, habits: result },
+      };
+    },
+  },
+  {
+    name: "get_journal",
+    kind: "read",
+    description: "Read a journal entry for a specific date (YYYY-MM-DD) or list entries in a date range.",
+    parameters: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "Specific date to read (YYYY-MM-DD)." },
+        from: { type: "string", description: "Range start date (YYYY-MM-DD)." },
+        to: { type: "string", description: "Range end date (YYYY-MM-DD)." },
+      },
+    },
+    pendingLabel: (args) => {
+      const d = stringArg(args, "date");
+      return d ? `Reading journal for ${d}…` : "Reading journal…";
+    },
+    execute: (args) => {
+      const { date, from, to } = z
+        .object({
+          date: dateSchema.optional(),
+          from: dateSchema.optional(),
+          to: dateSchema.optional(),
+        })
+        .parse(args);
+
+      if (date) {
+        try {
+          const entry = getJournalEntry(date);
+          return { summary: `Read journal for ${date}`, result: entry };
+        } catch (err) {
+          if (err instanceof NotFoundError) {
+            return { summary: `No journal entry for ${date}`, result: { date, entry: null } };
+          }
+          throw err;
+        }
+      }
+
+      if (from || to) {
+        const entries = listJournalEntries({ from, to });
+        return {
+          summary: `Loaded ${plural(entries.length, "journal entry", "journal entries")}`,
+          result: entries,
+        };
+      }
+
+      const today = todayLocal();
+      const recent = queryRecentJournalEntries(MAX_RECENT_JOURNAL_ENTRIES);
+      const todayEntry = recent.find((e) => e.date === today) ?? null;
+      return {
+        summary: todayEntry
+          ? `Read today's journal (${today})`
+          : `Loaded ${plural(recent.length, "recent journal entry", "recent journal entries")}`,
+        result: { today, todayEntry, recentEntries: recent },
+      };
+    },
+  },
+
+  // ── Write Tools ─────────────────────────────────────────────────────────
+  {
+    name: "create_task",
+    kind: "write",
+    description: "Create a new task in LifeOS.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short, actionable task title." },
+        description: { type: "string", description: "Optional task notes or details." },
+        status: { type: "string", enum: TASK_STATUSES, description: "Task status (default: todo)." },
+        priority: { type: "string", enum: TASK_PRIORITIES, description: "Task priority (default: medium)." },
+        dueDate: { type: "string", nullable: true, description: "Optional due date in YYYY-MM-DD format, or null." },
+        tags: { type: "array", items: { type: "string" }, description: "Optional list of tag names." },
+        projectId: { type: "string", nullable: true, description: "Optional project ID to link this task to." },
+      },
+      required: ["title"],
+    },
+    pendingLabel: (args) => {
+      const title = stringArg(args, "title");
+      return title ? `Creating task: ${title}…` : "Creating task…";
+    },
+    execute: (args) => {
+      const cleaned = normalizeArgs(
+        args,
+        ["dueDate", "projectId"],
+        ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
+      );
+      const parsed = createTaskSchema.parse(cleaned);
+      const task = createTask(parsed);
+      return {
+        summary: `Created task: ${task.title}`,
+        result: task,
+      };
+    },
+  },
+  {
+    name: "update_task",
+    kind: "write",
+    description: "Update an existing task's title, description, status, priority, due date, tags, or project.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The ID of the task to update." },
+        title: { type: "string", description: "New task title." },
+        description: { type: "string", description: "New task description." },
+        status: { type: "string", enum: TASK_STATUSES, description: "New task status." },
+        priority: { type: "string", enum: TASK_PRIORITIES, description: "New task priority." },
+        dueDate: { type: "string", nullable: true, description: "New due date (YYYY-MM-DD) or null to clear." },
+        tags: { type: "array", items: { type: "string" }, description: "Replacement list of tag names." },
+        projectId: { type: "string", nullable: true, description: "New project ID or null to unlink." },
+      },
+      required: ["id"],
+    },
+    pendingLabel: () => "Updating task…",
+    execute: (args) => {
+      const { id, ...rest } = args;
+      const taskId = idSchema.parse(id);
+      const cleaned = normalizeArgs(
+        rest,
+        ["dueDate", "projectId"],
+        ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
+      );
+      const patch = updateTaskSchema.parse(cleaned);
+      const task = updateTask(taskId, patch);
+      return {
+        summary: `Updated task: ${task.title}`,
+        result: task,
+      };
+    },
+  },
+  {
+    name: "complete_task",
+    kind: "write",
+    description: "Mark a task as completed (status = done).",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The ID of the task to mark complete." },
+      },
+      required: ["id"],
+    },
+    pendingLabel: () => "Completing task…",
+    execute: (args) => {
+      const { id } = z.object({ id: idSchema }).parse(args);
+      const task = updateTask(id, { status: "done" });
+      return {
+        summary: `Completed task: ${task.title}`,
+        result: task,
+      };
+    },
+  },
+  {
+    name: "create_note",
+    kind: "write",
+    description: "Create a new Markdown note (page) in LifeOS.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Note title." },
+        content: { type: "string", description: "Markdown content for the note." },
+        icon: { type: "string", nullable: true, description: "Optional emoji or short icon." },
+        parentId: { type: "string", nullable: true, description: "Optional parent note ID." },
+        projectId: { type: "string", nullable: true, description: "Optional project ID." },
+        tags: { type: "array", items: { type: "string" }, description: "Optional tag names." },
+        isFavorite: { type: "boolean", description: "Whether to pin/favorite the note." },
+      },
+      required: ["title"],
+    },
+    pendingLabel: (args) => {
+      const title = stringArg(args, "title");
+      return title ? `Creating note: ${title}…` : "Creating note…";
+    },
+    execute: (args) => {
+      const cleaned = normalizeArgs(
+        args,
+        ["icon", "parentId", "projectId"],
+        ["title", "content", "icon", "parentId", "projectId", "tags", "isFavorite"],
+      );
+      const parsed = createPageSchema.parse(cleaned);
+      const note = createPage(parsed);
+      return {
+        summary: `Created note: ${note.title}`,
+        result: note,
+      };
+    },
+  },
+  {
+    name: "update_note",
+    kind: "write",
+    description: "Update an existing note's title, content, icon, tags, favorite status, parent, or project.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The note ID to update." },
+        title: { type: "string", description: "Updated title." },
+        content: { type: "string", description: "Updated Markdown content." },
+        icon: { type: "string", nullable: true, description: "Updated icon or null." },
+        parentId: { type: "string", nullable: true, description: "Updated parent note ID or null." },
+        projectId: { type: "string", nullable: true, description: "Updated project ID or null." },
+        tags: { type: "array", items: { type: "string" }, description: "Updated list of tags." },
+        isFavorite: { type: "boolean", description: "Updated favorite/pinned flag." },
+      },
+      required: ["id"],
+    },
+    pendingLabel: () => "Updating note…",
+    execute: (args) => {
+      const { id, ...rest } = args;
+      const noteId = idSchema.parse(id);
+      const cleaned = normalizeArgs(
+        rest,
+        ["icon", "parentId", "projectId"],
+        ["title", "content", "icon", "parentId", "projectId", "tags", "isFavorite"],
+      );
+      const patch = updatePageSchema.parse(cleaned);
+      const note = updatePage(noteId, patch);
+      return {
+        summary: `Updated note: ${note.title}`,
+        result: note,
+      };
+    },
+  },
+  {
+    name: "log_habit",
+    kind: "write",
+    description: "Log whether a daily habit was completed on a given date (defaults to today and completed=true).",
+    parameters: {
+      type: "object",
+      properties: {
+        habitId: { type: "string", description: "The habit ID." },
+        date: { type: "string", description: "Date in YYYY-MM-DD format (defaults to today)." },
+        completed: { type: "boolean", description: "True to mark done, false to uncheck (defaults to true)." },
+      },
+      required: ["habitId"],
+    },
+    pendingLabel: () => "Logging habit…",
+    execute: (args) => {
+      const normalized = habitLogSchema.parse({
+        habitId: args.habitId,
+        date: typeof args.date === "string" && args.date.trim() ? args.date.trim() : todayLocal(),
+        completed: typeof args.completed === "boolean" ? args.completed : true,
+      });
+      const habit = getHabit(normalized.habitId);
+      const log = setHabitLog(normalized);
+      return {
+        summary: `${log.completed ? "Logged" : "Unchecked"} habit: ${habit.title} (${log.date})`,
+        result: { habit: { id: habit.id, title: habit.title }, log },
+      };
+    },
+  },
+  {
+    name: "upsert_journal",
+    kind: "write",
+    description: "Create or update the journal entry for a date (defaults to today). Omitted fields keep their previous values.",
+    parameters: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "Date in YYYY-MM-DD format (defaults to today)." },
+        content: { type: "string", description: "Journal reflection text." },
+        mood: { type: "string", nullable: true, description: "Optional mood label (e.g., happy, calm, focused) or null." },
+      },
+    },
+    pendingLabel: (args) => {
+      const d = stringArg(args, "date") || todayLocal();
+      return `Saving journal for ${d}…`;
+    },
+    execute: (args) => {
+      const date =
+        typeof args.date === "string" && args.date.trim() ? dateSchema.parse(args.date.trim()) : todayLocal();
+      const patchInput = normalizeArgs(args, ["mood"], ["content", "mood"]);
+      const patch = saveJournalSchema.parse(patchInput);
+      const entry = saveJournalEntry(date, patch);
+      return {
+        summary: `Saved journal for ${entry.date}`,
+        result: entry,
+      };
+    },
+  },
+];
+
+const TOOL_MAP = new Map<string, ChatToolDefinition>(CHAT_TOOLS.map((tool) => [tool.name, tool]));
+
+export function getChatTool(name: string): ChatToolDefinition | undefined {
+  return TOOL_MAP.get(name);
+}
+
+/** Runs a named workspace tool safely, capturing validation/domain errors cleanly for the model and UI. */
+export function runChatTool(id: string, name: string, rawArgs: Record<string, unknown>): StoredToolCall {
+  const tool = TOOL_MAP.get(name);
+  if (!tool) {
+    return {
+      id,
+      name,
+      args: rawArgs,
+      ok: false,
+      kind: "read",
+      summary: `Unknown tool: ${name}`,
+      error: `Tool "${name}" does not exist.`,
+    };
+  }
+
+  try {
+    const { summary, result } = tool.execute(rawArgs);
+    return {
+      id,
+      name,
+      args: rawArgs,
+      ok: true,
+      kind: tool.kind,
+      summary,
+      result,
+    };
+  } catch (error) {
+    const message =
+      error instanceof z.ZodError
+        ? z.prettifyError(error)
+        : error instanceof Error
+          ? error.message
+          : "Tool execution failed";
+    return {
+      id,
+      name,
+      args: rawArgs,
+      ok: false,
+      kind: tool.kind,
+      summary: `${name} failed`,
+      error: message,
+    };
+  }
+}
