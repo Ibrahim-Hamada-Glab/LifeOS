@@ -307,7 +307,7 @@ export function ChatWorkspace({
       )}
 
       {sidebarError && (
-        <p role="alert" className="mx-2.5 mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="mx-2.5 mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-700 dark:text-red-400">
           {sidebarError}
         </p>
       )}

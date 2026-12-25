@@ -113,7 +113,7 @@ export function BackupTab() {
       </div>
 
       {error && (
-        <p role="alert" className="mt-2 px-1 text-sm whitespace-pre-wrap text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-2 px-1 text-sm whitespace-pre-wrap text-red-700 dark:text-red-400">
           <bdi>{error}</bdi>
         </p>
       )}

@@ -53,7 +53,7 @@ export function ToolCallBadge({ toolCall }: { toolCall: StoredToolCall }) {
   const Icon = toolCall.ok ? (toolCall.kind === "write" ? CheckCircle2 : toolIcon(toolCall.name)) : AlertCircle;
 
   const tone = !toolCall.ok
-    ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400"
+    ? "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400"
     : toolCall.kind === "write"
       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
       : "border-line bg-bg text-muted hover:text-fg";
@@ -93,7 +93,7 @@ export function ToolCallBadge({ toolCall }: { toolCall: StoredToolCall }) {
             </pre>
           )}
           {toolCall.error && (
-            <p className="mt-1.5 text-red-600 dark:text-red-400">{toolCall.error}</p>
+            <p className="mt-1.5 text-red-700 dark:text-red-400">{toolCall.error}</p>
           )}
         </div>
       )}

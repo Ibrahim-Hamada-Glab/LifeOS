@@ -248,7 +248,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
                     {meta.shortLabel}
                   </span>
                   {(configured?.hasApiKey || configured?.envKeyAvailable || meta.apiKeyOptional) && (
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-400">
                       {configured?.hasApiKey
                         ? "Key set"
                         : configured?.envKeyAvailable
@@ -318,7 +318,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
             className={INPUT_CLASS}
           />
           {modelError && (
-            <p id={modelErrId} role="alert" className="text-xs text-red-600 dark:text-red-400">
+            <p id={modelErrId} role="alert" className="text-xs text-red-700 dark:text-red-400">
               {modelError}
             </p>
           )}
@@ -380,7 +380,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
             className={INPUT_CLASS}
           />
           {baseUrlError && (
-            <p id={baseUrlErrId} role="alert" className="text-xs text-red-600 dark:text-red-400">
+            <p id={baseUrlErrId} role="alert" className="text-xs text-red-700 dark:text-red-400">
               {baseUrlError}
             </p>
           )}
@@ -395,7 +395,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
               )}
             </label>
             {hasSavedKey && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
                 <KeyRound className="size-3.5" aria-hidden="true" />
                 <span>Saved ({savedKeyPreview})</span>
                 <button
@@ -449,13 +449,13 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
       </div>
 
       {errorMessage && (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-400">
           {errorMessage}
         </p>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-        <div role="status" aria-live="polite" className="text-sm text-emerald-600 dark:text-emerald-400">
+        <div role="status" aria-live="polite" className="text-sm text-emerald-700 dark:text-emerald-400">
           {statusMessage}
         </div>
         <button
