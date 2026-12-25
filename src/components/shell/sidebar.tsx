@@ -36,7 +36,8 @@ export function SidebarContent({
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
-  const { notify } = useShell();
+  const { isGuest, notify } = useShell();
+  const logOutLabel = isGuest ? "End guest session" : "Log out";
   const pathname = usePathname();
   const labelClass = collapsed ? "sr-only" : "truncate";
 
@@ -72,11 +73,11 @@ export function SidebarContent({
           <button
             type="button"
             onClick={() => logOut(notify)}
-            title={collapsed ? "Log out" : undefined}
+            title={collapsed ? logOutLabel : undefined}
             className="flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-sm font-medium text-muted hover:bg-indigo-500/10 hover:text-fg"
           >
             <LogOut className="size-5 shrink-0" aria-hidden="true" />
-            <span className={labelClass}>Log out</span>
+            <span className={labelClass}>{logOutLabel}</span>
           </button>
         </div>
       )}

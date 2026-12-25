@@ -1,5 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { OWNER_TENANT } from "@/db/schema";
 import { hasMcpKey } from "@/lib/auth";
+import { runAsTenant } from "@/lib/tenant";
 import { createServer } from "../../../../mcp/create-server";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +29,8 @@ export async function POST(request: Request): Promise<Response> {
   const server = createServer();
   await server.connect(transport);
   try {
-    return await transport.handleRequest(request);
+    // The key belongs to the owner, whatever cookies the request carries.
+    return await runAsTenant(OWNER_TENANT, () => transport.handleRequest(request));
   } finally {
     await server.close();
   }

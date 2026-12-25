@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { countChatSessions, getChatSession, listChatSessions } from "@/app/api/chat/_lib/sessions";
 import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
 import { resolveInitialSessions } from "@/components/chat/chat-client";
+import { GuestPlaceholder } from "@/components/guest-placeholder";
+import { isGuest } from "@/lib/tenant";
 import { NotFoundError } from "@/services/errors";
 import { ChatWorkspace } from "./chat-workspace";
 
@@ -16,6 +18,7 @@ type ChatPageProps = {
 };
 
 export default async function ChatPage({ searchParams }: ChatPageProps) {
+  if (await isGuest()) return <GuestPlaceholder feature="AI Chat" />;
   const params = await searchParams;
   const [pageSessions, totalCount] = await Promise.all([listChatSessions(), countChatSessions()]);
   const requestedId = typeof params.session === "string" ? params.session : null;

@@ -9,6 +9,7 @@ import type { AppSettings } from "@/services/settings";
 export type Overlay = "palette" | "note" | "task" | "help" | "drawer";
 
 type Shell = {
+  isGuest: boolean;
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => void;
   overlay: Overlay | null;
@@ -43,7 +44,9 @@ function applyToDocument({ theme, direction }: AppSettings) {
   root.dir = direction;
 }
 
-export function ShellProvider({ initialSettings, children }: { initialSettings: AppSettings; children: ReactNode }) {
+type ShellProviderProps = { initialSettings: AppSettings; isGuest: boolean; children: ReactNode };
+
+export function ShellProvider({ initialSettings, isGuest, children }: ShellProviderProps) {
   const [settings, setSettings] = useState(initialSettings);
   const [enqueueSave] = useState(() =>
     createSaveQueue(initialSettings, (patch) => apiFetch("/api/settings", { method: "PATCH", body: patch })),
@@ -92,6 +95,7 @@ export function ShellProvider({ initialSettings, children }: { initialSettings: 
 
   const shell = useMemo<Shell>(
     () => ({
+      isGuest,
       settings,
       saveSettings,
       overlay,
@@ -103,7 +107,7 @@ export function ShellProvider({ initialSettings, children }: { initialSettings: 
       notice,
       notify,
     }),
-    [settings, saveSettings, overlay, toggleSidebar, chatOpen, notice, notify],
+    [isGuest, settings, saveSettings, overlay, toggleSidebar, chatOpen, notice, notify],
   );
 
   return <ShellContext value={shell}>{children}</ShellContext>;

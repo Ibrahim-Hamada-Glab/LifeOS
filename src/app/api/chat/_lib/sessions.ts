@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
 import { chatMessages, chatSessions } from "@/db/schema";
 import { found } from "@/services/errors";
+import { getOwnerDb } from "@/services/scope";
 import {
   DEFAULT_SESSION_LIST_LIMIT,
   MAX_SESSION_TITLE,
@@ -27,7 +27,7 @@ export function deriveSessionTitle(message: string): string {
 }
 
 export async function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offset = 0): Promise<ChatSessionDTO[]> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   return db
     .select()
     .from(chatSessions)
@@ -38,12 +38,12 @@ export async function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offse
 }
 
 export async function countChatSessions(): Promise<number> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   return (await db.select({ value: count() }).from(chatSessions).get())?.value ?? 0;
 }
 
 export async function getChatSession(id: string): Promise<ChatSessionDTO> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   return found(await db.select().from(chatSessions).where(eq(chatSessions.id, id)).get(), "Chat session");
 }
 
@@ -72,7 +72,7 @@ function mapMessageRow(row: typeof chatMessages.$inferSelect): ChatMessageDTO {
 }
 
 export async function listChatMessages(sessionId: string): Promise<ChatMessageDTO[]> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   const rows = await db
     .select()
     .from(chatMessages)
@@ -85,7 +85,7 @@ export async function listChatMessages(sessionId: string): Promise<ChatMessageDT
 
 /** Fetches only the most recent `limit` messages for LLM context, returned in chronological order. */
 export async function listRecentChatMessages(sessionId: string, limit: number): Promise<ChatMessageDTO[]> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   const rows = await db
     .select()
     .from(chatMessages)
@@ -111,13 +111,13 @@ export async function getChatSessionWithMessages(id: string): Promise<{
 
 export async function createChatSession(title = "New chat"): Promise<ChatSessionDTO> {
   const cleanTitle = title.trim().slice(0, MAX_SESSION_TITLE) || "New chat";
-  const db = await getDb();
+  const db = await getOwnerDb();
   return db.insert(chatSessions).values({ title: cleanTitle }).returning().get();
 }
 
 export async function renameChatSession(id: string, title: string): Promise<ChatSessionDTO> {
   const cleanTitle = title.trim().slice(0, MAX_SESSION_TITLE) || "New chat";
-  const db = await getDb();
+  const db = await getOwnerDb();
   const row = await db
     .update(chatSessions)
     .set({ title: cleanTitle, updatedAt: new Date().toISOString() })
@@ -128,7 +128,7 @@ export async function renameChatSession(id: string, title: string): Promise<Chat
 }
 
 export async function deleteChatSession(id: string): Promise<void> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   found(
     await db.delete(chatSessions).where(eq(chatSessions.id, id)).returning({ id: chatSessions.id }).get(),
     "Chat session",
@@ -151,7 +151,7 @@ export async function startReply(sessionId: string, userMessage: string): Promis
     SELECT 1 FROM chatMessages
     WHERE sessionId = ${sessionId} AND status IN ('streaming', 'stopping') AND heartbeatAt >= ${aliveSince}
   )`;
-  const db = await getDb();
+  const db = await getOwnerDb();
   const [, , inserted] = await db.batch([
     db.update(chatSessions).set({ updatedAt: nowIso }).where(and(eq(chatSessions.id, sessionId), noReplyRunning)),
     db.run(sql`INSERT INTO chatMessages (id, sessionId, role, content, createdAt)
@@ -164,7 +164,7 @@ export async function startReply(sessionId: string, userMessage: string): Promis
 
 /** Saves a running reply. Returns its status, or null when the chat was deleted. */
 export async function saveReplyProgress(messageId: string, { content, toolCalls }: ReplyProgress) {
-  const db = await getDb();
+  const db = await getOwnerDb();
   const row = await db
     .update(chatMessages)
     .set({ content, toolCalls: storedToolCalls(toolCalls), heartbeatAt: new Date().toISOString() })
@@ -180,7 +180,7 @@ export async function finishReply(
   sessionId: string,
   { content, toolCalls, status, error }: ReplyProgress & { status: "complete" | "stopped" | "failed"; error: string | null },
 ): Promise<boolean> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   const [rows] = await db.batch([
     db
       .update(chatMessages)
@@ -194,7 +194,7 @@ export async function finishReply(
 
 /** Removes a reply that ended without any content. Returns false when the chat was deleted. */
 export async function discardReply(messageId: string, sessionId: string): Promise<boolean> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   // Looks for the chat instead of counting deleted rows, so a repeated call gives the same answer.
   const [, sessions] = await db.batch([
     db.delete(chatMessages).where(eq(chatMessages.id, messageId)),
@@ -206,7 +206,7 @@ export async function discardReply(messageId: string, sessionId: string): Promis
 /** Marks the running reply of a chat to be stopped. Does nothing when no reply is running. */
 export async function requestReplyStop(sessionId: string): Promise<void> {
   await getChatSession(sessionId);
-  const db = await getDb();
+  const db = await getOwnerDb();
   await db
     .update(chatMessages)
     .set({ status: "stopping" })

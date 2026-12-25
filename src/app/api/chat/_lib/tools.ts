@@ -1,6 +1,5 @@
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/db/client";
 import { brokenConstraint } from "@/db/errors";
 import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
@@ -8,6 +7,7 @@ import { NotFoundError } from "@/services/errors";
 import { getHabit, habitLogSchema, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, listJournalEntries, saveJournalEntry, saveJournalSchema } from "@/services/journal";
 import { createPage, createPageSchema, getPage, updatePage, updatePageSchema } from "@/services/pages";
+import { getScope } from "@/services/scope";
 import { search } from "@/services/search";
 import { createTask, createTaskSchema, listTasks, taskFilterSchema, updateTask, updateTaskSchema } from "@/services/tasks";
 import { dateSchema, idSchema } from "@/services/validation";
@@ -70,7 +70,9 @@ export function normalizeArgs(
 
 async function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
   const needle = filter.tag?.toLowerCase();
+  const { db, own } = await getScope();
   const whereClause = and(
+    own(pages),
     filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
     filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
     needle ? sql`json_array_length(${pages.tags}) > 0` : undefined,
@@ -78,7 +80,6 @@ async function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: 
 
   // SQLite lower() without ICU only folds ASCII, so tags are compared here, reading only ids and tags.
   if (needle) {
-    const db = await getDb();
     const tagged = await db
       .select({ id: pages.id, tags: pages.tags })
       .from(pages)
@@ -94,13 +95,12 @@ async function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: 
     const items = await db
       .select(pageSummaryColumns)
       .from(pages)
-      .where(inArray(pages.id, pageIds))
+      .where(and(own(pages), inArray(pages.id, pageIds)))
       .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
       .all();
     return { items, truncated };
   }
 
-  const db = await getDb();
   const rows = await db
     .select(pageSummaryColumns)
     .from(pages)
@@ -114,11 +114,11 @@ async function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: 
 }
 
 async function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
-  const db = await getDb();
+  const { db, own } = await getScope();
   const rows = await db
     .select()
     .from(projects)
-    .where(status ? eq(projects.status, status) : undefined)
+    .where(and(own(projects), status ? eq(projects.status, status) : undefined))
     .orderBy(desc(projects.createdAt))
     .limit(MAX_TOOL_LIST_ROWS + 1)
     .all();
@@ -128,10 +128,11 @@ async function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number])
 }
 
 async function queryRecentJournalEntries(limit: number) {
-  const db = await getDb();
+  const { db, own } = await getScope();
   return db
     .select()
     .from(journalEntries)
+    .where(own(journalEntries))
     .orderBy(desc(journalEntries.date))
     .limit(limit)
     .all();

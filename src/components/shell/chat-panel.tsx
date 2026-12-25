@@ -1,16 +1,18 @@
 "use client";
 
+import { X } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useId, useMemo, useState } from "react";
 import type { ChatContext } from "@/app/api/chat/_lib/types";
 import { ChatPanelContent } from "@/components/chat/chat-panel-content";
+import { GuestPlaceholder } from "@/components/guest-placeholder";
 import { useShell } from "./shell-context";
 
 /** Remembers the panel's chat for this browser tab, so it is still there after a refresh. */
 const SESSION_KEY = "lifeos:chat-panel-session";
 
 export function ChatPanel() {
-  const { toggleChat } = useShell();
+  const { isGuest, toggleChat } = useShell();
   const titleId = useId();
   const pathname = usePathname();
   const openItemId = useSearchParams().get("id");
@@ -36,14 +38,28 @@ export function ChatPanel() {
       aria-labelledby={titleId}
       className="fixed inset-y-0 end-0 z-20 flex w-full flex-col border-s border-line bg-surface sm:w-96 lg:static lg:shrink-0"
     >
-      <ChatPanelContent
-        titleId={titleId}
-        sessionId={sessionId}
-        onSessionIdChange={changeSession}
-        onClose={toggleChat}
-        closeTitle="Close"
-        context={context}
-      />
+      {isGuest ? (
+        <>
+          <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
+            <h2 id={titleId} className="text-sm font-semibold">
+              AI Chat
+            </h2>
+            <button type="button" aria-label="Close" onClick={toggleChat} className="rounded-lg p-2 text-muted hover:text-fg">
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          </header>
+          <GuestPlaceholder feature="AI Chat" />
+        </>
+      ) : (
+        <ChatPanelContent
+          titleId={titleId}
+          sessionId={sessionId}
+          onSessionIdChange={changeSession}
+          onClose={toggleChat}
+          closeTitle="Close"
+          context={context}
+        />
+      )}
     </aside>
   );
 }

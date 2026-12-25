@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { brokenConstraint } from "@/db/errors";
-import { InvalidInputError, NotFoundError } from "@/services/errors";
+import { MAX_GUEST_BODY_CHARS } from "@/lib/limits";
+import { isGuest } from "@/lib/tenant";
+import {
+  GuestLimitError,
+  GuestNotAllowedError,
+  InvalidInputError,
+  NotFoundError,
+  NotLoggedInError,
+} from "@/services/errors";
 
 class UnsupportedMediaTypeError extends Error {}
 
@@ -13,7 +21,11 @@ export async function readBody<T>(request: Request, schema: z.ZodType<T>): Promi
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
     throw new UnsupportedMediaTypeError("Send the body as application/json");
   }
-  return schema.parse(await request.json());
+  const text = await request.text();
+  if (text.length > MAX_GUEST_BODY_CHARS && (await isGuest())) {
+    throw new InvalidInputError("This is too long for a guest user");
+  }
+  return schema.parse(JSON.parse(text));
 }
 
 export function readQuery<T>(request: Request, schema: z.ZodType<T>): T {
@@ -26,6 +38,9 @@ function toErrorResponse(error: unknown): Response {
   if (error instanceof z.ZodError) return fail(400, z.prettifyError(error));
   if (error instanceof SyntaxError) return fail(400, "The body is not valid JSON");
   if (error instanceof InvalidInputError) return fail(400, error.message);
+  if (error instanceof NotLoggedInError) return fail(401, error.message);
+  if (error instanceof GuestNotAllowedError) return fail(403, error.message);
+  if (error instanceof GuestLimitError) return fail(429, error.message);
   if (error instanceof NotFoundError) return fail(404, error.message);
   if (error instanceof UnsupportedMediaTypeError) return fail(415, error.message);
 

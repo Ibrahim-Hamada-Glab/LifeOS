@@ -2,8 +2,9 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as logIn } from "@/app/api/auth/login/route";
 import { POST as logOut } from "@/app/api/auth/logout/route";
-import { SESSION_COOKIE, SESSION_SECONDS, createSession, isValidSession } from "@/lib/auth";
+import { GUEST_COOKIE, SESSION_COOKIE, SESSION_SECONDS, createGuestSession, createSession, isValidSession, readGuestSession } from "@/lib/auth";
 import { safeNextPath } from "@/lib/next-path";
+import { tenantFromCookies } from "@/lib/tenant";
 import { proxy } from "@/proxy";
 
 const HOST = "lifeos.example.com";
@@ -78,6 +79,45 @@ describe("proxy with a password", () => {
     expect(passes(visit("/notes", session))).toBe(true);
     expect(passes(visit("/api/tasks", session))).toBe(true);
     expect(visit("/login", session).headers.get("location")).toBe(`https://${HOST}/`);
+  });
+});
+
+describe("guests", () => {
+  const visitAsGuest = (path: string, cookie = createGuestSession("guest-1")) =>
+    proxy(new NextRequest(`https://${HOST}${path}`, { headers: { host: HOST, cookie: `${GUEST_COOKIE}=${cookie}` } }));
+
+  beforeEach(() => vi.stubEnv("GUEST_MODE", "1"));
+
+  it.each(["/", "/notes", "/api/tasks", "/login", "/api/auth/logout"])("opens %s", (path) => {
+    expect(passes(visitAsGuest(path))).toBe(true);
+  });
+
+  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/uploads", "/uploads/a.png"])("refuses %s", (path) => {
+    expect(visitAsGuest(path).status).toBe(403);
+  });
+
+  it("reads the tenant from the cookies, with the owner first", () => {
+    const tenantOf = (cookies: Record<string, string>) =>
+      tenantFromCookies({ get: (name) => (cookies[name] ? { value: cookies[name] } : undefined) });
+    const guest = createGuestSession("guest-1");
+    expect(tenantOf({ [GUEST_COOKIE]: guest })).toBe("guest-1");
+    expect(tenantOf({ [GUEST_COOKIE]: guest, [SESSION_COOKIE]: createSession() })).toBe("owner");
+    expect(tenantOf({ [GUEST_COOKIE]: `${guest}x` })).toBeNull();
+    expect(tenantOf({})).toBeNull();
+  });
+
+  it("rejects forged cookies, and every guest when guest mode is off", () => {
+    const signature = createGuestSession("guest-1").split(".")[1];
+    for (const forged of ["", "guest-1", "guest-2.x", `guest-2.${signature}`, `owner.${signature}`]) {
+      expect(readGuestSession(forged)).toBeNull();
+    }
+    vi.stubEnv("GUEST_MODE", "");
+    expect(visitAsGuest("/api/tasks").status).toBe(401);
+  });
+
+  it("never accepts a guest's cookie as the owner's, or the other way round", () => {
+    expect(isValidSession(createGuestSession(String(Date.now() + 1_000_000)))).toBe(false);
+    expect(readGuestSession(createSession())).toBeNull();
   });
 });
 
