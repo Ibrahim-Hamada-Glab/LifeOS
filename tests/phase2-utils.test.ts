@@ -21,7 +21,6 @@ import {
 } from "@/components/notes/blocks";
 import {
   applyMetadataSummaryPatch,
-  isChangedElsewhere,
   textChangedElsewhere,
   MetadataUpdater,
   overlayUnsavedNote,
@@ -640,21 +639,6 @@ describe("Serialized MetadataUpdater and summary patching", () => {
   });
 });
 
-describe("isChangedElsewhere", () => {
-  const older = "2026-01-01T00:00:00.000Z";
-  const newer = "2026-01-01T00:00:01.000Z";
-
-  it("takes a newer server version, but not an older one or this page's own save", () => {
-    expect(isChangedElsewhere(newer, older, null)).toBe(true);
-    expect(isChangedElsewhere(older, newer, null)).toBe(false);
-    expect(isChangedElsewhere(older, older, null)).toBe(false);
-  });
-
-  it("never replaces unsaved edits", () => {
-    expect(isChangedElsewhere(newer, older, { content: "typing" })).toBe(false);
-  });
-});
-
 describe("text written elsewhere", () => {
   const shown = { title: "Old", content: "old", updatedAt: "1" };
   const server = { id: "n", title: "New", content: "new", updatedAt: "2" };
@@ -676,15 +660,23 @@ describe("text written elsewhere", () => {
     expect(textChangedElsewhere({ ...server, content: "a\n\nb" }, withEmptyBlock, null, normalize)).toEqual({});
   });
 
-  it("knows while a metadata edit is being saved", async () => {
-    let finish = () => {};
-    const updater = new MetadataUpdater<void>({ send: () => new Promise<void>((resolve) => (finish = resolve)) });
-    const update = updater.update("n", "icon", "x", null);
-    expect(updater.isSaving("n")).toBe(true);
+  it("takes metadata changed elsewhere, except a field whose edit is on its way", async () => {
+    const old = { icon: null, isFavorite: false, projectId: null, parentId: null, tags: ["a"] };
+    let fail = () => {};
+    const rolledBack: unknown[] = [];
+    const updater = new MetadataUpdater<void>({
+      send: () => new Promise<void>((_, reject) => (fail = () => reject(new Error("offline")))),
+      onRollback: (_id, field, value) => rolledBack.push([field, value]),
+    });
+    updater.syncCommitted("n", old);
+    expect(updater.takeServerValues("n", { ...old, tags: ["a"] })).toEqual({});
+
+    const update = updater.update("n", "icon", "mine", null);
     await Promise.resolve();
-    finish();
+    expect(updater.takeServerValues("n", { ...old, icon: "ai", tags: ["a", "b"] })).toEqual({ tags: ["a", "b"] });
+    fail();
     await update;
-    expect(updater.isSaving("n")).toBe(false);
+    expect(rolledBack).toEqual([["icon", "ai"]]);
   });
 
   it("finds cached journal entries that the server has a newer version of", () => {

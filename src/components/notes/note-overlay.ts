@@ -13,6 +13,8 @@ export type NoteMetadataFields = {
 
 export type NoteMetadataField = keyof NoteMetadataFields;
 
+const METADATA_FIELDS: readonly NoteMetadataField[] = ["icon", "isFavorite", "projectId", "parentId", "tags"];
+
 export type LoadableNote = {
   id: string;
   title: string;
@@ -27,18 +29,6 @@ export function overlayUnsavedNote<T extends LoadableNote>(full: T, unsaved: Not
     title: typeof unsaved.title === "string" ? unsaved.title : full.title,
     content: typeof unsaved.content === "string" ? unsaved.content : full.content,
   };
-}
-
-/**
- * Whether the server has a version of the open note that was written elsewhere, such as by the AI chat.
- * Unsaved edits win, because replacing them would lose what the user is typing.
- */
-export function isChangedElsewhere(
-  serverUpdatedAt: string,
-  shownUpdatedAt: string | null,
-  unsaved: NoteAutosavePatch | null,
-): boolean {
-  return unsaved === null && (shownUpdatedAt === null || serverUpdatedAt > shownUpdatedAt);
 }
 
 /**
@@ -135,8 +125,7 @@ export class MetadataUpdater<R> {
   /** Seeds or refreshes server-confirmed metadata baselines when a note loads (without overwriting in-flight fields). */
   syncCommitted(pageId: string, values: NoteMetadataFields) {
     const slot = this.getSlot(pageId);
-    const keys: NoteMetadataField[] = ["icon", "isFavorite", "projectId", "parentId", "tags"];
-    for (const key of keys) {
+    for (const key of METADATA_FIELDS) {
       const existing = slot.fields[key];
       if (!existing) {
         slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key] } as never;
@@ -146,9 +135,23 @@ export class MetadataUpdater<R> {
     }
   }
 
-  /** Whether a metadata edit of this note is still being saved. */
-  isSaving(pageId: string): boolean {
-    return Object.values(this.slots.get(pageId)?.fields ?? {}).some((field) => field.inFlight > 0);
+  /**
+   * Records the values of a newer server version, and returns those that were changed elsewhere.
+   * A field with an edit on its way keeps showing that edit, but rolls back to the new value.
+   */
+  takeServerValues(pageId: string, values: NoteMetadataFields): Partial<NoteMetadataFields> {
+    const slot = this.getSlot(pageId);
+    const changed: Partial<NoteMetadataFields> = {};
+    const take = <K extends NoteMetadataField>(key: K) => {
+      const state = slot.fields[key] as FieldState<NoteMetadataFields[K]> | undefined;
+      const isSame = state !== undefined && JSON.stringify(state.committed) === JSON.stringify(values[key]);
+      if (isSame) return;
+      if (state) state.committed = values[key];
+      else slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key] } as never;
+      if (!state?.inFlight) changed[key] = values[key];
+    };
+    METADATA_FIELDS.forEach((key) => take(key));
+    return changed;
   }
 
   /** Cancels tracking for a deleted note so any in-flight response/error is ignored. */

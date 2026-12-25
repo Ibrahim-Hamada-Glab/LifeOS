@@ -47,6 +47,7 @@ import {
   followChatSession,
   refreshSessionList,
   resolveInitialSessions,
+  streamChatMessage,
   upsertSessionList,
   watchReplyInBackground,
   type ChatSessionsPage,
@@ -1226,6 +1227,30 @@ describe("followChatSession", () => {
       expect(refreshed).toHaveBeenCalledTimes(1);
     } finally {
       unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("watches a chat left before it loaded without taking a finished reply for a change", async () => {
+    const refreshed = vi.fn();
+    const unsubscribe = onImmediateRouterRefresh(refreshed);
+    const finished = { ...reply("complete"), toolCalls: [{ ok: true, kind: "write", name: "update_note" }] };
+    vi.stubGlobal("fetch", async () => detail(user, finished));
+    try {
+      await watchReplyInBackground("s", false);
+      expect(refreshed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("tells a deleted chat apart from other failures when sending", async () => {
+    vi.stubGlobal("fetch", async () => failure(404));
+    try {
+      const sending = streamChatMessage({ sessionId: "s", message: "Hi", onEvent: () => {} });
+      await expect(sending).rejects.toMatchObject({ status: 404, message: "x" });
+    } finally {
       vi.unstubAllGlobals();
     }
   });

@@ -58,8 +58,14 @@ export function ChatPanelContent({
 
   const handleSessionMissing = useCallback(() => {
     setSessionsError("That chat was deleted, so this is a new one.");
+    setSessions((prev) => prev.filter((session) => session.id !== sessionId));
     onSessionIdChange(null);
-  }, [onSessionIdChange]);
+  }, [onSessionIdChange, sessionId]);
+
+  function selectSession(id: string | null) {
+    setSessionsError("");
+    onSessionIdChange(id);
+  }
 
   return (
     <>
@@ -82,7 +88,7 @@ export function ChatPanelContent({
             aria-label="New chat"
             title="New chat"
             onClick={() => {
-              onSessionIdChange(null);
+              selectSession(null);
               setShowSettings(false);
             }}
             className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
@@ -138,7 +144,7 @@ export function ChatPanelContent({
               <select
                 id={`${titleId}-thread`}
                 value={sessionId ?? ""}
-                onChange={(event) => onSessionIdChange(event.target.value || null)}
+                onChange={(event) => selectSession(event.target.value || null)}
                 dir="auto"
                 className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
               >

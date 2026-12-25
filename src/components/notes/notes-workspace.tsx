@@ -30,7 +30,6 @@ import { NoteImageInserter } from "./note-image-inserter";
 import { OpenNote } from "./open-note";
 import {
   applyMetadataSummaryPatch,
-  isChangedElsewhere,
   MetadataUpdater,
   overlayUnsavedNote,
   textChangedElsewhere,
@@ -135,11 +134,18 @@ export function NotesWorkspace({
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
   const uploadingNoteIdsRef = useRef(uploadingNoteIds);
   uploadingNoteIdsRef.current = uploadingNoteIds;
+  const [showMetadata] = useState(() => (values: Partial<NoteMetadataFields>) => {
+    if (values.icon !== undefined) setIcon(values.icon);
+    if (values.isFavorite !== undefined) setIsFavorite(values.isFavorite);
+    if (values.projectId !== undefined) setProjectId(values.projectId);
+    if (values.parentId !== undefined) setParentId(values.parentId);
+    if (values.tags !== undefined) setPageTags(values.tags);
+  });
   /**
-   * Shows text that the AI chat wrote, or the next autosave would overwrite it. Every save returns
-   * the whole note, so this also runs on save responses.
+   * Shows what the AI chat changed in the open note, or the next save would overwrite it. Every save
+   * returns the whole note, so this runs on save responses as well as on refreshes.
    */
-  const [takeServerText] = useState(() => (server: FullNote) => {
+  const [takeServerVersion] = useState(() => (server: FullNote) => {
     // An image still uploading exists only on screen. A later refresh brings the text then.
     if (server.id !== activePageIdRef.current || uploadingNoteIdsRef.current.includes(server.id)) return;
     const changed = textChangedElsewhere(
@@ -155,6 +161,7 @@ export function NotesWorkspace({
     if (!changed) return;
     if (changed.title !== undefined) setTitle(changed.title);
     if (changed.content !== undefined) openNote.show(markdownToBlocks(changed.content));
+    showMetadata(metadataRef.current?.takeServerValues(server.id, server) ?? {});
     shownUpdatedAtRef.current = server.updatedAt;
   });
   const [imageInserter] = useState(
@@ -191,7 +198,7 @@ export function NotesWorkspace({
         }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
-        takeServerText(updated);
+        takeServerVersion(updated);
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
         // so content autosaves never overwrite optimistic metadata changes.
         const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
@@ -229,7 +236,7 @@ export function NotesWorkspace({
           originPath: originPathRef.current,
         }),
       onSuccess: (pageId, field, value, updated) => {
-        takeServerText(updated);
+        takeServerVersion(updated);
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
           prev.map((item) =>
@@ -242,23 +249,7 @@ export function NotesWorkspace({
           prev.map((item) => (item.id === pageId ? { ...item, [field]: committedValue } : item)),
         );
         if (activePageIdRef.current === pageId) {
-          switch (field) {
-            case "icon":
-              setIcon(committedValue as string | null);
-              break;
-            case "isFavorite":
-              setIsFavorite(committedValue as boolean);
-              break;
-            case "projectId":
-              setProjectId(committedValue as string | null);
-              break;
-            case "parentId":
-              setParentId(committedValue as string | null);
-              break;
-            case "tags":
-              setPageTags(committedValue as string[]);
-              break;
-          }
+          showMetadata({ [field]: committedValue });
         }
         notifyRef.current(cause instanceof Error ? cause.message : "Could not update note.");
       },
@@ -283,20 +274,16 @@ export function NotesWorkspace({
       parentId: full.parentId,
       tags: full.tags,
     });
-    const sameNote = activePageIdRef.current === merged.id;
     activePageIdRef.current = merged.id;
     shownUpdatedAtRef.current = full.updatedAt;
     setSelectedId(merged.id);
-    // A blank title is never saved: the user has just cleared it to type a new one.
-    if (!sameNote || shownTitleRef.current.trim() !== "") setTitle(merged.title);
+    setTitle(merged.title);
     setIcon(merged.icon);
     setIsFavorite(merged.isFavorite);
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    // Showing the same text again would only move the cursor.
-    const sameText = normalizeMarkdown(merged.content) === normalizeMarkdown(blocksToMarkdown(openNote.blocks()));
-    if (!sameNote || !sameText) openNote.show(markdownToBlocks(merged.content));
+    openNote.show(markdownToBlocks(merged.content));
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
   }, [openNote]);
 
@@ -321,21 +308,9 @@ export function NotesWorkspace({
     }
     applyLoadedNote(initialSelected);
   }, [initialSelected, applyLoadedNote]);
-  // Show changes made elsewhere, or the next autosave would overwrite them with the old text.
   useEffect(() => {
-    if (!initialSelected || initialSelected.id !== activePageIdRef.current) return;
-    // An image still uploading exists only on screen.
-    if (uploadingNoteIdsRef.current.includes(initialSelected.id)) return;
-    // This refresh may be older than a metadata edit on its way, so only its text is safe to take.
-    if (metadataRef.current?.isSaving(initialSelected.id)) {
-      takeServerText(initialSelected);
-      return;
-    }
-    const unsaved = queueRef.current?.getUnsaved(initialSelected.id) ?? null;
-    if (isChangedElsewhere(initialSelected.updatedAt, shownUpdatedAtRef.current, unsaved)) {
-      applyLoadedNote(initialSelected);
-    }
-  }, [initialSelected, applyLoadedNote, takeServerText]);
+    if (initialSelected) takeServerVersion(initialSelected);
+  }, [initialSelected, takeServerVersion]);
   // Keep the open note in the URL, so a refresh stays on it and the AI chat panel knows which one it is.
   useEffect(() => {
     if (initialSelected) syncUrl(activePageIdRef.current);
