@@ -8,10 +8,12 @@ import {
   ChevronDown,
   FileText,
   FolderKanban,
+  Inbox,
   ListChecks,
   Loader2,
   Repeat,
   Search,
+  Timer,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -28,6 +30,8 @@ export type PendingToolCall = {
 };
 
 function toolIcon(name: string): LucideIcon {
+  if (name.includes("inbox")) return Inbox;
+  if (name.includes("focus")) return Timer;
   if (name.includes("task")) return ListChecks;
   if (name.includes("note")) return FileText;
   if (name.includes("project")) return FolderKanban;

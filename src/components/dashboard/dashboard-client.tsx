@@ -10,19 +10,25 @@ import {
   FilePlus,
   FileText,
   FolderKanban,
+  Inbox,
   ListPlus,
   Pin,
   Plus,
   Repeat,
   Sparkles,
+  Timer,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { greetingForHour, type GreetingPeriod } from "@/components/dashboard/ui-utils";
+import { useFocusTimer } from "@/components/focus/focus-context";
+import { formatFocusDuration } from "@/components/focus/format-duration";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
 import { useShell } from "@/components/shell/shell-context";
+import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "@/components/tasks/task-badges";
+import { RECURRENCE_RULES, type TaskRecurrenceRule } from "@/components/tasks/types";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
@@ -35,6 +41,13 @@ export type DashboardTask = {
   dueDate: string | null;
   projectId: string | null;
   order: number;
+  recurrenceRule: TaskRecurrenceRule;
+  recurrenceInterval: number;
+  totalFocusMinutes: number;
+};
+
+type DashboardTaskPatchResponse = DashboardTask & {
+  nextOccurrence?: DashboardTask;
 };
 
 export type DashboardHabit = {
@@ -77,9 +90,25 @@ type DashboardProps = {
   initialHabitLogs: HabitLogLike[];
   initialProjects: DashboardProject[];
   initialNotes: DashboardNote[];
+  initialTodayFocusMinutes: number;
 };
 
 const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
+
+function pickDashboardTask(task: DashboardTask): DashboardTask {
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    priority: task.priority,
+    dueDate: task.dueDate,
+    projectId: task.projectId,
+    order: task.order,
+    recurrenceRule: task.recurrenceRule,
+    recurrenceInterval: task.recurrenceInterval,
+    totalFocusMinutes: task.totalFocusMinutes,
+  };
+}
 
 export function DashboardClient({
   today,
@@ -90,13 +119,16 @@ export function DashboardClient({
   initialHabitLogs,
   initialProjects,
   initialNotes,
+  initialTodayFocusMinutes,
 }: DashboardProps) {
-  const { t } = useTranslation(["dashboard", "common"]);
+  const { t } = useTranslation(["dashboard", "tasks", "focus", "common"]);
   const fmt = useFormat();
   const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
+  const { syncTodayFocusMinutes, lastCompletedFocus } = useFocusTimer();
   const router = useRouter();
   const quickTaskId = useId();
   const quickPriorityId = useId();
+  const quickRepeatId = useId();
 
   const [greeting, setGreeting] = useState<GreetingPeriod>(initialGreeting);
   const [nowMs, setNowMs] = useState(() => Date.parse(`${today}T12:00:00Z`));
@@ -111,13 +143,39 @@ export function DashboardClient({
 
   const [quickTitle, setQuickTitle] = useState("");
   const [quickPriority, setQuickPriority] = useState<DashboardTask["priority"]>("medium");
+  const [quickRepeat, setQuickRepeat] = useState<TaskRecurrenceRule>("none");
   const [addingTask, setAddingTask] = useState(false);
+
+  const [displayedFocusMinutes, setDisplayedFocusMinutes] = useState(initialTodayFocusMinutes);
+  const seenFocusSeqRef = useRef(lastCompletedFocus?.seq ?? 0);
+
+  useEffect(() => {
+    setDisplayedFocusMinutes(initialTodayFocusMinutes);
+    syncTodayFocusMinutes(initialTodayFocusMinutes);
+  }, [initialTodayFocusMinutes, today, syncTodayFocusMinutes]);
 
   useEffect(() => setTasks(initialTasks), [initialTasks]);
   useEffect(() => setHabits(initialHabits), [initialHabits]);
   useEffect(() => setHabitLogs(initialHabitLogs), [initialHabitLogs]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setNotes(initialNotes), [initialNotes]);
+  useEffect(() => {
+    if (!lastCompletedFocus || lastCompletedFocus.seq <= seenFocusSeqRef.current) return;
+    seenFocusSeqRef.current = lastCompletedFocus.seq;
+    setDisplayedFocusMinutes((mins) => mins + lastCompletedFocus.addedMinutes);
+    if (!lastCompletedFocus.taskId) return;
+    setTasks((list) =>
+      list.map((task) =>
+        task.id === lastCompletedFocus.taskId
+          ? {
+              ...task,
+              totalFocusMinutes:
+                lastCompletedFocus.taskTotalFocusMinutes ?? task.totalFocusMinutes + lastCompletedFocus.addedMinutes,
+            }
+          : task,
+      ),
+    );
+  }, [lastCompletedFocus]);
 
   // Undated tasks are not listed here, so quick tasks default to the server's day, which the list uses too.
   useEffect(() => {
@@ -239,25 +297,21 @@ export function DashboardClient({
     if (previousStatus !== "done") statusBeforeDone.current.set(task.id, previousStatus);
     setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
-      const updated = await apiFetch<DashboardTask>(`/api/tasks/${task.id}`, {
+      const response = await apiFetch<DashboardTaskPatchResponse>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((list) =>
-        list.map((item) =>
-          item.id === task.id
-            ? {
-                id: updated.id,
-                title: updated.title,
-                status: updated.status,
-                priority: updated.priority,
-                dueDate: updated.dueDate,
-                projectId: updated.projectId,
-                order: updated.order,
-              }
-            : item,
-        ),
-      );
+      const updated = pickDashboardTask(response);
+      setTasks((list) => {
+        const mapped = list.map((item) => (item.id === task.id ? updated : item));
+        if (response.nextOccurrence && !mapped.some((item) => item.id === response.nextOccurrence!.id)) {
+          return [...mapped, pickDashboardTask(response.nextOccurrence)];
+        }
+        return mapped;
+      });
+      if (response.nextOccurrence?.dueDate) {
+        notify(t("tasks:notices.recurringCompleted", { date: fmt.shortDate(response.nextOccurrence.dueDate) }));
+      }
     } catch {
       // Targeted single-item rollback
       setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
@@ -273,21 +327,11 @@ export function DashboardClient({
     try {
       const created = await apiFetch<DashboardTask>("/api/tasks", {
         method: "POST",
-        body: { title: trimmed, dueDate: today, priority: quickPriority },
+        body: { title: trimmed, dueDate: today, priority: quickPriority, recurrenceRule: quickRepeat },
       });
-      setTasks((list) => [
-        ...list,
-        {
-          id: created.id,
-          title: created.title,
-          status: created.status,
-          priority: created.priority,
-          dueDate: created.dueDate,
-          projectId: created.projectId,
-          order: created.order,
-        },
-      ]);
+      setTasks((list) => [...list, pickDashboardTask(created)]);
       setQuickTitle("");
+      setQuickRepeat("none");
       notify(t("tasksCard.addedNotice"));
     } catch (cause) {
       notify(errorText(t, cause, t("tasksCard.addError")));
@@ -335,10 +379,24 @@ export function DashboardClient({
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
             <p className="text-xs font-medium tracking-wide text-muted uppercase">{formatLongDate(today)}</p>
-            <h1 className="mt-0.5 text-xl font-semibold tracking-tight sm:text-2xl">{t(`greeting.${greeting}`)}</h1>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t(`greeting.${greeting}`)}</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-0.5 text-xs font-medium text-muted">
+                <Timer className="size-3.5 text-accent-fg" aria-hidden="true" />
+                <bdi>{t("focusTodayStat", { duration: formatFocusDuration(t, displayedFocusMinutes) })}</bdi>
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openOverlay("inbox")}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
+            >
+              <Inbox className="size-4" aria-hidden="true" />
+              <span>{t("actions.quickCapture")}</span>
+            </button>
             <button
               type="button"
               onClick={() => openOverlay("note")}
@@ -428,6 +486,22 @@ export function DashboardClient({
                 <option value="medium">{t("common:priority.medium")}</option>
                 <option value="low">{t("common:priority.low")}</option>
               </select>
+              <label htmlFor={quickRepeatId} className="sr-only">
+                {t("tasksCard.repeatLabel")}
+              </label>
+              <select
+                id={quickRepeatId}
+                name="recurrenceRule"
+                value={quickRepeat}
+                onChange={(event) => setQuickRepeat(event.target.value as TaskRecurrenceRule)}
+                className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
+              >
+                {RECURRENCE_RULES.map((rule) => (
+                  <option key={rule} value={rule}>
+                    {t(`tasks:recurrence.${rule}`)}
+                  </option>
+                ))}
+              </select>
               <button
                 type="submit"
                 disabled={addingTask || !quickTitle.trim()}
@@ -498,6 +572,8 @@ export function DashboardClient({
                               {t("common:status.in_progress")}
                             </span>
                           )}
+                          <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} compact />
+                          <FocusTimeBadge minutes={task.totalFocusMinutes} compact />
                           {overdue && task.dueDate && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />
@@ -518,6 +594,8 @@ export function DashboardClient({
                           )}
                         </div>
                       </div>
+
+                      <FocusTaskButton task={task} size="sm" />
                     </li>
                   );
                 })}

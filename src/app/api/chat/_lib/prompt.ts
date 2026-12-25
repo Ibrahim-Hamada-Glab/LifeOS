@@ -23,7 +23,7 @@ export async function buildSystemPrompt(context?: ChatContext | null): Promise<s
   const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
 
   const sections: string[] = [
-    "You are the built-in AI assistant for LifeOS, a personal workspace for notes, tasks, habits, daily journal entries, and projects.",
+    "You are the built-in AI assistant for LifeOS, a personal workspace for notes, tasks, focus sessions, quick-capture inbox items, habits, daily journal entries, and projects.",
     `Today is ${weekday}, ${today} (local time). Always use YYYY-MM-DD format when passing dates to tools.`,
     [
       "Guidelines:",

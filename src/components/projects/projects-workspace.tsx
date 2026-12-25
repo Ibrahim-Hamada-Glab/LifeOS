@@ -61,7 +61,7 @@ export function ProjectsWorkspace({
   initialNotes: ProjectNoteSummary[];
   initialSelectedId: string | null;
 }) {
-  const { t } = useTranslation(["projects", "common"]);
+  const { t } = useTranslation(["projects", "tasks", "common"]);
   const fmt = useFormat();
   const router = useRouter();
   const { notify } = useShell();
@@ -202,11 +202,24 @@ export function ProjectsWorkspace({
     const nextStatus: ProjectTaskSummary["status"] = task.status === "done" ? "todo" : "done";
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
-      const updated = await apiFetch<ProjectTaskSummary>(`/api/tasks/${task.id}`, {
-        method: "PATCH",
-        body: { status: nextStatus },
+      const updated = await apiFetch<ProjectTaskSummary & { nextOccurrence?: ProjectTaskSummary }>(
+        `/api/tasks/${task.id}`,
+        {
+          method: "PATCH",
+          body: { status: nextStatus },
+        },
+      );
+      const { nextOccurrence, ...cleanUpdated } = updated;
+      setTasks((prev) => {
+        const mapped = prev.map((item) => (item.id === task.id ? cleanUpdated : item));
+        if (nextOccurrence && !mapped.some((item) => item.id === nextOccurrence.id)) {
+          return [...mapped, nextOccurrence];
+        }
+        return mapped;
       });
-      setTasks((prev) => prev.map((item) => (item.id === task.id ? updated : item)));
+      if (nextOccurrence?.dueDate) {
+        notify(t("tasks:notices.recurringCompleted", { date: fmt.shortDate(nextOccurrence.dueDate) }));
+      }
     } catch {
       setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
       notify(t("notices.updateTaskError"));

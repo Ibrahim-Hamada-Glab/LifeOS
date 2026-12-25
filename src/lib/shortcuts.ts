@@ -1,6 +1,6 @@
 import type shellEn from "@/i18n/en/shell";
 
-export type ShortcutAction = "palette" | "sidebar" | "note" | "task" | "help";
+export type ShortcutAction = "palette" | "sidebar" | "note" | "task" | "inbox" | "help";
 export type ShortcutLabelKey = `shortcuts.${keyof typeof shellEn.shortcuts}`;
 
 export const SHORTCUTS: { action: ShortcutAction; keys: string[]; labelKey: ShortcutLabelKey }[] = [
@@ -8,6 +8,7 @@ export const SHORTCUTS: { action: ShortcutAction; keys: string[]; labelKey: Shor
   { action: "sidebar", keys: ["Ctrl/Cmd", "\\"], labelKey: "shortcuts.sidebar" },
   { action: "note", keys: ["Alt", "N"], labelKey: "shortcuts.note" },
   { action: "task", keys: ["Alt", "T"], labelKey: "shortcuts.task" },
+  { action: "inbox", keys: ["Alt", "I"], labelKey: "shortcuts.inbox" },
   { action: "help", keys: ["?"], labelKey: "shortcuts.help" },
 ];
 
@@ -33,6 +34,7 @@ export function matchShortcut(event: KeyboardEvent): ShortcutAction | null {
   const alt = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
   if (alt && isLetter(event, "n")) return "note";
   if (alt && isLetter(event, "t")) return "task";
+  if (alt && isLetter(event, "i")) return "inbox";
 
   if ((event.key === "?" || event.key === "؟") && !isTyping(event.target)) return "help";
   return null;

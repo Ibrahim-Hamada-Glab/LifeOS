@@ -486,8 +486,8 @@ describe("AI settings and env key host scoping", () => {
 });
 
 describe("workspace tools and active context prompt", () => {
-  it("runs all 15 read/write tools and filters notes/projects in SQL", async () => {
-    expect(CHAT_TOOLS).toHaveLength(15);
+  it("runs all 18 read/write tools and filters notes/projects in SQL", async () => {
+    expect(CHAT_TOOLS).toHaveLength(18);
 
     const project = await createProject({ title: "Archived Demo", status: "archived" });
     const note = await createPage({ title: "Project Spec", content: "Details", projectId: project.id });
@@ -518,6 +518,17 @@ describe("workspace tools and active context prompt", () => {
     expect(createdNote.ok).toBe(true);
     const createdNoteId = (createdNote.result as { id: string }).id;
     expect((await runChatTool("w5", "update_note", { id: createdNoteId, isFavorite: true })).ok).toBe(true);
+
+    const addedInbox = await runChatTool("i1", "add_inbox_item", { content: "Check focus report" });
+    expect(addedInbox.ok).toBe(true);
+    const listedInbox = await runChatTool("i2", "list_inbox", {});
+    expect(listedInbox.ok).toBe(true);
+    expect((listedInbox.result as Array<{ content: string }>).some((item) => item.content === "Check focus report")).toBe(
+      true,
+    );
+    const focusStats = await runChatTool("f1", "get_focus_stats", {});
+    expect(focusStats.ok).toBe(true);
+    expect(focusStats.result).toMatchObject({ todayMinutes: 0, weekMinutes: 0 });
     expect((await getPage(createdNoteId)).isFavorite).toBe(true);
 
     const habitsRes = await runChatTool("h0", "list_habits", {});

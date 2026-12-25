@@ -6,7 +6,9 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import { beforeAll, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions, settings } from "@/db/schema";
+import { createFocusSession } from "@/services/focus";
 import { listHabits, setHabitLog } from "@/services/habits";
+import { createInboxItem } from "@/services/inbox";
 import { saveJournalEntry } from "@/services/journal";
 import { createPage, listPages, updatePage } from "@/services/pages";
 import { getSettings, updateSettings } from "@/services/settings";
@@ -32,6 +34,15 @@ beforeAll(async () => {
   await setHabitLog({ habitId: (await listHabits())[0].id, date: "2026-01-02", completed: true });
   await saveJournalEntry("2026-01-02", { content: "Hi" });
   await createTag({ name: "a" });
+  const recurring = await createTask({ title: "Backup recurring", recurrenceRule: "weekly", recurrenceInterval: 2 });
+  await createFocusSession({
+    taskId: recurring.id,
+    durationMinutes: 25,
+    mode: "focus",
+    startedAt: "2026-01-02T09:00:00.000Z",
+    completedAt: "2026-01-02T09:25:00.000Z",
+  });
+  await createInboxItem({ content: "Backup thought", source: "voice" });
   await updateSettings({ theme: "light" });
   const session = await (await getDb()).insert(chatSessions).values({ title: "Chat" }).returning().get();
   await (await getDb())
@@ -63,6 +74,7 @@ it("restores more rows than fit in one insert", async () => {
   const backup = await exported();
   const task = backup.data.tasks[0];
   backup.data.tasks = Array.from({ length: 1201 }, (_, i) => ({ ...task, id: `task-${i}` }));
+  backup.data.focusSessions = backup.data.focusSessions.map((session) => ({ ...session, taskId: null }));
   await importBackup(backup);
   expect(await listTasks()).toHaveLength(1201);
 });
@@ -96,6 +108,11 @@ it("runs newer migrations on an older backup", async () => {
   const backup = await exported();
   const { mood: _mood, ...entry } = backup.data.journalEntries[0];
   backup.schemaVersion = 1;
+  delete backup.data.focusSessions;
+  delete backup.data.inboxItems;
+  backup.data.tasks = backup.data.tasks.map(
+    ({ recurrenceRule: _r, recurrenceInterval: _i, totalFocusMinutes: _f, ...task }) => task,
+  );
   backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
   // The first version did not track how a chat reply ended.
   backup.data.chatMessages = backup.data.chatMessages.map(
@@ -104,6 +121,9 @@ it("runs newer migrations on an older backup", async () => {
   const upgraded = await upgradeBackup(backup, migrations);
   expect(upgraded.journalEntries).toEqual([{ ...entry, tenantId: "owner", mood: "calm" }]);
   expect(upgraded.chatMessages).toMatchObject([{ status: "complete", heartbeatAt: null, error: null }]);
+  expect(upgraded.tasks[0]).toMatchObject({ recurrenceRule: "none", recurrenceInterval: 1, totalFocusMinutes: 0 });
+  expect(upgraded.focusSessions).toEqual([]);
+  expect(upgraded.inboxItems).toEqual([]);
 });
 
 it("loads child rows before their parents after a migration that rebuilt a table", async () => {

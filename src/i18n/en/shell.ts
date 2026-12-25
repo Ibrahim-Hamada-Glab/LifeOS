@@ -1,6 +1,7 @@
 export default {
   nav: {
     dashboard: "Dashboard",
+    inbox: "Inbox",
     notes: "Notes",
     tasks: "Tasks",
     calendar: "Calendar",
@@ -14,6 +15,7 @@ export default {
     sidebar: "Show or hide the sidebar",
     note: "New note",
     task: "Quick task",
+    inbox: "Quick capture to Inbox",
     help: "Show keyboard shortcuts",
   },
   settingSaveFailed: "Your setting could not be saved. Try again.",
@@ -26,6 +28,7 @@ export default {
   switchToDark: "Switch to dark mode",
   switchLanguage: "Switch to {{language}}",
   toggleSidebar: "Toggle sidebar",
+  quickCapture: "Quick capture (Alt+I)",
   keyboardShortcuts: "Keyboard shortcuts",
   mainNav: "Main",
   navigation: "Navigation",
@@ -43,6 +46,7 @@ export default {
     taskHeading: "Quick task",
     taskAction: "Add task",
     taskDone: "Task added",
+    repeatLabel: "Repeat",
     saveFailed: "Could not save. Check that {{app}} is still running.",
   },
   palette: {

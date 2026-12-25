@@ -1,0 +1,45 @@
+export default {
+  timerLabel: "Focus timer",
+  generalFocus: "Focus session",
+  modes: {
+    focus: "Focus",
+    short_break: "Short Break",
+    long_break: "Long Break",
+    quick_1m: "1m Focus",
+  },
+  shortPresets: {
+    focus: "25m",
+    short_break: "5m",
+    long_break: "15m",
+    quick_1m: "1m",
+  },
+  controls: {
+    pause: "Pause",
+    resume: "Resume",
+    reset: "Reset",
+    finishEarly: "Finish Early",
+    dismiss: "Close timer",
+    soundOn: "Mute completion chime",
+    soundOff: "Enable completion chime",
+    notificationsOn: "Disable desktop notifications",
+    notificationsOff: "Enable desktop notifications",
+    notificationsBlocked: "Desktop notifications are blocked in your browser settings.",
+  },
+  notices: {
+    focusSaved: "Focus session saved (+{{duration}})",
+    breakDone: "Break finished! Ready to focus again.",
+    saveError: "Could not save focus session.",
+  },
+  notification: {
+    focusDoneTitle: "Focus session complete!",
+    focusDoneBody: "Logged {{duration}} of focus time.",
+    focusDoneTaskBody: 'Logged {{duration}} on "{{task}}".',
+    breakDoneTitle: "Break complete!",
+    breakDoneBody: "Time to jump back into focus.",
+  },
+  duration: {
+    minutes: "{{count}}m",
+    hours: "{{count}}h",
+    hoursMinutes: "{{hours}}h {{minutes}}m",
+  },
+} as const;

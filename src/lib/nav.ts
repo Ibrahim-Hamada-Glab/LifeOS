@@ -3,6 +3,7 @@ import {
   CircleCheckBig,
   FileText,
   FolderKanban,
+  Inbox,
   LayoutDashboard,
   MessageSquare,
   Repeat,
@@ -11,6 +12,7 @@ import {
 
 export const NAV_ITEMS = [
   { href: "/", labelKey: "nav.dashboard", icon: LayoutDashboard },
+  { href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
   { href: "/notes", labelKey: "nav.notes", icon: FileText },
   { href: "/tasks", labelKey: "nav.tasks", icon: CircleCheckBig },
   { href: "/calendar", labelKey: "nav.calendar", icon: CalendarDays },

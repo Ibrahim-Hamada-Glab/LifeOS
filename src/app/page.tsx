@@ -1,6 +1,7 @@
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { greetingForHour } from "@/components/dashboard/ui-utils";
 import { dayEndsAt, todayLocal } from "@/lib/date";
+import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
@@ -10,24 +11,30 @@ export default async function DashboardPage() {
   const today = todayLocal();
   const initialGreeting = greetingForHour(new Date().getHours());
 
-  const [allTasks, allHabits, allLogs, allProjects, allPages] = await Promise.all([
+  const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes] = await Promise.all([
     listTasks(),
     listHabits(),
     listHabitLogs(),
     listProjects(),
     listPages(),
+    getTodayFocusMinutes(today),
   ]);
 
   // Project only the columns needed by the Dashboard to minimize SSR serialization payload
-  const tasks = allTasks.map(({ id, title, status, priority, dueDate, projectId, order }) => ({
-    id,
-    title,
-    status,
-    priority,
-    dueDate,
-    projectId,
-    order,
-  }));
+  const tasks = allTasks.map(
+    ({ id, title, status, priority, dueDate, projectId, order, recurrenceRule, recurrenceInterval, totalFocusMinutes }) => ({
+      id,
+      title,
+      status,
+      priority,
+      dueDate,
+      projectId,
+      order,
+      recurrenceRule,
+      recurrenceInterval,
+      totalFocusMinutes,
+    }),
+  );
   const habits = allHabits.map(({ id, title, icon, color }) => ({ id, title, icon, color }));
   const habitLogs = allLogs.map(({ habitId, date, completed }) => ({ habitId, date, completed }));
   const projects = allProjects.map(({ id, title, color, status, targetDate }) => ({
@@ -56,6 +63,7 @@ export default async function DashboardPage() {
       initialHabitLogs={habitLogs}
       initialProjects={projects}
       initialNotes={notes}
+      initialTodayFocusMinutes={todayFocusMinutes}
     />
   );
 }

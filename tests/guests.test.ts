@@ -26,7 +26,17 @@ import { runAsTenant } from "@/lib/tenant";
 import { GuestEndedError, GuestLimitError, GuestNotAllowedError, NotFoundError } from "@/services/errors";
 import { CLOSED_GRACE_MS, MAX_SILENCE_MS } from "@/services/guest-lifetime";
 import { createGuest, deleteGuest, keepGuest, markGuestClosed, purgeEndedGuests } from "@/services/guests";
+import { createFocusSession, getTodayFocusMinutes, listFocusSessions } from "@/services/focus";
 import { createHabit, deleteHabit, getHabit, listHabitLogs, listHabits, setHabitLog, updateHabit } from "@/services/habits";
+import {
+  convertToNote,
+  convertToTask,
+  createInboxItem,
+  deleteInboxItem,
+  getInboxItem,
+  listInboxItems,
+  updateInboxItem,
+} from "@/services/inbox";
 import { deleteJournalEntry, getJournalEntry, listJournalEntries, saveJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getDefaultPage, getPage, listPages, updatePage } from "@/services/pages";
 import { createProject, deleteProject, getProject, listProjects, updateProject } from "@/services/projects";
@@ -71,8 +81,15 @@ async function createOwnerData() {
   await setHabitLog({ habitId: habit.id, date: DATE, completed: true });
   await saveJournalEntry(DATE, { content: SECRET });
   const tag = await createTag({ name: "private" });
+  const inboxItem = await createInboxItem({ content: SECRET, source: "text" });
+  await createFocusSession({
+    taskId: task.id,
+    durationMinutes: 25,
+    mode: "focus",
+    startedAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+  });
   await updateSettings({ theme: "light" });
-  return { project, page, task, habit, tag };
+  return { project, page, task, habit, tag, inboxItem };
 }
 
 let owner: Awaited<ReturnType<typeof createOwnerData>>;
@@ -101,6 +118,8 @@ const readEverything = async () =>
     await listHabitLogs(),
     await listJournalEntries(),
     await listTags(),
+    await listInboxItems(),
+    await listFocusSessions(),
     await search(SECRET),
     await getDefaultPage("private"),
   ]);
@@ -116,7 +135,7 @@ describe("isolation", () => {
 
   it("cannot open, change or delete the owner's items", async () => {
     const before = await rowsOf(schema.OWNER_TENANT);
-    const { project, page, task, habit, tag } = owner;
+    const { project, page, task, habit, tag, inboxItem } = owner;
     const attempts: (() => Promise<unknown>)[] = [
       () => getProject(project.id),
       () => getProjectProgress(project.id),
@@ -136,14 +155,20 @@ describe("isolation", () => {
       () => updateTag(tag.id, { name: "x" }),
       () => updateTag(tag.id, { color: "#000000" }),
       () => deleteTag(tag.id),
+      () => getInboxItem(inboxItem.id),
+      () => updateInboxItem(inboxItem.id, { content: "x" }),
+      () => deleteInboxItem(inboxItem.id),
+      () => convertToTask(inboxItem.id),
+      () => convertToNote(inboxItem.id),
     ];
     for (const attempt of attempts) await expect(asGuest(attempt)).rejects.toThrow(NotFoundError);
+    expect(await asGuest(() => getTodayFocusMinutes())).toBe(0);
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(before);
   });
 
   it("cannot link to the owner's items", async () => {
     const before = await rowsOf(schema.OWNER_TENANT);
-    const { project, page, habit } = owner;
+    const { project, page, task, habit } = owner;
     const ownPage = await asGuest(() => createPage({ title: "Mine" }));
     const ownTask = await asGuest(() => createTask({ title: "Mine" }));
     const attempts: (() => Promise<unknown>)[] = [
@@ -154,6 +179,13 @@ describe("isolation", () => {
       () => updatePage(ownPage.id, { projectId: project.id }),
       () => updatePage(ownPage.id, { parentId: page.id }),
       () => setHabitLog({ habitId: habit.id, date: DATE, completed: false }),
+      () =>
+        createFocusSession({
+          taskId: task.id,
+          durationMinutes: 15,
+          mode: "focus",
+          startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+        }),
     ];
     for (const attempt of attempts) await expect(asGuest(attempt)).rejects.toThrow("A linked item does not exist");
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(before);
@@ -241,6 +273,27 @@ describe("limits", () => {
     });
   });
 
+  it("rolls back all patched task fields when spawning a recurring copy hits the guest row limit", async () => {
+    await asGuest(async () => {
+      const recurring = await createTask({
+        title: "Original title",
+        dueDate: "2026-06-01",
+        recurrenceRule: "daily",
+      });
+      for (let used = (await listTasks()).length; used < MAX_GUEST_ROWS; used++) {
+        await createTask({ title: `Filler ${used}` });
+      }
+      await expect(
+        updateTask(recurring.id, { title: "Mutated title", dueDate: "2026-06-10", status: "done" }),
+      ).rejects.toThrow("Guest users can add up to");
+      expect(await getTask(recurring.id)).toMatchObject({
+        title: "Original title",
+        dueDate: "2026-06-01",
+        status: "todo",
+      });
+    });
+  });
+
   it("still lets a guest at the limit change existing journal entries and habit logs", async () => {
     await asGuest(async () => {
       for (let day = (await listJournalEntries()).length; day < MAX_GUEST_ROWS; day++) {
@@ -286,6 +339,16 @@ describe("limits", () => {
 
 describe("removal", () => {
   it("survives a refresh, then ends and is deleted after the tab stays closed", async () => {
+    await asGuest(async () => {
+      const task = (await listTasks())[0];
+      await createInboxItem({ content: "guest capture", source: "text" });
+      await createFocusSession({
+        taskId: task.id,
+        durationMinutes: 15,
+        mode: "focus",
+        startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+      });
+    });
     await markGuestClosed(guest);
     expect(await asGuest(listTasks)).not.toEqual([]);
     await keepGuest(guest);
@@ -299,6 +362,7 @@ describe("removal", () => {
     await purgeEndedGuests();
     expect((await rowsOf(guest)).flat()).toEqual([]);
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(ownerRows);
+    expect((await (await getDb()).$client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   });
 
   it("deletes a guest that went silent", async () => {

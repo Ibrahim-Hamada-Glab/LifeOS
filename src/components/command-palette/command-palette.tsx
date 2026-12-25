@@ -6,6 +6,7 @@ import {
   FilePlus,
   FileText,
   FolderKanban,
+  Inbox,
   Keyboard,
   Languages,
   ListPlus,
@@ -179,6 +180,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         run: () => openOverlay("task"),
       },
       {
+        id: "cmd-inbox",
+        section: t("palette.sections.quickActions"),
+        title: t("shortcuts.inbox"),
+        hint: "Alt I",
+        icon: Inbox,
+        run: () => openOverlay("inbox"),
+      },
+      {
         id: "cmd-journal",
         section: t("palette.sections.quickActions"),
         title: t("palette.openJournal"),
@@ -278,7 +287,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     });
 
     if (!text) {
-      return [...quickActions.slice(0, 4), ...matchedTags, ...quickActions.slice(4)];
+      return [...quickActions.slice(0, 5), ...matchedTags, ...quickActions.slice(5)];
     }
 
     const matchedActions = isTagPrefix

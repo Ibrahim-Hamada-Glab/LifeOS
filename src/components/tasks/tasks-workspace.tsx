@@ -16,19 +16,24 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { registerTag } from "@/components/dashboard/ui-utils";
+import { useFocusTimer } from "@/components/focus/focus-context";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
+import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
 import { TaskEditModal } from "./task-modal";
 import {
   PRIORITY_META,
+  RECURRENCE_RULES,
   STATUS_LABEL_KEYS,
   type TaskItem,
+  type TaskPatchResponse,
   type TaskPriority,
   type TaskProjectOption,
+  type TaskRecurrenceRule,
   type TaskStatus,
   type TaskTagOption,
 } from "./types";
@@ -60,10 +65,12 @@ export function TasksWorkspace({
   tRef.current = t;
   const fmt = useFormat();
   const { notify } = useShell();
+  const { lastCompletedFocus } = useFocusTimer();
   const quickTitleId = useId();
   const quickDueId = useId();
   const quickPriorityId = useId();
   const quickProjectId = useId();
+  const quickRepeatId = useId();
 
   const [tasks, setTasks] = useState<TaskItem[]>(initialTasks);
   const [projects, setProjects] = useState<TaskProjectOption[]>(initialProjects);
@@ -82,14 +89,32 @@ export function TasksWorkspace({
   const [newPriority, setNewPriority] = useState<TaskPriority>("medium");
   const [newDueDate, setNewDueDate] = useState("");
   const [newProjectId, setNewProjectId] = useState(initialProjectFilter);
+  const [newRecurrenceRule, setNewRecurrenceRule] = useState<TaskRecurrenceRule>("none");
   const [creating, setCreating] = useState(false);
 
   // Edit modal state
   const [editingTaskId, setEditingTaskId] = useState<string | null>(initialEditId);
+  const seenFocusSeqRef = useRef(lastCompletedFocus?.seq ?? 0);
 
   useEffect(() => setTasks(initialTasks), [initialTasks]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setAllTags(initialTags), [initialTags]);
+  useEffect(() => {
+    if (!lastCompletedFocus || lastCompletedFocus.seq <= seenFocusSeqRef.current) return;
+    seenFocusSeqRef.current = lastCompletedFocus.seq;
+    if (!lastCompletedFocus.taskId) return;
+    setTasks((prev) =>
+      prev.map((task) =>
+        task.id === lastCompletedFocus.taskId
+          ? {
+              ...task,
+              totalFocusMinutes:
+                lastCompletedFocus.taskTotalFocusMinutes ?? task.totalFocusMinutes + lastCompletedFocus.addedMinutes,
+            }
+          : task,
+      ),
+    );
+  }, [lastCompletedFocus]);
   useEffect(() => {
     if (initialEditId) setEditingTaskId(initialEditId);
   }, [initialEditId]);
@@ -183,11 +208,13 @@ export function TasksWorkspace({
           priority: newPriority,
           dueDate: newDueDate || (dateScope === "today" ? today : null),
           projectId: newProjectId || null,
+          recurrenceRule: newRecurrenceRule,
           tags: tagFilter ? [tagFilter] : [],
         },
       });
       setTasks((prev) => [...prev, created]);
       setNewTitle("");
+      setNewRecurrenceRule("none");
       notify(t("notices.added"));
     } catch (cause) {
       notify(errorText(t, cause, t("notices.addError")));
@@ -216,13 +243,31 @@ export function TasksWorkspace({
     }
   }
 
+  function applyPatchedTask(response: TaskPatchResponse): TaskItem {
+    const { nextOccurrence, ...saved } = response;
+    if (nextOccurrence) {
+      setTasks((prev) => {
+        const updatedList = prev.map((task) => (task.id === saved.id ? saved : task));
+        return updatedList.some((task) => task.id === nextOccurrence.id)
+          ? updatedList
+          : [...updatedList, nextOccurrence];
+      });
+      if (nextOccurrence.dueDate) {
+        notify(t("notices.recurringCompleted", { date: fmt.shortDate(nextOccurrence.dueDate) }));
+      }
+    } else {
+      setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+    }
+    return saved;
+  }
+
   async function handleSaveTask(id: string, patch: Partial<TaskItem>) {
-    const updated = await apiFetch<TaskItem>(`/api/tasks/${id}`, {
+    const response = await apiFetch<TaskPatchResponse>(`/api/tasks/${id}`, {
       method: "PATCH",
       body: patch,
     });
-    setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)));
-    notify(t("notices.updated"));
+    applyPatchedTask(response);
+    if (!response.nextOccurrence) notify(t("notices.updated"));
   }
 
   async function handleDeleteTask(id: string) {
@@ -243,11 +288,11 @@ export function TasksWorkspace({
     const previousStatus = task.status;
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
-      const updated = await apiFetch<TaskItem>(`/api/tasks/${task.id}`, {
+      const response = await apiFetch<TaskPatchResponse>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((prev) => prev.map((item) => (item.id === task.id ? updated : item)));
+      applyPatchedTask(response);
     } catch {
       // Targeted single-item rollback so concurrent updates to other tasks are never reverted
       setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
@@ -279,7 +324,7 @@ export function TasksWorkspace({
       // Wait for every save, so a re-sync after a failure never reads tasks that are still being reordered
       const results = await Promise.allSettled(
         patches.map((p) =>
-          apiFetch<TaskItem>(`/api/tasks/${p.id}`, {
+          apiFetch<TaskPatchResponse>(`/api/tasks/${p.id}`, {
             method: "PATCH",
             body: { status: p.status, order: p.order },
           }),
@@ -287,8 +332,23 @@ export function TasksWorkspace({
       );
       const saved = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
       if (saved.length < results.length) throw new Error("Some tasks were not saved");
-      const savedById = new Map(saved.map((task) => [task.id, task]));
-      setTasks((prev) => prev.map((task) => savedById.get(task.id) ?? task));
+      const savedById = new Map<string, TaskItem>();
+      const spawned: TaskItem[] = [];
+      for (const entry of saved) {
+        const { nextOccurrence, ...cleanTask } = entry;
+        savedById.set(cleanTask.id, cleanTask);
+        if (nextOccurrence) spawned.push(nextOccurrence);
+      }
+      setTasks((prev) => {
+        const mapped = prev.map((task) => savedById.get(task.id) ?? task);
+        const existingIds = new Set(mapped.map((task) => task.id));
+        const additions = spawned.filter((task) => !existingIds.has(task.id));
+        return additions.length > 0 ? [...mapped, ...additions] : mapped;
+      });
+      const firstSpawned = spawned[0];
+      if (firstSpawned?.dueDate) {
+        notify(t("notices.recurringCompleted", { date: fmt.shortDate(firstSpawned.dueDate) }));
+      }
     } catch {
       // For a single-card patch revert that card; for multi-card rebalance re-sync authoritative state from SQLite
       if (patches.length === 1) {
@@ -428,6 +488,23 @@ export function TasksWorkspace({
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.title}
+            </option>
+          ))}
+        </select>
+
+        <label htmlFor={quickRepeatId} className="sr-only">
+          {t("quickAdd.repeatLabel")}
+        </label>
+        <select
+          id={quickRepeatId}
+          name="recurrenceRule"
+          value={newRecurrenceRule}
+          onChange={(event) => setNewRecurrenceRule(event.target.value as TaskRecurrenceRule)}
+          className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
+        >
+          {RECURRENCE_RULES.map((rule) => (
+            <option key={rule} value={rule}>
+              {t(`recurrence.${rule}`)}
             </option>
           ))}
         </select>
@@ -651,6 +728,9 @@ export function TasksWorkspace({
                         </button>
                       ))}
 
+                      <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} />
+                      <FocusTimeBadge minutes={task.totalFocusMinutes} />
+
                       <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
                         {t(`common:${priority.labelKey}`)}
                       </span>
@@ -688,6 +768,8 @@ export function TasksWorkspace({
                           <span>{fmt.shortDate(task.dueDate)}</span>
                         </span>
                       )}
+
+                      <FocusTaskButton task={task} />
 
                       <button
                         type="button"

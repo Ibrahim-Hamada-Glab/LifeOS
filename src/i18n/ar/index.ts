@@ -3,7 +3,9 @@ import chat from "./chat";
 import common from "./common";
 import dashboard from "./dashboard";
 import errors from "./errors";
+import focus from "./focus";
 import habits from "./habits";
+import inbox from "./inbox";
 import login from "./login";
 import notes from "./notes";
 import projects from "./projects";
@@ -24,6 +26,8 @@ const ar = {
   settings,
   login,
   errors,
+  focus,
+  inbox,
 };
 
 export default ar;

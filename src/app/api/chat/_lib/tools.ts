@@ -1,10 +1,21 @@
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { brokenConstraint } from "@/db/errors";
-import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
+import {
+  INBOX_SOURCES,
+  PROJECT_STATUSES,
+  TASK_PRIORITIES,
+  TASK_RECURRENCE_RULES,
+  TASK_STATUSES,
+  journalEntries,
+  pages,
+  projects,
+} from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
+import { getFocusStats, getTodayFocusMinutes } from "@/services/focus";
 import { getHabit, habitLogSchema, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
+import { countUnprocessedInbox, createInboxItem, createInboxItemSchema, listInboxItems } from "@/services/inbox";
 import { getJournalEntry, listJournalEntries, saveJournalEntry, saveJournalSchema } from "@/services/journal";
 import { createPage, createPageSchema, getPage, updatePage, updatePageSchema } from "@/services/pages";
 import { getScope } from "@/services/scope";
@@ -177,6 +188,10 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
 
       const activeProjects = (await queryProjectsFiltered("active")).items;
       const pinnedNotes = (await queryPagesFiltered({ favoritesOnly: true })).items;
+      const [todayFocusMinutes, unprocessedInboxCount] = await Promise.all([
+        getTodayFocusMinutes(today),
+        countUnprocessedInbox(),
+      ]);
 
       return {
         summary: `Loaded today's summary (${plural(dueToday.length, "task")} due today, ${plural(overdue.length, "overdue")})`,
@@ -189,6 +204,8 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
           journal,
           activeProjects,
           pinnedNotes,
+          todayFocusMinutes,
+          unprocessedInboxCount,
         },
       };
     },
@@ -434,6 +451,15 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         dueDate: { type: "string", nullable: true, description: "Optional due date in YYYY-MM-DD format, or null." },
         tags: { type: "array", items: { type: "string" }, description: "Optional list of tag names." },
         projectId: { type: "string", nullable: true, description: "Optional project ID to link this task to." },
+        recurrenceRule: {
+          type: "string",
+          enum: TASK_RECURRENCE_RULES,
+          description: "Optional recurrence rule (none, daily, weekly, monthly).",
+        },
+        recurrenceInterval: {
+          type: "integer",
+          description: "Optional repeat interval (default: 1, e.g., 2 for every 2 weeks).",
+        },
       },
       required: ["title"],
     },
@@ -445,7 +471,18 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const cleaned = normalizeArgs(
         args,
         ["dueDate", "projectId"],
-        ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
+        [
+          "title",
+          "description",
+          "status",
+          "priority",
+          "dueDate",
+          "tags",
+          "projectId",
+          "order",
+          "recurrenceRule",
+          "recurrenceInterval",
+        ],
       );
       const parsed = createTaskSchema.parse(cleaned);
       const task = await createTask(parsed);
@@ -470,6 +507,15 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         dueDate: { type: "string", nullable: true, description: "New due date (YYYY-MM-DD) or null to clear." },
         tags: { type: "array", items: { type: "string" }, description: "Replacement list of tag names." },
         projectId: { type: "string", nullable: true, description: "New project ID or null to unlink." },
+        recurrenceRule: {
+          type: "string",
+          enum: TASK_RECURRENCE_RULES,
+          description: "New recurrence rule (none, daily, weekly, monthly).",
+        },
+        recurrenceInterval: {
+          type: "integer",
+          description: "New repeat interval (default: 1).",
+        },
       },
       required: ["id"],
     },
@@ -480,7 +526,18 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const cleaned = normalizeArgs(
         rest,
         ["dueDate", "projectId"],
-        ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
+        [
+          "title",
+          "description",
+          "status",
+          "priority",
+          "dueDate",
+          "tags",
+          "projectId",
+          "order",
+          "recurrenceRule",
+          "recurrenceInterval",
+        ],
       );
       const patch = updateTaskSchema.parse(cleaned);
       const task = await updateTask(taskId, patch);
@@ -506,7 +563,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const { id } = z.object({ id: idSchema }).parse(args);
       const task = await updateTask(id, { status: "done" });
       return {
-        summary: `Completed task: ${task.title}`,
+        summary: task.nextOccurrence?.dueDate
+          ? `Completed task: ${task.title} (next scheduled for ${task.nextOccurrence.dueDate})`
+          : `Completed task: ${task.title}`,
         result: task,
       };
     },
@@ -634,6 +693,76 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       return {
         summary: `Saved journal for ${entry.date}`,
         result: entry,
+      };
+    },
+  },
+  {
+    name: "add_inbox_item",
+    kind: "write",
+    description: "Drop a quick thought or idea into the LifeOS Quick Capture Inbox.",
+    parameters: {
+      type: "object",
+      properties: {
+        content: { type: "string", description: "The quick thought or note text to capture." },
+        source: { type: "string", enum: INBOX_SOURCES, description: "Capture source (default: text)." },
+      },
+      required: ["content"],
+    },
+    pendingLabel: () => "Adding to inbox…",
+    execute: async (args) => {
+      const cleaned = normalizeArgs(args, [], ["content", "source"]);
+      const parsed = createInboxItemSchema.parse(cleaned);
+      const item = await createInboxItem(parsed);
+      const preview = item.content.length > 48 ? `${item.content.slice(0, 48)}…` : item.content;
+      return {
+        summary: `Captured to inbox: ${preview}`,
+        result: item,
+      };
+    },
+  },
+  {
+    name: "list_inbox",
+    kind: "read",
+    description: "List quick-capture inbox items (unprocessed by default).",
+    parameters: {
+      type: "object",
+      properties: {
+        includeProcessed: {
+          type: "boolean",
+          description: "If true, include already processed inbox items as well (default: false).",
+        },
+      },
+    },
+    pendingLabel: () => "Listing inbox…",
+    execute: async (args) => {
+      const { includeProcessed = false } = z.object({ includeProcessed: z.boolean().optional() }).parse(args);
+      const items = await listInboxItems({
+        processed: includeProcessed ? undefined : false,
+        limit: MAX_TOOL_LIST_ROWS,
+      });
+      return {
+        summary: `Listed ${plural(items.length, "inbox item")}`,
+        result: items,
+      };
+    },
+  },
+  {
+    name: "get_focus_stats",
+    kind: "read",
+    description: "Get focus timer statistics: today's focus minutes, 7-day focus minutes, all-time totals, and top focused tasks.",
+    parameters: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "Local date in YYYY-MM-DD format (defaults to today)." },
+      },
+    },
+    pendingLabel: () => "Loading focus stats…",
+    execute: async (args) => {
+      const { date } = z.object({ date: dateSchema.optional() }).parse(args);
+      const stats = await getFocusStats(date ?? todayLocal());
+      return {
+        summary: `Focus stats: ${stats.todayMinutes}m today (${stats.weekMinutes}m past 7 days)`,
+        result: stats,
       };
     },
   },

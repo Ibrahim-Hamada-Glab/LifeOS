@@ -1,0 +1,45 @@
+export default {
+  timerLabel: "مؤقت التركيز",
+  generalFocus: "جلسة تركيز",
+  modes: {
+    focus: "تركيز",
+    short_break: "استراحة قصيرة",
+    long_break: "استراحة طويلة",
+    quick_1m: "تركيز 1 د",
+  },
+  shortPresets: {
+    focus: "25 د",
+    short_break: "5 د",
+    long_break: "15 د",
+    quick_1m: "1 د",
+  },
+  controls: {
+    pause: "إيقاف مؤقت",
+    resume: "استئناف",
+    reset: "إعادة ضبط",
+    finishEarly: "إنهاء مبكر",
+    dismiss: "إغلاق المؤقت",
+    soundOn: "كتم صوت الانتهاء",
+    soundOff: "تفعيل صوت الانتهاء",
+    notificationsOn: "تعطيل إشعارات سطح المكتب",
+    notificationsOff: "تفعيل إشعارات سطح المكتب",
+    notificationsBlocked: "إشعارات سطح المكتب محظورة في إعدادات المتصفح.",
+  },
+  notices: {
+    focusSaved: "تم حفظ جلسة التركيز (+{{duration}})",
+    breakDone: "انتهت الاستراحة! مستعد للعودة إلى التركيز.",
+    saveError: "تعذّر حفظ جلسة التركيز.",
+  },
+  notification: {
+    focusDoneTitle: "انتهت جلسة التركيز!",
+    focusDoneBody: "تم تسجيل {{duration}} من وقت التركيز.",
+    focusDoneTaskBody: "تم تسجيل {{duration}} على «{{task}}».",
+    breakDoneTitle: "انتهت الاستراحة!",
+    breakDoneBody: "حان وقت العودة إلى التركيز.",
+  },
+  duration: {
+    minutes: "{{count}} د",
+    hours: "{{count}} س",
+    hoursMinutes: "{{hours}} س {{minutes}} د",
+  },
+};

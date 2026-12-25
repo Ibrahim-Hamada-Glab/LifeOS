@@ -25,6 +25,7 @@ import { AlertCircle, Calendar, GripVertical, Pencil, Plus } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useFormat } from "@/i18n/use-format";
+import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
 import {
   KANBAN_COLUMNS,
   PRIORITY_META,
@@ -91,14 +92,17 @@ function KanbanCardContent({
         </div>
 
         {onEdit && (
-          <button
-            type="button"
-            onClick={() => onEdit(task)}
-            aria-label={t("kanban.editAria", { title: task.title })}
-            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-accent-fg"
-          >
-            <Pencil className="size-3.5" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <FocusTaskButton task={task} size="sm" />
+            <button
+              type="button"
+              onClick={() => onEdit(task)}
+              aria-label={t("kanban.editAria", { title: task.title })}
+              className="grid size-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-accent-fg"
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
 
@@ -106,6 +110,9 @@ function KanbanCardContent({
         <span className={`rounded-md border px-1.5 py-0.5 font-medium ${priority.badgeClass}`}>
           {t(`common:${priority.labelKey}`)}
         </span>
+
+        <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} compact />
+        <FocusTimeBadge minutes={task.totalFocusMinutes} compact />
 
         {task.dueDate && (
           <span

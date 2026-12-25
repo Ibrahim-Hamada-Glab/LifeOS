@@ -29,6 +29,13 @@
       "when": 1798222825013,
       "tag": "0003_guest_tenants",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798231663669,
+      "tag": "0004_furry_sabra",
+      "breakpoints": true
     }
   ]
 }

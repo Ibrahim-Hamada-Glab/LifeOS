@@ -1,7 +1,9 @@
 import { and, count, eq } from "drizzle-orm";
 import { tasks, type TASK_STATUSES } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
+import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
+import { countUnprocessedInbox } from "@/services/inbox";
 import { listJournalEntries } from "@/services/journal";
 import { getProject, listProjects } from "@/services/projects";
 import { getScope } from "@/services/scope";
@@ -52,13 +54,34 @@ export async function findJournalEntry(date: string) {
 
 export async function getTodaySummary() {
   const date = todayLocal();
-  const [overdueTasks, tasksDueToday, tasksInProgress, habits, journal, activeProjects] = await Promise.all([
+  const [
+    overdueTasks,
+    tasksDueToday,
+    tasksInProgress,
+    habits,
+    journal,
+    activeProjects,
+    todayFocusMinutes,
+    unprocessedInboxCount,
+  ] = await Promise.all([
     listTasks({ dueTo: addDays(date, -1), open: true }),
     listTasks({ dueFrom: date, dueTo: date }),
     listTasks({ status: "in_progress" }),
     listHabitsForDate(date),
     findJournalEntry(date),
     listProjectsWithProgress({ status: "active" }),
+    getTodayFocusMinutes(date),
+    countUnprocessedInbox(),
   ]);
-  return { date, overdueTasks, tasksDueToday, tasksInProgress, habits, journal, activeProjects };
+  return {
+    date,
+    overdueTasks,
+    tasksDueToday,
+    tasksInProgress,
+    habits,
+    journal,
+    activeProjects,
+    todayFocusMinutes,
+    unprocessedInboxCount,
+  };
 }

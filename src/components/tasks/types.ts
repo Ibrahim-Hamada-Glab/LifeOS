@@ -1,5 +1,6 @@
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type TaskPriority = "low" | "medium" | "high";
+export type TaskRecurrenceRule = "none" | "daily" | "weekly" | "monthly";
 
 export type TaskItem = {
   id: string;
@@ -11,8 +12,15 @@ export type TaskItem = {
   tags: string[];
   projectId: string | null;
   order: number;
+  recurrenceRule: TaskRecurrenceRule;
+  recurrenceInterval: number;
+  totalFocusMinutes: number;
   createdAt: string;
   updatedAt: string;
+};
+
+export type TaskPatchResponse = TaskItem & {
+  nextOccurrence?: TaskItem;
 };
 
 export type TaskProjectOption = {
@@ -41,6 +49,8 @@ export const STATUS_LABEL_KEYS: Record<TaskStatus, StatusLabelKey> = {
   in_progress: "status.in_progress",
   done: "status.done",
 };
+
+export const RECURRENCE_RULES: TaskRecurrenceRule[] = ["none", "daily", "weekly", "monthly"];
 
 export const PRIORITY_META: Record<TaskPriority, { labelKey: PriorityLabelKey; badgeClass: string; dotClass: string }> =
   {

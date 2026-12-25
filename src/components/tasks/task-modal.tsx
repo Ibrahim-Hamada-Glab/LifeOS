@@ -5,7 +5,16 @@ import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
 import { errorText } from "@/i18n/error-text";
-import type { TaskItem, TaskPriority, TaskProjectOption, TaskStatus, TaskTagOption } from "./types";
+import { MAX_RECURRENCE_INTERVAL } from "@/lib/limits";
+import {
+  RECURRENCE_RULES,
+  type TaskItem,
+  type TaskPriority,
+  type TaskProjectOption,
+  type TaskRecurrenceRule,
+  type TaskStatus,
+  type TaskTagOption,
+} from "./types";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-accent";
 const MAX_TAG_LENGTH = 50;
@@ -34,6 +43,8 @@ export function TaskEditModal({
   const priorityId = useId();
   const dueId = useId();
   const projectIdInput = useId();
+  const repeatId = useId();
+  const intervalId = useId();
   const tagInputId = useId();
 
   const [title, setTitle] = useState(task.title);
@@ -42,6 +53,8 @@ export function TaskEditModal({
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [projectId, setProjectId] = useState(task.projectId ?? "");
+  const [recurrenceRule, setRecurrenceRule] = useState<TaskRecurrenceRule>(task.recurrenceRule);
+  const [recurrenceIntervalDraft, setRecurrenceIntervalDraft] = useState<string>(String(task.recurrenceInterval || 1));
   const [tags, setTags] = useState<string[]>(task.tags);
   const [tagDraft, setTagDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -97,6 +110,10 @@ export function TaskEditModal({
     const finalTags = pendingTag ? [...new Set([...tags, pendingTag])] : tags;
     if (pendingTag) void onEnsureTag(pendingTag);
     try {
+      const parsedInterval = Number.parseInt(recurrenceIntervalDraft, 10);
+      const clampedInterval = Number.isFinite(parsedInterval)
+        ? Math.min(MAX_RECURRENCE_INTERVAL, Math.max(1, parsedInterval))
+        : 1;
       await onSave(task.id, {
         title: trimmed,
         description,
@@ -104,6 +121,8 @@ export function TaskEditModal({
         priority,
         dueDate: dueDate || null,
         projectId: projectId || null,
+        recurrenceRule,
+        recurrenceInterval: recurrenceRule === "none" ? 1 : clampedInterval,
         tags: finalTags,
       });
       onClose();
@@ -241,6 +260,55 @@ export function TaskEditModal({
               ))}
             </select>
           </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor={repeatId} className="block text-xs font-medium text-muted">
+              {t("recurrence.label")}
+            </label>
+            <select
+              id={repeatId}
+              name="recurrenceRule"
+              value={recurrenceRule}
+              onChange={(event) => {
+                const next = event.target.value as TaskRecurrenceRule;
+                setRecurrenceRule(next);
+                if (next === "none") setRecurrenceIntervalDraft("1");
+              }}
+              className={FIELD}
+            >
+              {RECURRENCE_RULES.map((rule) => (
+                <option key={rule} value={rule}>
+                  {t(`recurrence.${rule}`)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {recurrenceRule !== "none" && (
+            <div className="space-y-1.5">
+              <label htmlFor={intervalId} className="block text-xs font-medium text-muted">
+                {t("recurrence.intervalLabel")}
+              </label>
+              <input
+                id={intervalId}
+                name="recurrenceInterval"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_RECURRENCE_INTERVAL}
+                value={recurrenceIntervalDraft}
+                onChange={(event) => setRecurrenceIntervalDraft(event.target.value)}
+                onBlur={() => {
+                  const parsed = Number.parseInt(recurrenceIntervalDraft, 10);
+                  const normalized = Number.isFinite(parsed)
+                    ? Math.min(MAX_RECURRENCE_INTERVAL, Math.max(1, parsed))
+                    : 1;
+                  setRecurrenceIntervalDraft(String(normalized));
+                }}
+                className={FIELD}
+              />
+            </div>
+          )}
         </div>
 
         {/* Tags */}

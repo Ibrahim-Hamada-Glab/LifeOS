@@ -10,6 +10,7 @@ export default {
   tasksLeft_few: "{{count}} مهام متبقية",
   tasksLeft_many: "{{count}} مهمة متبقية",
   tasksLeft_other: "{{count}} مهمة متبقية",
+  focusTodayStat: "{{duration}} تركيز اليوم",
   projectTasksCount_zero: "{{done}}/{{count}} مهام",
   projectTasksCount_one: "{{done}}/{{count}} مهمة",
   projectTasksCount_two: "{{done}}/{{count}} مهمتان",
@@ -44,6 +45,7 @@ export default {
     daysAgo_other: "منذ {{count}} يوم",
   },
   actions: {
+    quickCapture: "التقاط سريع",
     newNote: "ملاحظة جديدة",
     quickTask: "مهمة سريعة",
     openJournal: "فتح يوميات اليوم",
@@ -60,6 +62,7 @@ export default {
     quickAddLabel: "إضافة سريعة لمهمة اليوم",
     quickAddPlaceholder: "أضف مهمة لليوم...",
     priorityLabel: "أولوية المهمة",
+    repeatLabel: "تكرار المهمة",
     addedNotice: "تمت إضافة المهمة لليوم",
     addError: "تعذّرت إضافة المهمة.",
     updateError: "تعذّر تحديث المهمة. حاول مرة أخرى.",

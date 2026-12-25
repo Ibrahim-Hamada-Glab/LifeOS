@@ -1,6 +1,6 @@
 "use client";
 
-import { Keyboard, Languages, MessageSquare, Moon, PanelLeft, Search, Sun } from "lucide-react";
+import { Inbox, Keyboard, Languages, MessageSquare, Moon, PanelLeft, Search, Sun } from "lucide-react";
 import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { LANGUAGE_NAMES } from "@/i18n/languages";
@@ -39,6 +39,9 @@ export function TopBar() {
         <kbd className="ms-auto hidden font-sans text-xs sm:inline">Ctrl K</kbd>
       </button>
       <div className="ms-auto flex items-center">
+        <IconButton label={t("quickCapture")} onClick={() => openOverlay("inbox")}>
+          <Inbox />
+        </IconButton>
         <IconButton label={t("keyboardShortcuts")} className="hidden sm:grid" onClick={() => openOverlay("help")}>
           <Keyboard />
         </IconButton>
