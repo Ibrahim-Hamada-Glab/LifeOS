@@ -25,7 +25,7 @@ If `npm install` fails while compiling `better-sqlite3`, run `npm install --igno
 
 The `lifeos` MCP server lets AI agents on your computer read and update your data. It uses the same database as the web app, and both can run at the same time.
 
-**1. Build the server** in the LifeOS folder. Repeat this after you update LifeOS.
+**1. Build the server** in the LifeOS folder. After you update LifeOS, repeat this and restart the web app.
 
 ```sh
 npm run build:mcp

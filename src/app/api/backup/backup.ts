@@ -73,15 +73,29 @@ const readMigrations = (): Migrations => readMigrationFiles({ migrationsFolder: 
 
 const isLocalSetting = (key: unknown) => key === SEEDED_KEY || String(key).startsWith(AI_PREFIX);
 
+/** The MCP server may have updated the shared database while this older app was still running. */
+function assertKnownTables(tx: Transaction) {
+  const names = tx.all<{ name: string }>(
+    sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name <> '__drizzle_migrations' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
+  );
+  const known = new Set(TABLES.map(({ name }) => name));
+  if (names.some(({ name }) => !known.has(name))) {
+    throw new InvalidInputError("LifeOS was updated. Restart it, then export again");
+  }
+}
+
 export function exportBackup(): Backup {
   // One transaction, so a write by another process cannot land between two tables.
-  const { schemaVersion, data } = getDb().transaction((tx) => ({
-    // Counted in the database: the files on disk may already be newer than the open database.
-    schemaVersion: tx.get<{ applied: number }>(sql`SELECT count(*) AS applied FROM __drizzle_migrations`).applied,
-    data: Object.fromEntries(
-      TABLES.map(({ name, table }) => [name, tx.all<Backup["data"][string][number]>(sql`SELECT * FROM ${table}`)]),
-    ),
-  }));
+  const { schemaVersion, data } = getDb().transaction((tx) => {
+    assertKnownTables(tx);
+    return {
+      // Counted in the database: the files on disk may already be newer than the open database.
+      schemaVersion: tx.get<{ applied: number }>(sql`SELECT count(*) AS applied FROM __drizzle_migrations`).applied,
+      data: Object.fromEntries(
+        TABLES.map(({ name, table }) => [name, tx.all<Backup["data"][string][number]>(sql`SELECT * FROM ${table}`)]),
+      ),
+    };
+  });
   data[SETTINGS] = data[SETTINGS].filter((row) => !isLocalSetting(row.key));
   return { app: "lifeos", version: FORMAT_VERSION, schemaVersion, exportedAt: new Date().toISOString(), data };
 }
