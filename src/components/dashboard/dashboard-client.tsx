@@ -18,10 +18,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatShortDate, greetingForHour } from "@/components/dashboard/ui-utils";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
 import { useShell } from "@/components/shell/shell-context";
+import { STATUS_LABELS } from "@/components/tasks/types";
 import { apiFetch } from "@/lib/client-api";
 
 export type DashboardTask = {
@@ -59,6 +60,10 @@ export type DashboardNote = {
 };
 
 const DAY_CHECK_MS = 60_000;
+
+// Invisible padding that makes small controls about 44px to tap without changing the layout.
+const TEXT_LINK_HIT_AREA = "relative before:absolute before:-inset-x-2 before:-inset-y-3.5";
+const CHECKBOX_HIT_AREA = "relative before:absolute before:-inset-2.5";
 
 type DashboardProps = {
   today: string;
@@ -134,6 +139,9 @@ export function DashboardClient({
   const [habitLogs, setHabitLogs] = useState(initialHabitLogs);
   const [projects, setProjects] = useState(initialProjects);
   const [notes, setNotes] = useState(initialNotes);
+
+  // Status each task had before it was completed here, so reopening it does not lose "in progress".
+  const statusBeforeDone = useRef(new Map<string, DashboardTask["status"]>());
 
   const [quickTitle, setQuickTitle] = useState("");
   const [quickPriority, setQuickPriority] = useState<DashboardTask["priority"]>("medium");
@@ -239,7 +247,9 @@ export function DashboardClient({
 
   async function toggleTaskDone(task: DashboardTask) {
     const previousStatus = task.status;
-    const nextStatus: DashboardTask["status"] = task.status === "done" ? "todo" : "done";
+    const nextStatus: DashboardTask["status"] =
+      previousStatus === "done" ? (statusBeforeDone.current.get(task.id) ?? "todo") : "done";
+    if (previousStatus !== "done") statusBeforeDone.current.set(task.id, previousStatus);
     setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
       const updated = await apiFetch<DashboardTask>(`/api/tasks/${task.id}`, {
@@ -406,7 +416,7 @@ export function DashboardClient({
             </div>
             <Link
               href="/tasks"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+              className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
               <span>View all</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
@@ -440,7 +450,7 @@ export function DashboardClient({
                         onClick={() => void toggleTaskDone(task)}
                         aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
                         aria-pressed={done}
-                        className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
+                        className={`${CHECKBOX_HIT_AREA} mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg`}
                       >
                         {done ? (
                           <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
@@ -466,6 +476,11 @@ export function DashboardClient({
                           <span className={`rounded-md border px-1.5 py-0.5 font-medium ${priorityMeta.className}`}>
                             {priorityMeta.label}
                           </span>
+                          {task.status === "in_progress" && (
+                            <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg">
+                              {STATUS_LABELS.in_progress}
+                            </span>
+                          )}
                           {overdue && task.dueDate && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />
@@ -508,30 +523,32 @@ export function DashboardClient({
               placeholder="Add a task for today..."
               value={quickTitle}
               onChange={(event) => setQuickTitle(event.target.value)}
-              className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 text-sm placeholder:text-muted focus:border-accent"
+              className="h-10 min-w-0 grow basis-52 rounded-lg border border-line bg-bg px-3 text-sm placeholder:text-muted focus:border-accent"
             />
-            <label htmlFor={quickPriorityId} className="sr-only">
-              Task priority
-            </label>
-            <select
-              id={quickPriorityId}
-              name="priority"
-              value={quickPriority}
-              onChange={(event) => setQuickPriority(event.target.value as DashboardTask["priority"])}
-              className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
-            >
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-            <button
-              type="submit"
-              disabled={addingTask || !quickTitle.trim()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              <span>Add</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <label htmlFor={quickPriorityId} className="sr-only">
+                Task priority
+              </label>
+              <select
+                id={quickPriorityId}
+                name="priority"
+                value={quickPriority}
+                onChange={(event) => setQuickPriority(event.target.value as DashboardTask["priority"])}
+                className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
+              >
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <button
+                type="submit"
+                disabled={addingTask || !quickTitle.trim()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                <span>Add</span>
+              </button>
+            </div>
           </form>
         </section>
 
@@ -544,7 +561,7 @@ export function DashboardClient({
             </div>
             <Link
               href="/habits"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+              className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
               <span>Tracker &amp; Journal</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
@@ -580,7 +597,7 @@ export function DashboardClient({
                 <p className="text-sm text-muted">No habits yet.</p>
                 <Link
                   href="/habits"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                  className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
                 >
                   Create your first habit
                 </Link>
@@ -653,7 +670,7 @@ export function DashboardClient({
             </div>
             <Link
               href="/projects"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+              className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
               <span>All projects</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
@@ -665,7 +682,7 @@ export function DashboardClient({
               <p className="text-sm text-muted">No active projects right now.</p>
               <Link
                 href="/projects"
-                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
               >
                 Start a project
               </Link>
@@ -742,7 +759,7 @@ export function DashboardClient({
             </div>
             <Link
               href="/notes"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+              className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
               <span>All notes</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
@@ -755,7 +772,7 @@ export function DashboardClient({
               <button
                 type="button"
                 onClick={() => openOverlay("note")}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
               >
                 + New Note
               </button>
