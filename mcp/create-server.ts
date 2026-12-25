@@ -1,11 +1,13 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { PROJECT_STATUSES } from "@/db/schema";
+import { INBOX_SOURCES, PROJECT_STATUSES } from "@/db/schema";
 import { brokenConstraint } from "@/db/errors";
 import { todayLocal } from "@/lib/date";
 import { MAX_LIST_LIMIT } from "@/lib/limits";
 import { NotFoundError } from "@/services/errors";
+import { getFocusStats } from "@/services/focus";
 import { setHabitLog } from "@/services/habits";
+import { createInboxItem, inboxContentSchema, listInboxItems } from "@/services/inbox";
 import { saveJournalEntry, saveJournalSchema } from "@/services/journal";
 import { createPage, createPageSchema, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
 import { createProject, createProjectSchema } from "@/services/projects";
@@ -219,6 +221,45 @@ function registerTools(server: McpServer) {
       annotations: UPDATE,
     },
     ({ date, ...input }) => reply(() => saveJournalEntry(date ?? todayLocal(), saveJournalSchema.parse(input))),
+  );
+
+  server.registerTool(
+    "add_inbox_item",
+    {
+      description: "Capture a quick thought or idea into the Quick Capture Inbox.",
+      inputSchema: z.strictObject({
+        content: inboxContentSchema,
+        source: z.enum(INBOX_SOURCES).default("text"),
+      }),
+      annotations: CREATE,
+    },
+    (input) => reply(() => createInboxItem(input)),
+  );
+  server.registerTool(
+    "list_inbox",
+    {
+      description: "List quick-capture inbox items one page at a time (unprocessed items by default).",
+      inputSchema: z.strictObject({
+        includeProcessed: z.boolean().default(false),
+        ...pagingInput,
+      }),
+      annotations: READ,
+    },
+    ({ includeProcessed, limit, offset }) =>
+      reply(() =>
+        readPage({ limit, offset }, (paging) =>
+          listInboxItems({ ...paging, processed: includeProcessed ? undefined : false }),
+        ),
+      ),
+  );
+  server.registerTool(
+    "get_focus_stats",
+    {
+      description: "Get focus timer statistics for a date (today, past 7 days, all-time totals, and top focused tasks).",
+      inputSchema: z.strictObject({ date: dateInput }),
+      annotations: READ,
+    },
+    ({ date }) => reply(() => getFocusStats(date ?? todayLocal())),
   );
 }
 

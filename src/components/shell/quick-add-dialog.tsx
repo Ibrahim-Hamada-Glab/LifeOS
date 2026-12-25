@@ -27,7 +27,7 @@ const KINDS = {
 } as const;
 
 export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: () => void }) {
-  const { t } = useTranslation(["shell", "common"]);
+  const { t } = useTranslation(["shell", "tasks", "common"]);
   const { notify, quickTaskDueDate } = useShell();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -41,7 +41,12 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
     const body =
       kind === "note"
         ? { title: form.get("title") }
-        : { title: form.get("title"), dueDate: form.get("dueDate") || null, priority: form.get("priority") };
+        : {
+            title: form.get("title"),
+            dueDate: form.get("dueDate") || null,
+            priority: form.get("priority"),
+            recurrenceRule: form.get("recurrenceRule") || "none",
+          };
     setSaving(true);
     try {
       await apiFetch(path, { method: "POST", body, forceRefresh: true });
@@ -62,7 +67,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
           <input name="title" required autoFocus maxLength={MAX_TITLE} dir="auto" autoComplete="off" className={FIELD} />
         </label>
         {kind === "task" && (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <label className="space-y-1.5 text-sm">
               <span className="text-muted">{t("common:labels.dueDate")}</span>
               <input name="dueDate" type="date" defaultValue={quickTaskDueDate} className={FIELD} />
@@ -73,6 +78,15 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
                 <option value="low">{t("common:priority.low")}</option>
                 <option value="medium">{t("common:priority.medium")}</option>
                 <option value="high">{t("common:priority.high")}</option>
+              </select>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="text-muted">{t("quickAdd.repeatLabel")}</span>
+              <select name="recurrenceRule" defaultValue="none" className={FIELD}>
+                <option value="none">{t("tasks:recurrence.none")}</option>
+                <option value="daily">{t("tasks:recurrence.daily")}</option>
+                <option value="weekly">{t("tasks:recurrence.weekly")}</option>
+                <option value="monthly">{t("tasks:recurrence.monthly")}</option>
               </select>
             </label>
           </div>

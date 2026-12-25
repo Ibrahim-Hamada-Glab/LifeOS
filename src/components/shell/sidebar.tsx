@@ -39,7 +39,7 @@ export function SidebarContent({
   onNavigate?: () => void;
 }) {
   const { t } = useTranslation("shell");
-  const { isGuest, notify } = useShell();
+  const { isGuest, inboxCount, notify } = useShell();
   const logOutLabel = isGuest ? t("endGuestSession") : t("logOut");
   const pathname = usePathname();
   const labelClass = collapsed ? "sr-only" : "truncate";
@@ -54,19 +54,31 @@ export function SidebarContent({
         {NAV_ITEMS.map(({ href, labelKey, icon: Icon }) => {
           const label = t(labelKey);
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          const showBadge = href === "/inbox" && inboxCount > 0;
           return (
             <Link
               key={href}
               href={href}
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
-              title={collapsed ? label : undefined}
-              className={`flex h-10 items-center gap-3 rounded-lg px-2.5 text-sm font-medium ${
+              title={collapsed ? (showBadge ? `${label} (${inboxCount})` : label) : undefined}
+              className={`relative flex h-10 items-center gap-3 rounded-lg px-2.5 text-sm font-medium ${
                 active ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:bg-indigo-500/10 hover:text-fg"
               }`}
             >
               <Icon className="size-5 shrink-0" aria-hidden="true" />
               <span className={labelClass}>{label}</span>
+              {showBadge &&
+                (collapsed ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 end-2 size-2 rounded-full bg-accent"
+                  />
+                ) : (
+                  <span className="ms-auto rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-accent-fg">
+                    <bdi>{inboxCount}</bdi>
+                  </span>
+                ))}
               <NavLinkPending collapsed={collapsed} />
             </Link>
           );

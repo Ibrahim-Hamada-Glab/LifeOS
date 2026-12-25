@@ -115,7 +115,7 @@ export function CalendarWorkspace({
   initialJournals: CalendarJournalSummary[];
   initialProjects: CalendarProject[];
 }) {
-  const { t } = useTranslation(["calendar", "common", "habits"]);
+  const { t } = useTranslation(["calendar", "common", "habits", "tasks"]);
   const tRef = useRef(t);
   tRef.current = t;
   const fmt = useFormat();
@@ -332,12 +332,12 @@ export function CalendarWorkspace({
     const nextStatus: CalendarTask["status"] = task.status === "done" ? "todo" : "done";
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
-      const updated = await apiFetch<CalendarTask>(`/api/tasks/${task.id}`, {
+      const updated = await apiFetch<CalendarTask & { nextOccurrence?: CalendarTask }>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((prev) =>
-        prev.map((item) =>
+      setTasks((prev) => {
+        const mapped = prev.map((item) =>
           item.id === task.id
             ? {
                 id: updated.id,
@@ -349,8 +349,27 @@ export function CalendarWorkspace({
                 order: updated.order,
               }
             : item,
-        ),
-      );
+        );
+        if (updated.nextOccurrence && !mapped.some((item) => item.id === updated.nextOccurrence!.id)) {
+          const next = updated.nextOccurrence;
+          return [
+            ...mapped,
+            {
+              id: next.id,
+              title: next.title,
+              status: next.status,
+              priority: next.priority,
+              dueDate: next.dueDate,
+              projectId: next.projectId,
+              order: next.order,
+            },
+          ];
+        }
+        return mapped;
+      });
+      if (updated.nextOccurrence?.dueDate) {
+        notify(t("tasks:notices.recurringCompleted", { date: fmt.shortDate(updated.nextOccurrence.dueDate) }));
+      }
     } catch {
       // Targeted single-item rollback
       setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));

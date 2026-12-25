@@ -2,6 +2,9 @@ import { index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteCo
 
 export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
 export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
+export const TASK_RECURRENCE_RULES = ["none", "daily", "weekly", "monthly"] as const;
+export const FOCUS_MODES = ["focus", "break"] as const;
+export const INBOX_SOURCES = ["text", "voice"] as const;
 export const PROJECT_STATUSES = ["active", "on_hold", "completed", "archived"] as const;
 export const CHAT_ROLES = ["user", "assistant", "system", "tool"] as const;
 /** "stopping" means the user asked a running reply to stop. Messages that were never streamed are complete. */
@@ -98,6 +101,9 @@ export const tasks = sqliteTable(
     tags: tagNames(),
     projectId: text().references(() => projects.id, { onDelete: "set null" }),
     order: integer().notNull().default(0),
+    recurrenceRule: text({ enum: TASK_RECURRENCE_RULES }).notNull().default("none"),
+    recurrenceInterval: integer().notNull().default(1),
+    totalFocusMinutes: integer().notNull().default(0),
     createdAt: timestamp(),
     updatedAt: timestamp(),
   },
@@ -194,4 +200,34 @@ export const settings = sqliteTable(
     value: text().notNull(),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
+);
+
+export const focusSessions = sqliteTable(
+  "focusSessions",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    taskId: text().references(() => tasks.id, { onDelete: "set null" }),
+    durationMinutes: integer().notNull(),
+    mode: text({ enum: FOCUS_MODES }).notNull().default("focus"),
+    startedAt: text().notNull(),
+    completedAt: timestamp(),
+  },
+  (t) => [
+    index("focusSessions_tenantId_completedAt_idx").on(t.tenantId, t.completedAt),
+    index("focusSessions_taskId_idx").on(t.taskId),
+  ],
+);
+
+export const inboxItems = sqliteTable(
+  "inboxItems",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    content: text().notNull(),
+    source: text({ enum: INBOX_SOURCES }).notNull().default("text"),
+    processed: integer({ mode: "boolean" }).notNull().default(false),
+    createdAt: timestamp(),
+  },
+  (t) => [index("inboxItems_tenantId_processed_createdAt_idx").on(t.tenantId, t.processed, t.createdAt)],
 );

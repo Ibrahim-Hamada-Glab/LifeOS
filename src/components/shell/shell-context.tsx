@@ -10,7 +10,7 @@ import { createSaveQueue } from "@/lib/settings-patch";
 import { matchShortcut } from "@/lib/shortcuts";
 import type { AppSettings } from "@/services/settings";
 
-export type Overlay = "palette" | "note" | "task" | "help" | "drawer";
+export type Overlay = "palette" | "note" | "task" | "inbox" | "help" | "drawer";
 
 type Shell = {
   isGuest: boolean;
@@ -22,6 +22,9 @@ type Shell = {
   /** Due date a new quick task starts with, or "" for none. Set by the page on screen. */
   quickTaskDueDate: string;
   setQuickTaskDueDate: (isoDate: string) => void;
+  inboxCount: number;
+  setInboxCount: (count: number) => void;
+  adjustInboxCount: (delta: number) => void;
   toggleSidebar: () => void;
   chatOpen: boolean;
   toggleChat: () => void;
@@ -50,9 +53,19 @@ function applyToDocument(theme: AppSettings["theme"]) {
   root.dataset.theme = theme;
 }
 
-type ShellProviderProps = { initialSettings: AppSettings; isGuest: boolean; children: ReactNode };
+type ShellProviderProps = {
+  initialSettings: AppSettings;
+  isGuest: boolean;
+  initialInboxCount?: number;
+  children: ReactNode;
+};
 
-export function ShellProvider({ initialSettings, isGuest, children }: ShellProviderProps) {
+export function ShellProvider({
+  initialSettings,
+  isGuest,
+  initialInboxCount = 0,
+  children,
+}: ShellProviderProps) {
   const { i18n } = useTranslation();
   const [settings, setSettings] = useState(initialSettings);
   const [enqueueSave] = useState(() =>
@@ -62,9 +75,20 @@ export function ShellProvider({ initialSettings, isGuest, children }: ShellProvi
   );
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [quickTaskDueDate, setQuickTaskDueDate] = useState("");
+  const [inboxCount, setInboxCountState] = useState(initialInboxCount);
   const [chatOpen, setChatOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => setInboxCountState(initialInboxCount), [initialInboxCount]);
+
+  const setInboxCount = useCallback((count: number) => {
+    setInboxCountState(Math.max(0, count));
+  }, []);
+
+  const adjustInboxCount = useCallback((delta: number) => {
+    setInboxCountState((current) => Math.max(0, current + delta));
+  }, []);
 
   const notify = useCallback((message: string) => {
     clearTimeout(noticeTimer.current);
@@ -134,13 +158,29 @@ export function ShellProvider({ initialSettings, isGuest, children }: ShellProvi
       closeOverlay: () => setOverlay(null),
       quickTaskDueDate,
       setQuickTaskDueDate,
+      inboxCount,
+      setInboxCount,
+      adjustInboxCount,
       toggleSidebar,
       chatOpen,
       toggleChat: () => setChatOpen((open) => !open),
       notice,
       notify,
     }),
-    [isGuest, settings, saveSettings, overlay, quickTaskDueDate, toggleSidebar, chatOpen, notice, notify],
+    [
+      isGuest,
+      settings,
+      saveSettings,
+      overlay,
+      quickTaskDueDate,
+      inboxCount,
+      setInboxCount,
+      adjustInboxCount,
+      toggleSidebar,
+      chatOpen,
+      notice,
+      notify,
+    ],
   );
 
   return <ShellContext value={shell}>{children}</ShellContext>;

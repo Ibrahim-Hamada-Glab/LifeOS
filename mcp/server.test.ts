@@ -38,6 +38,7 @@ describe("tools", () => {
         "list_projects", "create_project", "get_project_progress",
         "list_habits", "log_habit",
         "get_journal", "upsert_journal",
+        "add_inbox_item", "list_inbox", "get_focus_stats",
       ].sort(),
     );
     const updateTask = tools.find((tool) => tool.name === "update_task");
@@ -100,6 +101,23 @@ describe("tools", () => {
     await call("upsert_journal", { date, content: "Good day" });
     await call("upsert_journal", { date, mood: "calm" });
     expect((await call("get_journal", { date })).entry).toMatchObject({ content: "Good day", mood: "calm" });
+  });
+
+  it("captures and lists inbox items and returns focus stats", async () => {
+    const captured = await call("add_inbox_item", { content: "MCP quick thought" });
+    expect(captured).toMatchObject({ content: "MCP quick thought", processed: false, source: "text" });
+    const inbox = await call("list_inbox");
+    expect(inbox.items.map((item: { id: string }) => item.id)).toContain(captured.id);
+    const stats = await call("get_focus_stats");
+    expect(stats).toMatchObject({ date: todayLocal(), todayMinutes: 0, weekMinutes: 0 });
+
+    const recurring = await call("create_task", {
+      title: "Daily MCP task",
+      dueDate: "2026-04-01",
+      recurrenceRule: "daily",
+    });
+    const done = await call("complete_task", { id: recurring.id });
+    expect(done.nextOccurrence).toMatchObject({ title: "Daily MCP task", status: "todo", dueDate: "2026-04-02" });
   });
 
   it("reports readable errors", async () => {

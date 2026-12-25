@@ -43,7 +43,7 @@ it("serves tools and resources to a real client", async () => {
     },
   });
   await client.connect(transport);
-  expect((await client.listTools()).tools).toHaveLength(17);
+  expect((await client.listTools()).tools).toHaveLength(20);
   const result = await client.callTool({ name: "create_note", arguments: { title: "From afar" } });
   expect(result.isError).toBeFalsy();
   const { resources } = await client.listResources();

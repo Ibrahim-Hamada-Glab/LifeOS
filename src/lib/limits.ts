@@ -4,6 +4,9 @@ export const MAX_TAG = 50;
 export const MAX_ICON = 32;
 export const MAX_MOOD = 32;
 export const MAX_SEARCH = 200;
+export const MAX_INBOX_CONTENT = 2000;
+export const MAX_FOCUS_MINUTES = 180;
+export const MAX_RECURRENCE_INTERVAL = 365;
 
 /** Below the 4.5 MB that Vercel accepts in one request. */
 export const MAX_IMAGE_BYTES = 4_000_000;

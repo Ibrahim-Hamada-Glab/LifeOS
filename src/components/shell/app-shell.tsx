@@ -3,6 +3,8 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { FloatingMiniTimer } from "@/components/focus/floating-mini-timer";
+import { QuickCaptureDialog } from "@/components/inbox/quick-capture-dialog";
 import { Modal } from "@/components/modal";
 import {
   consumeRouterCacheStale,
@@ -55,6 +57,8 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
     case "note":
     case "task":
       return <QuickAddDialog key={overlay} kind={overlay} onClose={closeOverlay} />;
+    case "inbox":
+      return <QuickCaptureDialog onClose={closeOverlay} />;
     case "help":
       return <ShortcutsDialog onClose={closeOverlay} />;
     case "drawer":
@@ -105,6 +109,7 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
         </main>
       </div>
       {chatOpen && <ChatPanel />}
+      <FloatingMiniTimer />
       <ActiveOverlay canLogOut={canLogOut} />
       <div role="status" className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4">
         {notice && (

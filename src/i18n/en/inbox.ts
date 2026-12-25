@@ -1,0 +1,53 @@
+export default {
+  title: "Inbox",
+  subtitle: "Capture quick thoughts now and turn them into tasks or notes later.",
+  quickCapture: {
+    dialogLabel: "Quick Capture",
+    heading: "Quick Capture",
+    placeholder: "Capture a thought, idea, or reminder…",
+    hint: "Press Enter to save · Shift+Enter for new line",
+    inputLabel: "Quick thought",
+    save: "Capture",
+    savedNotice: "Saved to Inbox",
+    saveError: "Could not save to Inbox.",
+  },
+  voice: {
+    start: "Start voice input",
+    stop: "Stop voice input",
+    listening: "Listening…",
+    unsupported: "Voice input isn't supported in this browser.",
+    denied: "Microphone permission was denied.",
+    error: "Voice recognition stopped. Try again.",
+    languageAria: "Voice recognition language",
+    badge: "Voice",
+  },
+  tabs: {
+    unprocessed: "Unprocessed",
+    processed: "Processed",
+    all: "All",
+  },
+  actions: {
+    toTask: "Turn into Task",
+    toNote: "Turn into Note",
+    delete: "Delete",
+    openTask: "Open task",
+    openNote: "Open note",
+  },
+  badges: {
+    processed: "Processed",
+  },
+  empty: {
+    unprocessed: "Inbox zero! Press Alt + I anytime to capture a quick thought.",
+    processed: "No processed items yet.",
+    all: "Your inbox is empty. Capture a thought above or press Alt + I.",
+  },
+  notices: {
+    convertedTask: "Converted to task",
+    convertedNote: "Converted to note",
+    deleted: "Inbox item deleted",
+    convertError: "Could not convert inbox item.",
+    deleteError: "Could not delete inbox item.",
+  },
+  unprocessedCount_one: "{{count}} unprocessed item",
+  unprocessedCount_other: "{{count}} unprocessed items",
+} as const;

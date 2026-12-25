@@ -22,4 +22,5 @@ export default {
   backupOutdatedApp: "تم تحديث LifeOS. أعد تشغيله ثم حاول مرة أخرى",
   backupNewer: "أُنشئت هذه النسخة الاحتياطية بإصدار أحدث من LifeOS. حدّث LifeOS ثم استوردها مرة أخرى",
   backupInvalid: "ملف النسخة الاحتياطية غير صالح.",
+  inboxAlreadyProcessed: "تمت معالجة هذا العنصر في صندوق الوارد بالفعل",
 };

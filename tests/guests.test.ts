@@ -26,7 +26,17 @@ import { runAsTenant } from "@/lib/tenant";
 import { GuestEndedError, GuestLimitError, GuestNotAllowedError, NotFoundError } from "@/services/errors";
 import { CLOSED_GRACE_MS, MAX_SILENCE_MS } from "@/services/guest-lifetime";
 import { createGuest, deleteGuest, keepGuest, markGuestClosed, purgeEndedGuests } from "@/services/guests";
+import { createFocusSession, getTodayFocusMinutes, listFocusSessions } from "@/services/focus";
 import { createHabit, deleteHabit, getHabit, listHabitLogs, listHabits, setHabitLog, updateHabit } from "@/services/habits";
+import {
+  convertToNote,
+  convertToTask,
+  createInboxItem,
+  deleteInboxItem,
+  getInboxItem,
+  listInboxItems,
+  updateInboxItem,
+} from "@/services/inbox";
 import { deleteJournalEntry, getJournalEntry, listJournalEntries, saveJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getDefaultPage, getPage, listPages, updatePage } from "@/services/pages";
 import { createProject, deleteProject, getProject, listProjects, updateProject } from "@/services/projects";
@@ -71,8 +81,15 @@ async function createOwnerData() {
   await setHabitLog({ habitId: habit.id, date: DATE, completed: true });
   await saveJournalEntry(DATE, { content: SECRET });
   const tag = await createTag({ name: "private" });
+  const inboxItem = await createInboxItem({ content: SECRET, source: "text" });
+  await createFocusSession({
+    taskId: task.id,
+    durationMinutes: 25,
+    mode: "focus",
+    startedAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+  });
   await updateSettings({ theme: "light" });
-  return { project, page, task, habit, tag };
+  return { project, page, task, habit, tag, inboxItem };
 }
 
 let owner: Awaited<ReturnType<typeof createOwnerData>>;
@@ -101,6 +118,8 @@ const readEverything = async () =>
     await listHabitLogs(),
     await listJournalEntries(),
     await listTags(),
+    await listInboxItems(),
+    await listFocusSessions(),
     await search(SECRET),
     await getDefaultPage("private"),
   ]);
@@ -116,7 +135,7 @@ describe("isolation", () => {
 
   it("cannot open, change or delete the owner's items", async () => {
     const before = await rowsOf(schema.OWNER_TENANT);
-    const { project, page, task, habit, tag } = owner;
+    const { project, page, task, habit, tag, inboxItem } = owner;
     const attempts: (() => Promise<unknown>)[] = [
       () => getProject(project.id),
       () => getProjectProgress(project.id),
@@ -136,14 +155,20 @@ describe("isolation", () => {
       () => updateTag(tag.id, { name: "x" }),
       () => updateTag(tag.id, { color: "#000000" }),
       () => deleteTag(tag.id),
+      () => getInboxItem(inboxItem.id),
+      () => updateInboxItem(inboxItem.id, { content: "x" }),
+      () => deleteInboxItem(inboxItem.id),
+      () => convertToTask(inboxItem.id),
+      () => convertToNote(inboxItem.id),
     ];
     for (const attempt of attempts) await expect(asGuest(attempt)).rejects.toThrow(NotFoundError);
+    expect(await asGuest(() => getTodayFocusMinutes())).toBe(0);
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(before);
   });
 
   it("cannot link to the owner's items", async () => {
     const before = await rowsOf(schema.OWNER_TENANT);
-    const { project, page, habit } = owner;
+    const { project, page, task, habit } = owner;
     const ownPage = await asGuest(() => createPage({ title: "Mine" }));
     const ownTask = await asGuest(() => createTask({ title: "Mine" }));
     const attempts: (() => Promise<unknown>)[] = [
@@ -154,6 +179,13 @@ describe("isolation", () => {
       () => updatePage(ownPage.id, { projectId: project.id }),
       () => updatePage(ownPage.id, { parentId: page.id }),
       () => setHabitLog({ habitId: habit.id, date: DATE, completed: false }),
+      () =>
+        createFocusSession({
+          taskId: task.id,
+          durationMinutes: 15,
+          mode: "focus",
+          startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+        }),
     ];
     for (const attempt of attempts) await expect(asGuest(attempt)).rejects.toThrow("A linked item does not exist");
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(before);

@@ -1,6 +1,7 @@
 export default {
   nav: {
     dashboard: "لوحة المعلومات",
+    inbox: "صندوق الوارد",
     notes: "الملاحظات",
     tasks: "المهام",
     calendar: "التقويم",
@@ -14,6 +15,7 @@ export default {
     sidebar: "إظهار الشريط الجانبي أو إخفاؤه",
     note: "ملاحظة جديدة",
     task: "مهمة سريعة",
+    inbox: "التقاط سريع إلى صندوق الوارد",
     help: "عرض اختصارات لوحة المفاتيح",
   },
   settingSaveFailed: "تعذّر حفظ الإعداد. حاول مرة أخرى.",
@@ -26,6 +28,7 @@ export default {
   switchToDark: "التبديل إلى الوضع الداكن",
   switchLanguage: "التبديل إلى {{language}}",
   toggleSidebar: "إظهار الشريط الجانبي أو إخفاؤه",
+  quickCapture: "التقاط سريع (Alt+I)",
   keyboardShortcuts: "اختصارات لوحة المفاتيح",
   mainNav: "التنقل الرئيسي",
   navigation: "التنقل",
@@ -43,6 +46,7 @@ export default {
     taskHeading: "مهمة سريعة",
     taskAction: "إضافة مهمة",
     taskDone: "تمت إضافة المهمة",
+    repeatLabel: "التكرار",
     saveFailed: "تعذّر الحفظ. تحقّق من أن {{app}} ما زال يعمل.",
   },
   palette: {
