@@ -77,6 +77,9 @@ function collectDescendants(pages: readonly NoteSummary[], rootId: string): Set<
   return result;
 }
 
+/** Markdown as it is after loading. Text on screen can also have empty blocks, which loading drops. */
+const normalizeMarkdown = (content: string) => blocksToMarkdown(markdownToBlocks(content));
+
 export function NotesWorkspace({
   initialPages,
   initialSelected,
@@ -133,21 +136,26 @@ export function NotesWorkspace({
   const uploadingNoteIdsRef = useRef(uploadingNoteIds);
   uploadingNoteIdsRef.current = uploadingNoteIds;
   /**
-   * Every save returns the whole note. When the AI chat changed its text just before, that text is
-   * shown now, or the next autosave would overwrite it.
+   * Shows text that the AI chat wrote, or the next autosave would overwrite it. Every save returns
+   * the whole note, so this also runs on save responses.
    */
-  const [takeSaved] = useState(() => (saved: FullNote) => {
+  const [takeServerText] = useState(() => (server: FullNote) => {
     // An image still uploading exists only on screen. A later refresh brings the text then.
-    if (saved.id !== activePageIdRef.current || uploadingNoteIdsRef.current.includes(saved.id)) return;
+    if (server.id !== activePageIdRef.current || uploadingNoteIdsRef.current.includes(server.id)) return;
     const changed = textChangedElsewhere(
-      saved,
-      { title: shownTitleRef.current, content: blocksToMarkdown(openNote.blocks()) },
-      queueRef.current?.getUnsaved(saved.id) ?? null,
-      (content) => blocksToMarkdown(markdownToBlocks(content)),
+      server,
+      {
+        title: shownTitleRef.current,
+        content: blocksToMarkdown(openNote.blocks()),
+        updatedAt: shownUpdatedAtRef.current,
+      },
+      queueRef.current?.getUnsaved(server.id) ?? null,
+      normalizeMarkdown,
     );
+    if (!changed) return;
     if (changed.title !== undefined) setTitle(changed.title);
     if (changed.content !== undefined) openNote.show(markdownToBlocks(changed.content));
-    shownUpdatedAtRef.current = saved.updatedAt;
+    shownUpdatedAtRef.current = server.updatedAt;
   });
   const [imageInserter] = useState(
     () =>
@@ -183,7 +191,7 @@ export function NotesWorkspace({
         }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
-        takeSaved(updated);
+        takeServerText(updated);
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
         // so content autosaves never overwrite optimistic metadata changes.
         const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
@@ -221,7 +229,7 @@ export function NotesWorkspace({
           originPath: originPathRef.current,
         }),
       onSuccess: (pageId, field, value, updated) => {
-        takeSaved(updated);
+        takeServerText(updated);
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
           prev.map((item) =>
@@ -279,15 +287,16 @@ export function NotesWorkspace({
     activePageIdRef.current = merged.id;
     shownUpdatedAtRef.current = full.updatedAt;
     setSelectedId(merged.id);
-    setTitle(merged.title);
+    // A blank title is never saved: the user has just cleared it to type a new one.
+    if (!sameNote || shownTitleRef.current.trim() !== "") setTitle(merged.title);
     setIcon(merged.icon);
     setIsFavorite(merged.isFavorite);
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    const nextBlocks = markdownToBlocks(merged.content);
     // Showing the same text again would only move the cursor.
-    if (!sameNote || blocksToMarkdown(nextBlocks) !== blocksToMarkdown(openNote.blocks())) openNote.show(nextBlocks);
+    const sameText = normalizeMarkdown(merged.content) === normalizeMarkdown(blocksToMarkdown(openNote.blocks()));
+    if (!sameNote || !sameText) openNote.show(markdownToBlocks(merged.content));
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
   }, [openNote]);
 
@@ -317,13 +326,16 @@ export function NotesWorkspace({
     if (!initialSelected || initialSelected.id !== activePageIdRef.current) return;
     // An image still uploading exists only on screen.
     if (uploadingNoteIdsRef.current.includes(initialSelected.id)) return;
-    // This refresh may be older than a metadata edit on its way. The response of that save brings the text.
-    if (metadataRef.current?.isSaving(initialSelected.id)) return;
+    // This refresh may be older than a metadata edit on its way, so only its text is safe to take.
+    if (metadataRef.current?.isSaving(initialSelected.id)) {
+      takeServerText(initialSelected);
+      return;
+    }
     const unsaved = queueRef.current?.getUnsaved(initialSelected.id) ?? null;
     if (isChangedElsewhere(initialSelected.updatedAt, shownUpdatedAtRef.current, unsaved)) {
       applyLoadedNote(initialSelected);
     }
-  }, [initialSelected, applyLoadedNote]);
+  }, [initialSelected, applyLoadedNote, takeServerText]);
   // Keep the open note in the URL, so a refresh stays on it and the AI chat panel knows which one it is.
   useEffect(() => {
     if (initialSelected) syncUrl(activePageIdRef.current);

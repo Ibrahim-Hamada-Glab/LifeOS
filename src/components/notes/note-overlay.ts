@@ -42,18 +42,24 @@ export function isChangedElsewhere(
 }
 
 /**
- * Text in a save response that is not on screen, because it was written elsewhere before the save.
- * Fields with unsaved edits are left out. Pass the content on screen after `normalize`, too.
+ * Text of a server version that is not on screen, because it was written elsewhere.
+ * Fields the user is editing are left out. Null when the version is not newer than the one on screen.
  */
 export function textChangedElsewhere(
-  saved: LoadableNote,
-  shown: { title: string; content: string },
+  server: LoadableNote & { updatedAt: string },
+  shown: { title: string; content: string; updatedAt: string | null },
   unsaved: NoteAutosavePatch | null,
   normalize: (content: string) => string,
-): NoteAutosavePatch {
+): NoteAutosavePatch | null {
+  // Saves of text and of metadata run side by side, so an older response can arrive last.
+  if (shown.updatedAt !== null && server.updatedAt <= shown.updatedAt) return null;
   const changed: NoteAutosavePatch = {};
-  if (unsaved?.title === undefined && saved.title !== shown.title) changed.title = saved.title;
-  if (unsaved?.content === undefined && normalize(saved.content) !== shown.content) changed.content = saved.content;
+  // A blank title is never saved: the user has just cleared it to type a new one.
+  const editingTitle = unsaved?.title !== undefined || shown.title.trim() === "";
+  if (!editingTitle && server.title !== shown.title) changed.title = server.title;
+  if (unsaved?.content === undefined && normalize(server.content) !== normalize(shown.content)) {
+    changed.content = server.content;
+  }
   return changed;
 }
 

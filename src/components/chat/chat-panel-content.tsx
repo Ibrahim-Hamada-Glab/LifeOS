@@ -50,10 +50,16 @@ export function ChatPanelContent({
   const handleSessionChange = useCallback(
     (nextId: string, title: string, created: boolean) => {
       if (created) onSessionIdChange(nextId);
+      setSessionsError("");
       setSessions((prev) => upsertSessionList(prev, nextId, title));
     },
     [onSessionIdChange],
   );
+
+  const handleSessionMissing = useCallback(() => {
+    setSessionsError("That chat was deleted, so this is a new one.");
+    onSessionIdChange(null);
+  }, [onSessionIdChange]);
 
   return (
     <>
@@ -156,7 +162,7 @@ export function ChatPanelContent({
         <ChatThreadView
           sessionId={sessionId}
           onSessionChange={handleSessionChange}
-          onSessionMissing={() => onSessionIdChange(null)}
+          onSessionMissing={handleSessionMissing}
           externalContext={context}
           compact
           autoFocusInput

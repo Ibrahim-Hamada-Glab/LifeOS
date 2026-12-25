@@ -226,8 +226,9 @@ export function ChatThreadView({
   const followSession = useCallback(
     async (id: string, signal: AbortSignal, replyStarted = false) => {
       let wasRunning = replyStarted;
+      let loaded = false;
       const keepWatching = () => {
-        if (wasRunning) void watchReplyInBackground(id);
+        if (wasRunning || !loaded) void watchReplyInBackground(id, wasRunning);
       };
       signal.addEventListener("abort", keepWatching);
       await followChatSession({
@@ -235,6 +236,7 @@ export function ChatThreadView({
         signal,
         replyStarted,
         onMessages: (rows, running) => {
+          loaded = true;
           wasRunning ||= running;
           replySessionRef.current = id;
           setMessages(toUiMessages(rows));
@@ -511,6 +513,11 @@ export function ChatThreadView({
         if (!controller.signal.aborted) {
           const message = cause instanceof Error ? cause.message : "Something went wrong sending your message.";
           failAssistantMessage(assistantMsgId, message);
+          if (cause instanceof ApiError && cause.status === 404 && onSessionMissingRef.current) {
+            // The message was not sent, so it is given back for the new chat.
+            if (!startedSessionId) setInput(text);
+            onSessionMissingRef.current();
+          }
         }
       } finally {
         if (abortRef.current === controller) {

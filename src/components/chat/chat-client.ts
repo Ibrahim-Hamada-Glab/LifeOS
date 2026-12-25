@@ -411,7 +411,11 @@ export async function followChatSession(params: {
 const watchedSessions = new Set<string>();
 
 /** Follows a reply whose chat is no longer on screen, so open pages still show what it changes. */
-export async function watchReplyInBackground(sessionId: string): Promise<void> {
+export async function watchReplyInBackground(
+  sessionId: string,
+  /** False when the chat was left before it was known whether a reply is running. */
+  replyStarted = true,
+): Promise<void> {
   if (watchedSessions.has(sessionId)) return;
   watchedSessions.add(sessionId);
   const refreshPages = () => markRouterCacheStale(null, { forceImmediate: true });
@@ -419,7 +423,7 @@ export async function watchReplyInBackground(sessionId: string): Promise<void> {
     await followChatSession({
       sessionId,
       signal: new AbortController().signal,
-      replyStarted: true,
+      replyStarted,
       onWorkspaceChange: refreshPages,
     });
   } catch {
@@ -474,7 +478,7 @@ export async function streamChatMessage(params: {
 
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Chat request failed (${response.status})`);
+    throw new ApiError(failure?.error ?? `Chat request failed (${response.status})`, response.status);
   }
 
   if (!response.body) {

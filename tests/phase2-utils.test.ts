@@ -656,18 +656,24 @@ describe("isChangedElsewhere", () => {
 });
 
 describe("text written elsewhere", () => {
-  const shown = { title: "Old", content: "old" };
-  const trim = (content: string) => content.trim();
+  const shown = { title: "Old", content: "old", updatedAt: "1" };
+  const server = { id: "n", title: "New", content: "new", updatedAt: "2" };
+  const normalize = (content: string) => blocksToMarkdown(markdownToBlocks(content));
 
-  it("takes new text from a save response, but not fields with unsaved edits", () => {
-    const saved = { id: "n", title: "New", content: "new" };
-    expect(textChangedElsewhere(saved, shown, null, trim)).toEqual({ title: "New", content: "new" });
-    expect(textChangedElsewhere(saved, shown, { content: "typing" }, trim)).toEqual({ title: "New" });
-    expect(textChangedElsewhere(saved, shown, { title: "typing" }, trim)).toEqual({ content: "new" });
+  it("takes newer text, but not fields the user is editing", () => {
+    expect(textChangedElsewhere(server, shown, null, normalize)).toEqual({ title: "New", content: "new" });
+    expect(textChangedElsewhere(server, shown, { content: "typing" }, normalize)).toEqual({ title: "New" });
+    expect(textChangedElsewhere(server, shown, { title: "typing" }, normalize)).toEqual({ content: "new" });
+    expect(textChangedElsewhere(server, { ...shown, title: "" }, null, normalize)).toEqual({ content: "new" });
   });
 
-  it("ignores text that only differs in formatting", () => {
-    expect(textChangedElsewhere({ id: "n", title: "Old", content: "old\n" }, shown, null, trim)).toEqual({});
+  it("ignores a save response that is older than the text on screen", () => {
+    expect(textChangedElsewhere({ ...server, updatedAt: "0" }, shown, null, normalize)).toBeNull();
+  });
+
+  it("does not take an empty block on screen for a change", () => {
+    const withEmptyBlock = { ...shown, title: "New", content: "a\n\n\n\nb" };
+    expect(textChangedElsewhere({ ...server, content: "a\n\nb" }, withEmptyBlock, null, normalize)).toEqual({});
   });
 
   it("knows while a metadata edit is being saved", async () => {
