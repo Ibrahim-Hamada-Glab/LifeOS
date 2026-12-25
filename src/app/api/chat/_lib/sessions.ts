@@ -97,6 +97,10 @@ export async function listRecentChatMessages(sessionId: string, limit: number): 
   return rows.reverse().map(mapMessageRow);
 }
 
+export async function getLatestChatMessage(sessionId: string): Promise<ChatMessageDTO> {
+  return found((await listRecentChatMessages(sessionId, 1))[0], "Chat message");
+}
+
 export async function getChatSessionWithMessages(id: string): Promise<{
   session: ChatSessionDTO;
   messages: ChatMessageDTO[];
@@ -133,19 +137,29 @@ export async function deleteChatSession(id: string): Promise<void> {
 
 const storedToolCalls = (toolCalls: StoredToolCall[]) => (toolCalls.length > 0 ? toolCalls : null);
 
-/** Saves the user's message together with an empty reply to fill in. Returns the id of the reply. */
-export async function startReply(sessionId: string, userMessage: string): Promise<string> {
-  const now = new Date().toISOString();
+/**
+ * Saves the user's message together with an empty reply to fill in. Returns the id of the reply,
+ * or null when another reply is still running in this chat.
+ */
+export async function startReply(sessionId: string, userMessage: string): Promise<string | null> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const aliveSince = new Date(now.getTime() - REPLY_TIMEOUT_MS).toISOString();
+  const replyId = crypto.randomUUID();
+  // Checked inside the inserts, so two requests at the same moment cannot both start a reply.
+  const noReplyRunning = sql`NOT EXISTS (
+    SELECT 1 FROM chatMessages
+    WHERE sessionId = ${sessionId} AND status IN ('streaming', 'stopping') AND heartbeatAt >= ${aliveSince}
+  )`;
   const db = await getDb();
-  const [, [reply]] = await db.batch([
-    db.insert(chatMessages).values({ sessionId, role: "user", content: userMessage, createdAt: now }),
-    db
-      .insert(chatMessages)
-      .values({ sessionId, role: "assistant", status: "streaming", heartbeatAt: now, createdAt: now })
-      .returning({ id: chatMessages.id }),
-    db.update(chatSessions).set({ updatedAt: now }).where(eq(chatSessions.id, sessionId)),
+  const [, inserted] = await db.batch([
+    db.run(sql`INSERT INTO chatMessages (id, sessionId, role, content, createdAt)
+      SELECT ${crypto.randomUUID()}, ${sessionId}, 'user', ${userMessage}, ${nowIso} WHERE ${noReplyRunning}`),
+    db.run(sql`INSERT INTO chatMessages (id, sessionId, role, status, heartbeatAt, createdAt)
+      SELECT ${replyId}, ${sessionId}, 'assistant', 'streaming', ${nowIso}, ${nowIso} WHERE ${noReplyRunning}`),
+    db.update(chatSessions).set({ updatedAt: nowIso }).where(eq(chatSessions.id, sessionId)),
   ]);
-  return reply.id;
+  return inserted.rowsAffected > 0 ? replyId : null;
 }
 
 /** Saves a running reply. Returns its status, or null when the chat was deleted. */

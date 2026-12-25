@@ -50,6 +50,8 @@ import "./chat.css";
 
 const AUTO_SCROLL_THRESHOLD_PX = 80;
 
+const LOST_REPLY_NOTICE = "Lost the connection to this reply. It may still be running: reopen the chat to check.";
+
 const DEFAULT_PROMPTS = [
   "What needs my attention today?",
   "List my active projects and tasks",
@@ -216,11 +218,12 @@ export function ChatThreadView({
 
   /** Shows a saved chat, and follows its reply when one is still running on the server. */
   const followSession = useCallback(
-    async (id: string, signal: AbortSignal) => {
-      let wasRunning = false;
+    async (id: string, signal: AbortSignal, replyStarted = false) => {
+      let wasRunning = replyStarted;
       const messages = await followChatSession({
         sessionId: id,
         signal,
+        replyStarted,
         onMessages: (rows, running) => {
           wasRunning ||= running;
           replySessionRef.current = id;
@@ -228,6 +231,12 @@ export function ChatThreadView({
           setStreaming(running);
           setLoadingThread(false);
         },
+      }).catch((cause) => {
+        if (!wasRunning || signal.aborted) throw cause;
+        setMessages((prev) =>
+          prev.map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [], notice: LOST_REPLY_NOTICE } : m)),
+        );
+        throw new Error(LOST_REPLY_NOTICE);
       });
       const wroteData = messages?.at(-1)?.toolCalls?.some((call) => call.ok && call.kind === "write");
       if (wasRunning && wroteData) refreshWorkspace();
@@ -460,7 +469,7 @@ export function ChatThreadView({
           if (!replySessionRef.current) throw cause;
         });
         if (!ended && !controller.signal.aborted && replySessionRef.current) {
-          await followSession(replySessionRef.current, controller.signal);
+          await followSession(replySessionRef.current, controller.signal, true);
         }
       } catch (cause) {
         if (!controller.signal.aborted) {

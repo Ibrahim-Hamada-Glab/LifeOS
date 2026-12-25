@@ -17,7 +17,7 @@ import {
 } from "./_lib/sessions";
 import { getAiSettings, validateProviderReady } from "./_lib/settings";
 import { CHAT_TOOLS, getChatTool, runChatTool } from "./_lib/tools";
-import { isRunningStatus, type ChatMessageDTO, type ChatStreamEvent, type StoredToolCall } from "./_lib/types";
+import type { ChatMessageDTO, ChatStreamEvent, StoredToolCall } from "./_lib/types";
 
 export const dynamic = "force-dynamic";
 /** Seconds a reply may take on Vercel, including after the browser has left. */
@@ -28,6 +28,8 @@ const MAX_TOOL_ROUNDS = 8;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const MAX_USER_MESSAGE_CHARS = 16_000;
 const MAX_PATHNAME_CHARS = 300;
+/** The end of a reply is saved only once, so a short database problem must not lose it. */
+const RESULT_SAVE_RETRY_DELAYS_MS = [500, 1500];
 const TOOL_LIMIT_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit for this turn. Send a follow-up message to continue.)*`;
 const TOOL_LIMIT_WRAPUP_FAILED_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit and could not generate a final summary. Send a follow-up message to continue.)*`;
 const MAX_TOKENS_NOTICE = "*(Response was truncated because the model reached its output token limit. Ask me to continue if needed.)*";
@@ -97,16 +99,20 @@ async function trySaveResult(
   const trimmed = content.trim();
   const isEmpty = !trimmed && toolCalls.length === 0 && error === null;
   const status = error !== null ? "failed" : stopped ? "stopped" : "complete";
-  try {
-    const found = isEmpty
-      ? await discardReply(messageId)
-      : await finishReply(messageId, sessionId, { content: trimmed, toolCalls, status, error });
-    return { savedId: found && !isEmpty ? messageId : null, sessionDeleted: !found, saveError: null };
-  } catch (cause) {
-    console.error("Failed to save assistant reply:", cause);
-    const detail = cause instanceof Error ? cause.message : "Database write failed";
-    return { savedId: null, sessionDeleted: false, saveError: `Could not save assistant reply (${detail}).` };
+  let saveError = "";
+  for (const delay of [0, ...RESULT_SAVE_RETRY_DELAYS_MS]) {
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const found = isEmpty
+        ? await discardReply(messageId)
+        : await finishReply(messageId, sessionId, { content: trimmed, toolCalls, status, error });
+      return { savedId: found && !isEmpty ? messageId : null, sessionDeleted: !found, saveError: null };
+    } catch (cause) {
+      console.error("Failed to save assistant reply:", cause);
+      saveError = cause instanceof Error ? cause.message : "Database write failed";
+    }
   }
+  return { savedId: null, sessionDeleted: false, saveError: `Could not save assistant reply (${saveError}).` };
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -140,12 +146,6 @@ export async function POST(request: Request): Promise<Response> {
     if (parsedBody.sessionId) {
       session = await getChatSession(parsedBody.sessionId);
       priorMessages = await listRecentChatMessages(session.id, MAX_HISTORY_MESSAGES);
-      if (priorMessages.some((message) => isRunningStatus(message.status))) {
-        return Response.json(
-          { error: "A reply is still running in this chat. Wait for it to finish, or stop it first." },
-          { status: 409 },
-        );
-      }
       if (priorMessages.length === 0 && session.title === "New chat") {
         session = await renameChatSession(session.id, deriveSessionTitle(parsedBody.message));
       }
@@ -169,7 +169,14 @@ export async function POST(request: Request): Promise<Response> {
 
   const activeSession = session;
   const sessionCreated = created;
-  const replyId = await startReply(session.id, parsedBody.message);
+  const startedId = await startReply(session.id, parsedBody.message);
+  if (startedId === null) {
+    return Response.json(
+      { error: "A reply is still running in this chat. Wait for it to finish, or stop it first." },
+      { status: 409 },
+    );
+  }
+  const replyId = startedId;
 
   // Aborted by a Stop request, not by request.signal: the reply goes on when the browser leaves.
   const stopController = new AbortController();

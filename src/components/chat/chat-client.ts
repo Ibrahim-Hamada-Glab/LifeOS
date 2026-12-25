@@ -8,7 +8,7 @@ import {
   type ChatStreamEvent,
   type PublicAiSettings,
 } from "@/app/api/chat/_lib/types";
-import { apiFetch, fetchAll } from "@/lib/client-api";
+import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
 
 export type NoteOption = {
   id: string;
@@ -326,33 +326,59 @@ export function stopChatReply(sessionId: string): Promise<void> {
 const FOLLOW_INTERVAL_MS = 1000;
 const MAX_FOLLOW_FAILURES = 5;
 
+/** Repeats a request through short network problems. Returns null when aborted. */
+async function fetchPatiently<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T | null> {
+  for (let failures = 0; !signal.aborted; ) {
+    try {
+      const result = await request();
+      return signal.aborted ? null : result;
+    } catch (cause) {
+      if (signal.aborted) return null;
+      failures++;
+      const isGone = cause instanceof ApiError && cause.status === 404;
+      if (isGone || failures >= MAX_FOLLOW_FAILURES) throw cause;
+      await waitForNextPoll();
+    }
+  }
+  return null;
+}
+
+const waitForNextPoll = () => new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
+
 /**
- * Loads a chat, and keeps reloading it while a reply is running on the server.
+ * Loads a chat, and follows its reply while one is running on the server.
  * Resolves with the last messages, or null when it was aborted.
  */
 export async function followChatSession(params: {
   sessionId: string;
   signal: AbortSignal;
+  /** A reply is known to be running, so a failed first load is tried again instead of reported at once. */
+  replyStarted?: boolean;
   onMessages: (messages: ChatMessageDTO[], running: boolean) => void;
 }): Promise<ChatMessageDTO[] | null> {
-  let loaded = false;
-  let failures = 0;
-  while (!params.signal.aborted) {
-    try {
-      const { messages } = await fetchChatSessionDetail(params.sessionId);
-      if (params.signal.aborted) return null;
-      loaded = true;
-      failures = 0;
-      const running = messages.some((message) => isRunningStatus(message.status));
-      params.onMessages(messages, running);
-      if (!running) return messages;
-    } catch (cause) {
-      if (params.signal.aborted) return null;
-      failures++;
-      // A short network problem must not end a reply that is still running.
-      if (!loaded || failures >= MAX_FOLLOW_FAILURES) throw cause;
+  const { sessionId, signal, onMessages } = params;
+  const load = () => fetchChatSessionDetail(sessionId);
+  const loadLatest = () => apiFetch<ChatMessageDTO>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/reply`);
+
+  let detail = params.replyStarted ? await fetchPatiently(load, signal) : await load();
+  while (detail && !signal.aborted) {
+    let { messages } = detail;
+    let last = messages.at(-1);
+    onMessages(messages, last !== undefined && isRunningStatus(last.status));
+
+    // Only the running reply changes, so only that message is loaded again.
+    while (last && isRunningStatus(last.status)) {
+      await waitForNextPoll();
+      const latest: ChatMessageDTO | null = await fetchPatiently(loadLatest, signal);
+      if (!latest) return null;
+      if (latest.id !== last.id) break;
+      last = latest;
+      messages = [...messages.slice(0, -1), latest];
+      onMessages(messages, isRunningStatus(latest.status));
     }
-    await new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
+    if (!last || !isRunningStatus(last.status)) return messages;
+    // The reply was removed because it stopped while empty, or a newer message follows it.
+    detail = await fetchPatiently(load, signal);
   }
   return null;
 }

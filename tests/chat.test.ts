@@ -1085,7 +1085,7 @@ describe("replies that outlive the page", () => {
 
   it("reports a reply without a recent heartbeat as interrupted, and allows a new message", async () => {
     const session = await createChatSession("Server died");
-    const replyId = await startReply(session.id, "Hi");
+    const replyId = (await startReply(session.id, "Hi"))!;
     expect((await lastMessage(session.id)).status).toBe("streaming");
     const old = new Date(Date.now() - 60_000).toISOString();
     await (await getDb()).update(chatMessages).set({ heartbeatAt: old }).where(eq(chatMessages.id, replyId));
@@ -1096,28 +1096,82 @@ describe("replies that outlive the page", () => {
     expect((await readChatEvents(res)).at(-1)).toMatchObject({ type: "done" });
   });
 
+  it("starts only one of two replies requested at the same moment", async () => {
+    const session = await createChatSession("Two tabs");
+    const started = await Promise.all([startReply(session.id, "A"), startReply(session.id, "B")]);
+    expect(started.filter((id) => id !== null)).toHaveLength(1);
+    expect((await listChatMessages(session.id)).map((m) => m.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("saves the end of a reply again after a short database problem", async () => {
+    const session = await createChatSession("Retry");
+    const db = await getDb();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    holdReply()();
+    await db.run(sql`
+      CREATE TRIGGER fail_result BEFORE UPDATE ON chatMessages WHEN NEW.status = 'complete'
+      BEGIN SELECT RAISE(ABORT, 'busy'); END;
+    `);
+    try {
+      const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }));
+      await vi.waitFor(() => expect(errorSpy).toHaveBeenCalled(), WAIT);
+      await db.run(sql`DROP TRIGGER fail_result`);
+      expect((await readChatEvents(res)).at(-1)).toMatchObject({ type: "done" });
+      expect(await lastMessage(session.id)).toMatchObject({ status: "complete", content: "Half and whole" });
+    } finally {
+      await db.run(sql`DROP TRIGGER IF EXISTS fail_result`);
+      errorSpy.mockRestore();
+    }
+  });
+
   it("answers 404 when stopping an unknown chat", async () => {
     expect((await stopReply("missing")).status).toBe(404);
   });
 });
 
 describe("followChatSession", () => {
-  it("reloads until the reply ends, and survives a failed request in between", async () => {
-    const reply = (status: string) => Response.json({ messages: [{ id: "a", role: "assistant", status }] });
-    const responses = [() => reply("streaming"), () => Response.json({ error: "x" }, { status: 500 }), () => reply("complete")];
-    vi.stubGlobal("fetch", async () => responses.shift()!());
-    const seen: boolean[] = [];
+  const user = { id: "u", role: "user", status: "complete" };
+  const reply = (status: string) => ({ id: "a", role: "assistant", status });
+  const detail = (...messages: unknown[]) => Response.json({ messages });
+  const failure = (status: number) => Response.json({ error: "x" }, { status });
+
+  /** Answers each request with the next response, and records which URLs were asked. */
+  async function follow(responses: Response[], replyStarted = false) {
+    const urls: string[] = [];
+    const running: boolean[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return responses.shift()!;
+    });
     try {
       const messages = await followChatSession({
         sessionId: "s",
         signal: new AbortController().signal,
-        onMessages: (_, running) => seen.push(running),
+        replyStarted,
+        onMessages: (_, isRunning) => running.push(isRunning),
       });
-      expect(messages?.[0].status).toBe("complete");
-      expect(seen).toEqual([true, false]);
+      return { ids: messages?.map((m) => m.id), urls, running };
     } finally {
       vi.unstubAllGlobals();
     }
+  }
+
+  it("loads the chat once, then only the running reply, and survives a failed request", async () => {
+    const result = await follow([detail(user, reply("streaming")), failure(500), Response.json(reply("complete"))]);
+    expect(result.ids).toEqual(["u", "a"]);
+    expect(result.running).toEqual([true, false]);
+    expect(result.urls).toEqual(["/api/chat/sessions/s", "/api/chat/sessions/s/reply", "/api/chat/sessions/s/reply"]);
+  });
+
+  it("loads the chat again when the running reply was removed", async () => {
+    const result = await follow([detail(user, reply("streaming")), Response.json(user), detail(user)]);
+    expect(result.ids).toEqual(["u"]);
+  });
+
+  it("retries a failed first load only when a reply is known to run", async () => {
+    expect((await follow([failure(500), detail(user, reply("complete"))], true)).ids).toEqual(["u", "a"]);
+    await expect(follow([failure(500)])).rejects.toThrow("x");
+    await expect(follow([failure(404)], true)).rejects.toThrow("x");
   });
 });
 
