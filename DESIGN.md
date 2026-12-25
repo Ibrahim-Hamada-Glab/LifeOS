@@ -2,7 +2,7 @@
 name: LifeOS
 description: A calm, dense personal workspace for notes, tasks, habits, journal and projects.
 colors:
-  accent: "#6366f1"
+  accent: "#5d5fee"
   accent-hover: "#4f46e5"
   accent-fg: "#4f46e5"
   accent-fg-dark: "#a5b4fc"
@@ -153,10 +153,10 @@ Cool slate neutrals with a single indigo signal. Frontmatter names ending in `-d
 
 ### Primary
 
-- **Signal Indigo** (`accent`, #6366f1): primary button fills, progress bars, focus outlines and hovered control borders.
+- **Signal Indigo** (`accent`, #5d5fee): primary button fills, progress bars, focus outlines and hovered control borders.
 - **Pressed Indigo** (`accent-hover`, #4f46e5): the hover fill of primary buttons.
 - **Readable Indigo** (`accent-fg`, #4f46e5 light, #a5b4fc dark): indigo text and icons, including active navigation. Use it instead of Signal Indigo for text.
-- **Indigo tints**: Signal Indigo at 10% for hover and soft actions, 15% for selected items.
+- **Indigo tints**: indigo-500 (#6366f1) at 10% for hover and soft actions, 15% for selected items. It is a fill only; white text on it does not reach 4.5:1.
 
 ### Neutral
 
@@ -168,12 +168,14 @@ Cool slate neutrals with a single indigo signal. Frontmatter names ending in `-d
 
 ### Status
 
-Status tags use the same recipe in each hue: a 10% fill, a 30% border, and 700-weight text in light or 300-weight text in dark.
+Status tags use the same recipe in each hue: a 10% fill, a 30% border, and dark text in light or 300-shade text in dark. In light, rose and amber text use the 800 shade; sky and emerald use 700. On a 15% fill, use 800 for every hue. Lighter shades fall below 4.5:1 on their own tint.
 
 - **Rose**: high priority, overdue and destructive actions.
-- **Amber**: medium priority, paused and streak icons.
+- **Amber**: medium priority, paused and streaks above zero.
 - **Sky**: low priority.
 - **Emerald**: done and active.
+
+The dashboard labels only high priority; the Tasks page labels every level.
 
 Projects, tags and habits also carry a color chosen by the owner, shown as a small dot, progress bar or checked box.
 
@@ -185,15 +187,15 @@ Projects, tags and habits also carry a color chosen by the owner, shown as a sma
 
 ## Typography
 
-**Body Font:** Inter, with IBM Plex Sans Arabic for Arabic text and system-ui as the fallback.
+**Body Font:** Inter, with IBM Plex Sans Arabic for Arabic text and system-ui as the fallback. Inter's automatic fallback font stays off, because it contains Arabic letters and would be used before Plex.
 **Mono Font:** the system monospace stack, for code and technical values only.
 
 One family does everything. Hierarchy comes from weight and small size steps, so screens stay dense without becoming loud.
 
 ### Hierarchy
 
-- **Display** (600, 30px, 1.2, -0.025em): the dashboard greeting and note title from the 640px breakpoint; 24px below it.
-- **Headline** (600, 24px, -0.025em): page titles and headline numbers.
+- **Display** (600, 30px, 1.2, -0.025em): the note title from the 640px breakpoint; 24px below it.
+- **Headline** (600, 24px, -0.025em): page titles, headline numbers, and the dashboard greeting from 640px; the greeting is 20px below it.
 - **Subhead** (600, 20px, -0.025em): headings inside a detail view.
 - **Dialog title** (600, 18px): dialogs and empty states.
 - **Title** (600, 16px): panel headings.
@@ -204,6 +206,8 @@ One family does everything. Hierarchy comes from weight and small size steps, so
 ### Named Rules
 
 **The Two Scripts Rule.** Every text style must work in Inter and IBM Plex Sans Arabic. Owner content sets its own direction with `dir="auto"` or `bdi`.
+
+**The Numbers Stay Put Rule.** Wrap counts such as "2 of 8 tasks" in `bdi`, and give number-only values `dir="ltr"`, so right-to-left does not reorder them. A title with `dir="auto"` is only as wide as its text, so it stays beside its icon.
 
 ## Layout
 
@@ -250,6 +254,7 @@ Compact and plain; the label does the work.
 - **Destructive:** rose text that gains a 10% rose fill on hover; a solid rose button confirms the action.
 - **Icon:** a 40px square in the top bar, 32px inside panels, in Quiet Ink. Pressed state uses a 15% indigo tint.
 - **Compact:** 36px or 32px tall with 12px text, inside panels and toolbars.
+- **Tap area:** a control that looks smaller than 44px, such as a checkbox or a small link, gets an invisible hit area of about 44px where there is room.
 - **States:** keyboard focus shows a 2px Signal Indigo outline, 2px away from the control. Disabled buttons drop to 60% opacity.
 
 ### Tags and chips
@@ -267,7 +272,7 @@ Panel fill, Hairline border, 16px corners, 20px padding and no shadow. The headi
 
 ### Navigation
 
-40px rows with a 20px icon and 14px medium text. Inactive rows use Quiet Ink. The current row has a 15% indigo tint, Readable Indigo text and `aria-current`. The collapsed sidebar shows icons only and keeps labels for screen readers.
+40px rows with a 20px icon and 14px medium text. Inactive rows use Quiet Ink. The current row has a 15% indigo tint, Readable Indigo text and `aria-current`. The collapsed sidebar shows icons only and keeps labels for screen readers. "Skip to content" is the first stop when tabbing.
 
 ### Dialogs
 
@@ -275,7 +280,7 @@ Native dialogs, up to 512px wide, placed 12% from the top, with 12px corners and
 
 ### Progress
 
-An 8px full-round bar on a Hairline track, filled with indigo or the owner's chosen color, always beside its number. Width changes take 300ms.
+An 8px full-round bar on a Hairline track, filled with indigo or the owner's chosen color, always beside its number. Leave it out when there is nothing to count. Width changes take 300ms.
 
 ### Loading
 
@@ -295,7 +300,7 @@ Skeletons keep the shape of the real page, with a slow shimmer. Pending navigati
 ### Don't:
 
 - **Don't** use purple gradients, glowing edges or glass effects.
-- **Don't** add badges, confetti, mascots or loud streaks. A streak is a number and a small icon.
+- **Don't** add badges, confetti, mascots or loud streaks. A streak is a number and a small icon, and zero has no icon.
 - **Don't** build crowded toolbars or heavy tables that feel like a corporate admin panel.
 - **Don't** use oversized headings or decoration inside the app. 30px is the largest text.
 - **Don't** put shadows on panels, cards or anything else that sits on the page.

@@ -7,7 +7,7 @@
       "accent": {
         "role": "primary",
         "displayName": "Signal Indigo",
-        "canonical": "#6366f1",
+        "canonical": "#5d5fee",
         "tonalRamp": [
           "oklch(15% 0.082 277)",
           "oklch(27% 0.143 277)",
@@ -309,7 +309,7 @@
       "refersTo": "button-primary",
       "description": "The main action in a view or dialog.",
       "html": "<button class=\"ds-primary\">Save task</button>",
-      "css": ".ds-primary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: #6366f1; color: #fff; border: 0; } .ds-primary:hover { background: #4f46e5; } .ds-primary:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; } .ds-primary:active { background: #4f46e5; } .ds-primary:disabled { opacity: .6; }"
+      "css": ".ds-primary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: #5d5fee; color: #fff; border: 0; } .ds-primary:hover { background: #4f46e5; } .ds-primary:focus-visible { outline: 2px solid #5d5fee; outline-offset: 2px; } .ds-primary:active { background: #4f46e5; } .ds-primary:disabled { opacity: .6; }"
     },
     {
       "name": "Secondary Button",
@@ -317,7 +317,7 @@
       "refersTo": "button-secondary",
       "description": "Cancel and other lower-priority actions.",
       "html": "<button class=\"ds-secondary\">Cancel</button>",
-      "css": ".ds-secondary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); } .ds-secondary:hover { border-color: #6366f1; } .ds-secondary:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; } .ds-secondary:active { border-color: #6366f1; } .ds-secondary:disabled { opacity: .6; }"
+      "css": ".ds-secondary { height: 40px; padding: 0 16px; border-radius: 8px; font: 500 14px/1.429 Inter, system-ui, sans-serif; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); } .ds-secondary:hover { border-color: #5d5fee; } .ds-secondary:focus-visible { outline: 2px solid #5d5fee; outline-offset: 2px; } .ds-secondary:active { border-color: #5d5fee; } .ds-secondary:disabled { opacity: .6; }"
     },
     {
       "name": "Input",
@@ -325,7 +325,7 @@
       "refersTo": "input",
       "description": "Single-line text field.",
       "html": "<input class=\"ds-input\" aria-label=\"Task title\" placeholder=\"Add a task\">",
-      "css": ".ds-input { box-sizing: border-box; height: 40px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 14px; font-family: Inter, system-ui, sans-serif; } .ds-input::placeholder { color: var(--muted); } .ds-input:hover { border-color: #6366f1; } .ds-input:focus-visible { border-color: #6366f1; outline: 2px solid #6366f1; outline-offset: 2px; }"
+      "css": ".ds-input { box-sizing: border-box; height: 40px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 14px; font-family: Inter, system-ui, sans-serif; } .ds-input::placeholder { color: var(--muted); } .ds-input:hover { border-color: #5d5fee; } .ds-input:focus-visible { border-color: #5d5fee; outline: 2px solid #5d5fee; outline-offset: 2px; }"
     },
     {
       "name": "Navigation Item",
@@ -333,7 +333,7 @@
       "refersTo": "nav-item",
       "description": "Sidebar rows; the first shows the current page.",
       "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" href=\"#\" aria-current=\"page\">Dashboard</a><a class=\"ds-nav-item\" href=\"#\">Notes</a></nav>",
-      "css": ".ds-nav { display: grid; gap: 4px; width: 220px; } .ds-nav-item { display: flex; align-items: center; height: 40px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 14px; font-weight: 500; text-decoration: none; font-family: Inter, system-ui, sans-serif; } .ds-nav-item:hover, .ds-nav-item:active { background: rgb(99 102 241 / .1); color: var(--fg); } .ds-nav-item[aria-current] { background: rgb(99 102 241 / .15); color: var(--accent-fg); } .ds-nav-item:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }"
+      "css": ".ds-nav { display: grid; gap: 4px; width: 220px; } .ds-nav-item { display: flex; align-items: center; height: 40px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 14px; font-weight: 500; text-decoration: none; font-family: Inter, system-ui, sans-serif; } .ds-nav-item:hover, .ds-nav-item:active { background: rgb(99 102 241 / .1); color: var(--fg); } .ds-nav-item[aria-current] { background: rgb(99 102 241 / .15); color: var(--accent-fg); } .ds-nav-item:focus-visible { outline: 2px solid #5d5fee; outline-offset: 2px; }"
     },
     {
       "name": "Priority Tag",
@@ -341,7 +341,7 @@
       "refersTo": "tag",
       "description": "Status recipe: 10% fill, 30% border, readable text.",
       "html": "<span class=\"ds-tag\">High</span>",
-      "css": ".ds-tag { display: inline-block; padding: 2px 6px; border: 1px solid rgb(244 63 94 / .3); border-radius: 6px; background: rgb(244 63 94 / .1); color: light-dark(#be123c, #fda4af); font-size: 11px; font-weight: 500; font-family: Inter, system-ui, sans-serif; }"
+      "css": ".ds-tag { display: inline-block; padding: 2px 6px; border: 1px solid rgb(244 63 94 / .3); border-radius: 6px; background: rgb(244 63 94 / .1); color: light-dark(#a50036, #fda4af); font-size: 11px; font-weight: 500; font-family: Inter, system-ui, sans-serif; }"
     },
     {
       "name": "Panel",
@@ -356,7 +356,7 @@
       "kind": "custom",
       "description": "Progress beside its number.",
       "html": "<div class=\"ds-progress\"><span class=\"ds-track\"><span class=\"ds-fill\"></span></span><span>60%</span></div>",
-      "css": ".ds-progress { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; font-weight: 500; font-family: Inter, system-ui, sans-serif; } .ds-track { flex: 1; height: 8px; overflow: hidden; border-radius: 9999px; background: var(--line); } .ds-fill { display: block; width: 60%; height: 100%; border-radius: 9999px; background: #6366f1; transition: width 300ms; }"
+      "css": ".ds-progress { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; font-weight: 500; font-family: Inter, system-ui, sans-serif; } .ds-track { flex: 1; height: 8px; overflow: hidden; border-radius: 9999px; background: var(--line); } .ds-fill { display: block; width: 60%; height: 100%; border-radius: 9999px; background: #5d5fee; transition: width 300ms; }"
     }
   ],
   "narrative": {
@@ -406,7 +406,7 @@
     ],
     "donts": [
       "Don't use purple gradients, glowing edges or glass effects.",
-      "Don't add badges, confetti, mascots or loud streaks. A streak is a number and a small icon.",
+      "Don't add badges, confetti, mascots or loud streaks. A streak is a number and a small icon, and zero has no icon.",
       "Don't build crowded toolbars or heavy tables that feel like a corporate admin panel.",
       "Don't use oversized headings or decoration inside the app. 30px is the largest text.",
       "Don't put shadows on panels, cards or anything else that sits on the page.",
