@@ -1,6 +1,7 @@
 import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
 import {
   DEFAULT_SESSION_LIST_LIMIT,
+  isRunningStatus,
   type ChatContext,
   type ChatMessageDTO,
   type ChatSessionDTO,
@@ -315,6 +316,45 @@ export function renameChatSession(id: string, title: string): Promise<ChatSessio
 
 export function deleteChatSession(id: string): Promise<void> {
   return apiFetch<void>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Asks the server to stop the running reply. It ends shortly after, keeping what it wrote so far. */
+export function stopChatReply(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", body: {} });
+}
+
+const FOLLOW_INTERVAL_MS = 1000;
+const MAX_FOLLOW_FAILURES = 5;
+
+/**
+ * Loads a chat, and keeps reloading it while a reply is running on the server.
+ * Resolves with the last messages, or null when it was aborted.
+ */
+export async function followChatSession(params: {
+  sessionId: string;
+  signal: AbortSignal;
+  onMessages: (messages: ChatMessageDTO[], running: boolean) => void;
+}): Promise<ChatMessageDTO[] | null> {
+  let loaded = false;
+  let failures = 0;
+  while (!params.signal.aborted) {
+    try {
+      const { messages } = await fetchChatSessionDetail(params.sessionId);
+      if (params.signal.aborted) return null;
+      loaded = true;
+      failures = 0;
+      const running = messages.some((message) => isRunningStatus(message.status));
+      params.onMessages(messages, running);
+      if (!running) return messages;
+    } catch (cause) {
+      if (params.signal.aborted) return null;
+      failures++;
+      // A short network problem must not end a reply that is still running.
+      if (!loaded || failures >= MAX_FOLLOW_FAILURES) throw cause;
+    }
+    await new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
+  }
+  return null;
 }
 
 export function fetchAiSettings(): Promise<PublicAiSettings> {

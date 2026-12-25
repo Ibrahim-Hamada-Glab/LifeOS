@@ -26,17 +26,20 @@ import {
 } from "react";
 import {
   AI_PROVIDER_DEFAULTS,
+  isRunningStatus,
   type ChatContext,
   type ChatMessageDTO,
+  type ChatMessageStatus,
   type PublicAiSettings,
   type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
 import { AI_SETTINGS_CHANGED_EVENT } from "@/components/settings/AiSettingsTab";
-import { consumeRouterCacheStale } from "@/lib/router-cache";
+import { consumeRouterCacheStale, markRouterCacheStale } from "@/lib/router-cache";
 import {
   fetchAiSettings,
-  fetchChatSessionDetail,
   fetchWorkspaceContextOptions,
+  followChatSession,
+  stopChatReply,
   streamChatMessage,
   type NoteOption,
   type ProjectOption,
@@ -85,7 +88,16 @@ type UiMessage = {
   toolCalls: StoredToolCall[];
   pendingTools?: PendingToolCall[];
   streaming?: boolean;
+  /** Why the reply ended early. */
+  notice?: string;
 };
+
+function endNotice(status: ChatMessageStatus, error: string | null): string | undefined {
+  if (status === "stopped") return "Stopped.";
+  if (status === "interrupted") return "This reply was interrupted before it finished. Send a message to continue.";
+  if (status === "failed") return error ?? "This reply failed.";
+  return undefined;
+}
 
 function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
   return rows
@@ -95,6 +107,8 @@ function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
       role: row.role,
       content: row.content,
       toolCalls: row.toolCalls ?? [],
+      streaming: isRunningStatus(row.status),
+      notice: endNotice(row.status, row.error),
     }));
 }
 
@@ -114,6 +128,7 @@ export function ChatThreadView({
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
 
@@ -130,6 +145,9 @@ export function ChatThreadView({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** Chat of the running reply. Null until the server has created a new chat. */
+  const replySessionRef = useRef<string | null>(null);
+  const stopWhenStartedRef = useRef(false);
   const skipNextFetchForSessionRef = useRef<string | null>(null);
   const stickToBottomRef = useRef(true);
 
@@ -190,46 +208,69 @@ export function ChatThreadView({
     };
   }, [reloadWorkspaceContextOptions]);
 
-  // Load thread messages whenever sessionId changes; abort any in-flight stream from another thread.
+  const refreshWorkspace = useCallback(() => {
+    consumeRouterCacheStale();
+    router.refresh();
+    void reloadWorkspaceContextOptions();
+  }, [reloadWorkspaceContextOptions, router]);
+
+  /** Shows a saved chat, and follows its reply when one is still running on the server. */
+  const followSession = useCallback(
+    async (id: string, signal: AbortSignal) => {
+      let wasRunning = false;
+      const messages = await followChatSession({
+        sessionId: id,
+        signal,
+        onMessages: (rows, running) => {
+          wasRunning ||= running;
+          replySessionRef.current = id;
+          setMessages(toUiMessages(rows));
+          setStreaming(running);
+          setLoadingThread(false);
+        },
+      });
+      const wroteData = messages?.at(-1)?.toolCalls?.some((call) => call.ok && call.kind === "write");
+      if (wasRunning && wroteData) refreshWorkspace();
+    },
+    [refreshWorkspace],
+  );
+  // Read through a ref, so a new router or callback identity does not reload the chat.
+  const followSessionRef = useRef(followSession);
+  useEffect(() => {
+    followSessionRef.current = followSession;
+  }, [followSession]);
+
+  // Load the chat whenever sessionId changes. Leaving a chat only disconnects: its reply goes on.
   useEffect(() => {
     if (sessionId && skipNextFetchForSessionRef.current === sessionId) {
       skipNextFetchForSessionRef.current = null;
       return;
     }
 
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-      setStreaming(false);
-    }
+    abortRef.current?.abort();
+    abortRef.current = null;
+    replySessionRef.current = null;
+    setStreaming(false);
+    setStopping(false);
+    setError("");
 
     if (!sessionId) {
       setMessages([]);
-      setError("");
       setLoadingThread(false);
       return;
     }
 
-    let active = true;
+    const controller = new AbortController();
     setLoadingThread(true);
-    setError("");
-    fetchChatSessionDetail(sessionId)
-      .then(({ messages: loaded }) => {
-        if (!active) return;
-        setMessages(toUiMessages(loaded));
-        stickToBottomRef.current = true;
-      })
-      .catch((cause) => {
-        if (!active) return;
-        setError(cause instanceof Error ? cause.message : "Could not load conversation.");
-      })
-      .finally(() => {
-        if (active) setLoadingThread(false);
-      });
+    stickToBottomRef.current = true;
+    followSessionRef.current(sessionId, controller.signal).catch((cause) => {
+      if (controller.signal.aborted) return;
+      setStreaming(false);
+      setLoadingThread(false);
+      setError(cause instanceof Error ? cause.message : "Could not load conversation.");
+    });
 
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [sessionId]);
 
   useEffect(() => {
@@ -281,16 +322,21 @@ export function ChatThreadView({
     !aiSettings.hasApiKey &&
     !aiSettings.envKeyAvailable;
 
-  const stopStreaming = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStreaming(false);
-    setMessages((prev) =>
-      prev
-        .map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [] } : m))
-        .filter((m) => !(m.role === "assistant" && !m.content && m.toolCalls.length === 0)),
-    );
+  const requestStop = useCallback(async (id: string) => {
+    try {
+      await stopChatReply(id);
+    } catch (cause) {
+      setStopping(false);
+      setError(cause instanceof Error ? cause.message : "Could not stop the reply.");
+    }
   }, []);
+
+  /** The reply runs on the server, so it is over only when the server says so. */
+  const stopStreaming = useCallback(() => {
+    setStopping(true);
+    if (replySessionRef.current) void requestStop(replySessionRef.current);
+    else stopWhenStartedRef.current = true;
+  }, [requestStop]);
 
   const failAssistantMessage = useCallback((assistantMsgId: string, message: string) => {
     setError(message);
@@ -304,7 +350,7 @@ export function ChatThreadView({
   const sendMessage = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
-      if (!text || streaming) return;
+      if (!text || streaming || loadingThread) return;
 
       setError("");
       setInput("");
@@ -322,7 +368,11 @@ export function ChatThreadView({
 
       const controller = new AbortController();
       abortRef.current = controller;
+      replySessionRef.current = null;
+      stopWhenStartedRef.current = false;
+      let ended = false;
       setStreaming(true);
+      setStopping(false);
 
       try {
         await streamChatMessage({
@@ -334,6 +384,10 @@ export function ChatThreadView({
             if (controller.signal.aborted) return;
 
             if (event.type === "session") {
+              replySessionRef.current = event.sessionId;
+              if (stopWhenStartedRef.current) void requestStop(event.sessionId);
+              // Pages cached before this reply do not show its chat or its changes.
+              markRouterCacheStale(pathname);
               if (event.sessionId !== sessionId) {
                 skipNextFetchForSessionRef.current = event.sessionId;
               }
@@ -377,31 +431,37 @@ export function ChatThreadView({
                 ),
               );
             } else if (event.type === "done") {
+              ended = true;
               setMessages((prev) =>
                 prev
                   .map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, id: event.messageId ?? m.id, streaming: false, pendingTools: [] }
+                      ? {
+                          ...m,
+                          id: event.messageId ?? m.id,
+                          streaming: false,
+                          pendingTools: [],
+                          notice: event.stopped ? endNotice("stopped", null) : undefined,
+                        }
                       : m,
                   )
                   .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
               );
               onSessionChange?.(event.sessionId, event.title, false);
-              if (event.mutated) {
-                consumeRouterCacheStale();
-                router.refresh();
-                void reloadWorkspaceContextOptions();
-              }
+              if (event.mutated) refreshWorkspace();
             } else if (event.type === "error") {
+              ended = true;
               failAssistantMessage(assistantMsgId, event.message);
-              if (event.mutated) {
-                consumeRouterCacheStale();
-                router.refresh();
-                void reloadWorkspaceContextOptions();
-              }
+              if (event.mutated) refreshWorkspace();
             }
           },
+        }).catch((cause) => {
+          // Once the reply has started, a lost connection does not end it.
+          if (!replySessionRef.current) throw cause;
         });
+        if (!ended && !controller.signal.aborted && replySessionRef.current) {
+          await followSession(replySessionRef.current, controller.signal);
+        }
       } catch (cause) {
         if (!controller.signal.aborted) {
           const message = cause instanceof Error ? cause.message : "Something went wrong sending your message.";
@@ -423,7 +483,18 @@ export function ChatThreadView({
         }
       }
     },
-    [effectiveContext, failAssistantMessage, onSessionChange, reloadWorkspaceContextOptions, router, sessionId, streaming],
+    [
+      effectiveContext,
+      failAssistantMessage,
+      followSession,
+      loadingThread,
+      onSessionChange,
+      pathname,
+      refreshWorkspace,
+      requestStop,
+      sessionId,
+      streaming,
+    ],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -438,7 +509,7 @@ export function ChatThreadView({
       if (event.nativeEvent.isComposing || event.keyCode === 229) {
         return;
       }
-      if (!streaming && input.trim()) {
+      if (!streaming && !loadingThread && input.trim()) {
         formRef.current?.requestSubmit();
       }
     }
@@ -572,6 +643,12 @@ export function ChatThreadView({
                           />
                         )}
                       </div>
+                    )}
+
+                    {msg.notice && (
+                      <p dir="auto" className="text-xs text-muted">
+                        {msg.notice}
+                      </p>
                     )}
                   </div>
                 </div>
@@ -757,15 +834,16 @@ export function ChatThreadView({
               <button
                 type="button"
                 onClick={stopStreaming}
-                aria-label="Stop response"
-                className="grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-400"
+                disabled={stopping}
+                aria-label={stopping ? "Stopping response" : "Stop response"}
+                className="disabled:opacity-40 grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-400"
               >
                 <Square className="size-4 fill-current" aria-hidden="true" />
               </button>
             ) : (
               <button
                 type="submit"
-                disabled={!input.trim()}
+                disabled={!input.trim() || loadingThread}
                 aria-label="Send message"
                 className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-40"
               >

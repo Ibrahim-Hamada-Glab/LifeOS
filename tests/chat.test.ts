@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildSystemPrompt } from "@/app/api/chat/_lib/prompt";
 import {
@@ -12,7 +12,6 @@ import {
   toStandardJsonSchema,
 } from "@/app/api/chat/_lib/providers";
 import {
-  appendChatMessage,
   createChatSession,
   deleteChatSession,
   deriveSessionTitle,
@@ -22,6 +21,7 @@ import {
   listRecentChatMessages,
   MAX_SESSION_TITLE,
   renameChatSession,
+  startReply,
 } from "@/app/api/chat/_lib/sessions";
 import {
   getAiSettings,
@@ -34,6 +34,7 @@ import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
 import { CHAT_TOOLS, normalizeArgs, runChatTool } from "@/app/api/chat/_lib/tools";
 import { isHttpUrl, type ChatStreamEvent } from "@/app/api/chat/_lib/types";
 import { POST as chatPost } from "@/app/api/chat/route";
+import { POST as stopPost } from "@/app/api/chat/sessions/[id]/stop/route";
 import { GET as sessionsGet } from "@/app/api/chat/sessions/route";
 import {
   applySessionDelete,
@@ -41,6 +42,7 @@ import {
   applySessionUpdate,
   createRefreshCoordinator,
   fetchWorkspaceContextOptions,
+  followChatSession,
   refreshSessionList,
   resolveInitialSessions,
   upsertSessionList,
@@ -49,6 +51,7 @@ import {
 } from "@/components/chat/chat-client";
 import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
+import { chatMessages } from "@/db/schema";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@/lib/limits";
 import { listHabitLogs } from "@/services/habits";
 import { getJournalEntry } from "@/services/journal";
@@ -57,12 +60,28 @@ import { createProject } from "@/services/projects";
 import { getSettings } from "@/services/settings";
 import { getTask, listTasks } from "@/services/tasks";
 
+// after() only works inside a Next.js request.
+vi.mock("next/server", () => ({ after: () => {} }));
+
 let mockServer: http.Server;
 let mockBaseUrl = "";
 let mockHandler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void | Promise<void> = (_, __, res) => {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end("data: [DONE]\n\n");
 };
+
+/** Progress is saved about once a second, so waiting for it needs more than the default second. */
+const WAIT = { timeout: 4000, interval: 50 };
+
+const stopReply = (id: string) =>
+  stopPost(
+    new Request(`http://localhost/api/chat/sessions/${id}/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+    { params: Promise.resolve({ id }) },
+  );
 
 async function readChatEvents(response: Response): Promise<ChatStreamEvent[]> {
   expect(response.body).not.toBeNull();
@@ -557,7 +576,7 @@ describe("chat sessions and SQL-limited history", () => {
   it("limits recent messages in SQL and returns chronological order", async () => {
     const s = await createChatSession("History limit test");
     for (let i = 1; i <= 5; i++) {
-      await appendChatMessage({ sessionId: s.id, role: "user", content: `msg-${i}` });
+      await (await getDb()).insert(chatMessages).values({ sessionId: s.id, role: "user", content: `msg-${i}` });
     }
     const recent = await listRecentChatMessages(s.id, 3);
     expect(recent.map((m) => m.content)).toEqual(["msg-3", "msg-4", "msg-5"]);
@@ -850,19 +869,18 @@ describe("POST /api/chat route behavior", () => {
     expect(done && done.type === "done" ? done.mutated : false).toBe(true);
   });
 
-  it("does not log or save a wrap-up failure when the user aborts mid-wrap-up", async () => {
+  it("does not log or save a wrap-up failure when the user stops mid-wrap-up", async () => {
     await updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const abortController = new AbortController();
+    const session = await createChatSession("Stop during wrap-up");
     let callCount = 0;
 
-    mockHandler = (_, body, res) => {
+    mockHandler = async (_, body, res) => {
       callCount++;
       const parsed = JSON.parse(body) as { tool_choice?: string };
       if (parsed.tool_choice === "none") {
-        // Simulate user pressing Stop while the wrap-up request is in flight
-        abortController.abort();
-        res.destroy();
+        // Stop while the wrap-up request is in flight. The server then ends this open request.
+        await stopReply(session.id);
         return;
       }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -876,8 +894,7 @@ describe("POST /api/chat route behavior", () => {
         new Request("http://localhost/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "Abort during wrap-up" }),
-          signal: abortController.signal,
+          body: JSON.stringify({ sessionId: session.id, message: "Stop during wrap-up" }),
         }),
       );
       const events = await readChatEvents(res);
@@ -935,8 +952,8 @@ describe("POST /api/chat route behavior", () => {
     };
 
     await db.run(sql`
-      CREATE TRIGGER fail_assistant_insert
-      BEFORE INSERT ON chatMessages
+      CREATE TRIGGER fail_assistant_update
+      BEFORE UPDATE ON chatMessages
       WHEN NEW.role = 'assistant'
       BEGIN
         SELECT RAISE(ABORT, 'simulated disk full');
@@ -960,8 +977,146 @@ describe("POST /api/chat route behavior", () => {
       }
       expect(errorSpy).toHaveBeenCalled();
     } finally {
-      await db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_insert;`);
+      await db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_update;`);
       errorSpy.mockRestore();
+    }
+  });
+});
+
+describe("replies that outlive the page", () => {
+  const sse = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
+  const chatRequest = (body: unknown, signal?: AbortSignal) =>
+    new Request("http://localhost/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  const lastMessage = async (sessionId: string) => (await listChatMessages(sessionId)).at(-1)!;
+
+  /** The provider sends "Half", then waits until release() before it sends the rest. */
+  function holdReply() {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mockHandler = async (_, __, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse({ content: "Half" }));
+      await released;
+      res.write(sse({ content: " and whole" }));
+      res.end("data: [DONE]\n\n");
+    };
+    return release;
+  }
+
+  beforeAll(async () => {
+    await updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
+  });
+
+  it("shows progress and finishes the reply after the browser has left", async () => {
+    const session = await createChatSession("Leaves");
+    const release = holdReply();
+    const browser = new AbortController();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }, browser.signal));
+    browser.abort();
+    await res.body!.cancel();
+
+    await vi.waitFor(async () => {
+      expect(await lastMessage(session.id)).toMatchObject({ role: "assistant", status: "streaming", content: "Half" });
+    }, WAIT);
+    release();
+    await vi.waitFor(async () => {
+      expect(await lastMessage(session.id)).toMatchObject({ status: "complete", content: "Half and whole" });
+    }, WAIT);
+  });
+
+  it("saves a finished tool before the reply ends", async () => {
+    const session = await createChatSession("Tool progress");
+    let round = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mockHandler = async (_, __, res) => {
+      round++;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (round === 1) {
+        res.write(sse({ tool_calls: [{ index: 0, id: "t1", function: { name: "list_projects", arguments: "{}" } }] }));
+      } else {
+        await released;
+        res.write(sse({ content: "Done" }));
+      }
+      res.end("data: [DONE]\n\n");
+    };
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "List" }));
+    await vi.waitFor(async () => {
+      const reply = await lastMessage(session.id);
+      expect(reply.status).toBe("streaming");
+      expect(reply.toolCalls).toHaveLength(1);
+    }, WAIT);
+    release();
+    await readChatEvents(res);
+  });
+
+  it("keeps the partial reply on Stop, and refuses a second message until then", async () => {
+    const session = await createChatSession("Stops");
+    const release = holdReply();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }));
+    await vi.waitFor(async () => expect((await lastMessage(session.id)).content).toBe("Half"), WAIT);
+
+    expect((await chatPost(chatRequest({ sessionId: session.id, message: "Again" }))).status).toBe(409);
+    expect((await stopReply(session.id)).status).toBe(204);
+    const done = (await readChatEvents(res)).at(-1);
+    release();
+
+    expect(done).toMatchObject({ type: "done", stopped: true });
+    expect(await lastMessage(session.id)).toMatchObject({ status: "stopped", content: "Half" });
+    expect(await listChatMessages(session.id)).toHaveLength(2);
+  });
+
+  it("keeps the reason when a reply fails", async () => {
+    const session = await createChatSession("Fails");
+    mockHandler = (_, __, res) => {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "provider down" } }));
+    };
+    await readChatEvents(await chatPost(chatRequest({ sessionId: session.id, message: "Hi" })));
+    const reply = await lastMessage(session.id);
+    expect(reply.status).toBe("failed");
+    expect(reply.error).toContain("provider down");
+  });
+
+  it("reports a reply without a recent heartbeat as interrupted, and allows a new message", async () => {
+    const session = await createChatSession("Server died");
+    const replyId = await startReply(session.id, "Hi");
+    expect((await lastMessage(session.id)).status).toBe("streaming");
+    const old = new Date(Date.now() - 60_000).toISOString();
+    await (await getDb()).update(chatMessages).set({ heartbeatAt: old }).where(eq(chatMessages.id, replyId));
+    expect((await lastMessage(session.id)).status).toBe("interrupted");
+
+    holdReply()();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Again" }));
+    expect((await readChatEvents(res)).at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("answers 404 when stopping an unknown chat", async () => {
+    expect((await stopReply("missing")).status).toBe(404);
+  });
+});
+
+describe("followChatSession", () => {
+  it("reloads until the reply ends, and survives a failed request in between", async () => {
+    const reply = (status: string) => Response.json({ messages: [{ id: "a", role: "assistant", status }] });
+    const responses = [() => reply("streaming"), () => Response.json({ error: "x" }, { status: 500 }), () => reply("complete")];
+    vi.stubGlobal("fetch", async () => responses.shift()!());
+    const seen: boolean[] = [];
+    try {
+      const messages = await followChatSession({
+        sessionId: "s",
+        signal: new AbortController().signal,
+        onMessages: (_, running) => seen.push(running),
+      });
+      expect(messages?.[0].status).toBe("complete");
+      expect(seen).toEqual([true, false]);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

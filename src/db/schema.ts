@@ -4,6 +4,8 @@ export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
 export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
 export const PROJECT_STATUSES = ["active", "on_hold", "completed", "archived"] as const;
 export const CHAT_ROLES = ["user", "assistant", "system", "tool"] as const;
+/** "stopping" means the user asked a running reply to stop. Messages that were never streamed are complete. */
+export const CHAT_MESSAGE_STATUSES = ["streaming", "stopping", "complete", "stopped", "failed"] as const;
 
 export const DEFAULT_COLOR = "#6366F1";
 
@@ -126,6 +128,11 @@ export const chatMessages = sqliteTable(
     role: text({ enum: CHAT_ROLES }).notNull(),
     content: text().notNull().default(""),
     toolCalls: text("toolCallsJson", { mode: "json" }).$type<unknown[]>(),
+    status: text({ enum: CHAT_MESSAGE_STATUSES }).notNull().default("complete"),
+    /** Last sign of life of a running reply. Without a recent one, the server stopped mid-reply. */
+    heartbeatAt: text(),
+    /** Why a failed reply failed. */
+    error: text(),
     createdAt: timestamp(),
   },
   (t) => [index("chatMessages_sessionId_idx").on(t.sessionId, t.createdAt)],
