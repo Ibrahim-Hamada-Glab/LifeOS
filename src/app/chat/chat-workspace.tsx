@@ -87,6 +87,7 @@ export function ChatWorkspace({
   const [sidebarError, setSidebarError] = useState("");
 
   const wasSlideOverOpenRef = useRef(false);
+  const refreshPendingRef = useRef(false);
   const listStateRef = useRef(listState);
   listStateRef.current = listState;
   const activeSessionIdRef = useRef(activeSessionId);
@@ -107,40 +108,44 @@ export function ChatWorkspace({
     window.history.replaceState(null, "", url.toString());
   }, [activeSessionId]);
 
-  useEffect(() => {
-    const justClosed = wasSlideOverOpenRef.current && !slideOverOpen;
-    wasSlideOverOpenRef.current = slideOverOpen;
-    if (!justClosed) return;
-
+  const runSessionRefresh = useCallback(async () => {
+    refreshPendingRef.current = true;
     const seq = ++listRequestSeqRef.current;
     setRefreshingSessions(true);
     setLoadingMoreSessions(false);
 
-    void (async () => {
-      try {
-        const result = await refreshSessionList({
-          getLatestState: () => listStateRef.current,
-          getLatestActiveSessionId: () => activeSessionIdRef.current,
-          loadPage: () => fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0),
-          loadSessionDetail: fetchChatSessionDetail,
-        });
-        if (seq !== listRequestSeqRef.current) return;
+    try {
+      const result = await refreshSessionList({
+        getLatestState: () => listStateRef.current,
+        getLatestActiveSessionId: () => activeSessionIdRef.current,
+        loadPage: () => fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0),
+        loadSessionDetail: fetchChatSessionDetail,
+      });
+      if (seq !== listRequestSeqRef.current) return;
 
-        setListState(result.nextState);
-        if (result.fallbackActiveId !== undefined) {
-          setActiveSessionId(result.fallbackActiveId);
-        }
-        setSidebarError(result.error);
-      } catch (cause) {
-        if (seq !== listRequestSeqRef.current) return;
-        setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
-      } finally {
-        if (seq === listRequestSeqRef.current) {
-          setRefreshingSessions(false);
-        }
+      refreshPendingRef.current = false;
+      setListState(result.nextState);
+      if (result.fallbackActiveId !== undefined) {
+        setActiveSessionId(result.fallbackActiveId);
       }
-    })();
-  }, [slideOverOpen]);
+      setSidebarError(result.error);
+    } catch (cause) {
+      if (seq !== listRequestSeqRef.current) return;
+      refreshPendingRef.current = false;
+      setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+    } finally {
+      if (seq === listRequestSeqRef.current) {
+        setRefreshingSessions(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const justClosed = wasSlideOverOpenRef.current && !slideOverOpen;
+    wasSlideOverOpenRef.current = slideOverOpen;
+    if (!justClosed) return;
+    void runSessionRefresh();
+  }, [slideOverOpen, runSessionRefresh]);
 
   const filteredSessions = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -153,16 +158,24 @@ export function ChatWorkspace({
     [sessions, activeSessionId],
   );
 
-  const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
-    if (created || sessionId === listStateRef.current.pinnedSessionId) {
-      // Invalidate any in-flight refresh / load-older request whose offset predates this list shift.
-      listRequestSeqRef.current++;
-      setRefreshingSessions(false);
-      setLoadingMoreSessions(false);
-    }
-    if (created) setActiveSessionId(sessionId);
-    setListState((prev) => applySessionUpdate(prev, sessionId, title, created));
-  }, []);
+  const handleSessionChange = useCallback(
+    (sessionId: string, title: string, created: boolean) => {
+      const shiftedOrder = created || sessionId === listStateRef.current.pinnedSessionId;
+      if (created) setActiveSessionId(sessionId);
+      setListState((prev) => applySessionUpdate(prev, sessionId, title, created));
+      if (shiftedOrder) {
+        // Invalidate stale in-flight requests; if a slide-over refresh was interrupted, re-run it.
+        listRequestSeqRef.current++;
+        setLoadingMoreSessions(false);
+        if (refreshPendingRef.current) {
+          void runSessionRefresh();
+        } else {
+          setRefreshingSessions(false);
+        }
+      }
+    },
+    [runSessionRefresh],
+  );
 
   async function loadOlderSessions() {
     if (loadingMoreSessions || refreshingSessions) return;
@@ -225,18 +238,20 @@ export function ChatWorkspace({
     setPendingDeleteId(id);
     try {
       await deleteChatSession(id);
-      // Invalidate any in-flight refresh / load-older request captured before this deletion.
-      listRequestSeqRef.current++;
-      setRefreshingSessions(false);
-      setLoadingMoreSessions(false);
-
-      const nextState = applySessionDelete(listStateRef.current, id);
-      setListState(nextState);
-      if (activeSessionIdRef.current === id) {
-        setActiveSessionId(nextState.sessions[0]?.id ?? null);
-      }
+      const fallbackNext = listStateRef.current.sessions.find((s) => s.id !== id)?.id ?? null;
+      setListState((prev) => applySessionDelete(prev, id));
+      setActiveSessionId((cur) => (cur === id ? fallbackNext : cur));
       setDeletingId(null);
       setSidebarError("");
+
+      // Invalidate stale in-flight requests; if a slide-over refresh was interrupted, re-run it.
+      listRequestSeqRef.current++;
+      setLoadingMoreSessions(false);
+      if (refreshPendingRef.current) {
+        void runSessionRefresh();
+      } else {
+        setRefreshingSessions(false);
+      }
     } catch (cause) {
       setSidebarError(cause instanceof Error ? cause.message : "Could not delete chat.");
     } finally {

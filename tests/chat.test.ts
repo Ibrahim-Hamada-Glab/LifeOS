@@ -217,18 +217,27 @@ describe("URL, link safety, and pure helpers", () => {
     expect(deletedFallback.fallbackActiveId).toBe("s-1");
     expect(deletedFallback.nextState.pinnedSessionId).toBeNull();
 
-    // 3. Deleted chat (404) does NOT override activeSessionId if user switched away during the await
+    // 3. Switching to another older chat outside page 0 during detail fetch preserves the newly selected chat
+    const otherOlder = mk("s-old-2", "Another older chat");
+    const prevWithTwoOlder: SessionListState = {
+      sessions: [...page0.sessions, older, otherOlder],
+      totalCount: 4,
+      loadedOffset: 2,
+      pinnedSessionId: "s-old",
+    };
     let currentActive: string | null = "s-old";
     const switchedDuringAwait = await refreshSessionList({
-      getLatestState: () => prevState,
+      getLatestState: () => prevWithTwoOlder,
       getLatestActiveSessionId: () => currentActive,
       loadPage: async () => page0,
       loadSessionDetail: async () => {
-        currentActive = "s-2";
+        currentActive = "s-old-2";
         throw new Error("Chat session not found");
       },
     });
     expect(switchedDuringAwait.fallbackActiveId).toBeUndefined();
+    expect(switchedDuringAwait.nextState.pinnedSessionId).toBe("s-old-2");
+    expect(switchedDuringAwait.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
 
     // 4. Non-404 error (500/network) preserves active chat in sidebar and returns the error message
     const serverErr = await refreshSessionList({
@@ -436,7 +445,7 @@ describe("workspace tools and active context prompt", () => {
     const oldTagged = createPage({ title: "Old Recipe Note", tags: ["Recipes", "Émile", "Работа"] });
     const bulkIds: string[] = [oldTagged.id];
     for (let i = 0; i < 105; i++) {
-      bulkIds.push(createPage({ title: `Bulk note ${i}` }).id);
+      bulkIds.push(createPage({ title: `Bulk note ${i}`, tags: ["BatchTag"] }).id);
     }
 
     try {
@@ -451,6 +460,12 @@ describe("workspace tools and active context prompt", () => {
       const byCyrillicLower = runChatTool("tag-3", "list_notes", { tag: "работа" });
       expect(byCyrillicLower.ok).toBe(true);
       expect((byCyrillicLower.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
+
+      // Tag cursor stops at cap + 1 and reports truncation when >100 notes match a tag
+      const cappedByTag = runChatTool("tag-cap", "list_notes", { tag: "batchtag" });
+      expect(cappedByTag.ok).toBe(true);
+      expect(cappedByTag.result as unknown[]).toHaveLength(100);
+      expect(cappedByTag.summary).toContain("more exist");
 
       const capped = runChatTool("cap-1", "list_notes", {});
       expect(capped.ok).toBe(true);

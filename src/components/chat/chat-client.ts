@@ -177,6 +177,33 @@ export type RefreshSessionListResult = {
   error: string;
 };
 
+/** Preserves an active session outside page 0 from prior state if still selected. */
+function preserveActiveInPage(
+  loaded: ChatSessionDTO[],
+  totalCount: number,
+  activeId: string | null,
+  prevState: SessionListState,
+): SessionListState {
+  if (activeId && !loaded.some((s) => s.id === activeId)) {
+    const existing = prevState.sessions.find((s) => s.id === activeId) ?? null;
+    if (existing) {
+      const resolved = resolveInitialSessions(loaded, activeId, () => existing);
+      return {
+        sessions: resolved.sessions,
+        totalCount,
+        loadedOffset: resolved.loadedOffset,
+        pinnedSessionId: resolved.pinnedSessionId,
+      };
+    }
+  }
+  return {
+    sessions: loaded,
+    totalCount,
+    loadedOffset: loaded.length,
+    pinnedSessionId: null,
+  };
+}
+
 /**
  * Refreshes page 0 of saved sessions while preserving or verifying an active chat outside the first page.
  * Handles 404 fallback, non-404 error preservation, and concurrent selection changes safely.
@@ -202,8 +229,12 @@ export async function refreshSessionList(params: {
 
   try {
     const { session: activeDetail } = await params.loadSessionDetail(targetActiveId);
-    if (params.getLatestActiveSessionId() !== targetActiveId) {
-      return { nextState: baseState, error: "" };
+    const latestActiveId = params.getLatestActiveSessionId();
+    if (latestActiveId !== targetActiveId) {
+      return {
+        nextState: preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
+        error: "",
+      };
     }
     const resolved = resolveInitialSessions(loaded, targetActiveId, () => activeDetail);
     return {
@@ -217,33 +248,21 @@ export async function refreshSessionList(params: {
     };
   } catch (detailError) {
     const msg = detailError instanceof Error ? detailError.message : "";
-    const stillActive = params.getLatestActiveSessionId() === targetActiveId;
+    const latestActiveId = params.getLatestActiveSessionId();
+    const stillActive = latestActiveId === targetActiveId;
     if (/not found/i.test(msg)) {
       return {
-        nextState: baseState,
+        nextState: stillActive
+          ? baseState
+          : preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
         fallbackActiveId: stillActive ? (loaded[0]?.id ?? null) : undefined,
         error: "",
       };
     }
 
-    // Transient/500 failure: preserve the previously known active session entry and surface the error.
-    if (stillActive) {
-      const preserved = params.getLatestState().sessions.find((s) => s.id === targetActiveId) ?? null;
-      if (preserved) {
-        const resolved = resolveInitialSessions(loaded, targetActiveId, () => preserved);
-        return {
-          nextState: {
-            sessions: resolved.sessions,
-            totalCount,
-            loadedOffset: resolved.loadedOffset,
-            pinnedSessionId: resolved.pinnedSessionId,
-          },
-          error: msg || "Could not verify active chat.",
-        };
-      }
-    }
+    // Transient/500 failure: preserve whichever active session is currently selected and surface the error.
     return {
-      nextState: baseState,
+      nextState: preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
       error: msg || "Could not verify active chat.",
     };
   }
