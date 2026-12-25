@@ -40,6 +40,7 @@ import {
   applySessionPage,
   applySessionUpdate,
   createRefreshCoordinator,
+  fetchWorkspaceContextOptions,
   refreshSessionList,
   resolveInitialSessions,
   upsertSessionList,
@@ -48,6 +49,7 @@ import {
 } from "@/components/chat/chat-client";
 import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
+import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@/lib/limits";
 import { listHabitLogs } from "@/services/habits";
 import { getJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getPage } from "@/services/pages";
@@ -960,6 +962,24 @@ describe("POST /api/chat route behavior", () => {
     } finally {
       db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_insert;`);
       errorSpy.mockRestore();
+    }
+  });
+});
+
+describe("fetchWorkspaceContextOptions", () => {
+  it("offers every note and project, not only the first page", async () => {
+    const rows = Array.from({ length: MAX_LIST_LIMIT + 1 }, (_, index) => ({ id: String(index) }));
+    vi.stubGlobal("fetch", async (url: string) => {
+      const query = new URL(url, "http://localhost").searchParams;
+      const offset = Number(query.get("offset") ?? 0);
+      return Response.json(rows.slice(offset, offset + Number(query.get("limit") ?? DEFAULT_LIST_LIMIT)));
+    });
+    try {
+      const { notes, projects } = await fetchWorkspaceContextOptions();
+      expect(notes).toHaveLength(rows.length);
+      expect(projects).toHaveLength(rows.length);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -7,7 +7,7 @@ import {
   type ChatStreamEvent,
   type PublicAiSettings,
 } from "@/app/api/chat/_lib/types";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, fetchAll } from "@/lib/client-api";
 
 export type NoteOption = {
   id: string;
@@ -330,8 +330,8 @@ export async function fetchWorkspaceContextOptions(): Promise<{
   projects: ProjectOption[];
 }> {
   const [notes, projects] = await Promise.all([
-    apiFetch<NoteOption[]>("/api/pages"),
-    apiFetch<ProjectOption[]>("/api/projects"),
+    fetchAll<NoteOption>("/api/pages"),
+    fetchAll<ProjectOption>("/api/projects"),
   ]);
   return { notes, projects };
 }
