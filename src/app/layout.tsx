@@ -12,7 +12,8 @@ import { GuestEndedError } from "@/services/errors";
 import { DEFAULT_SETTINGS, getSettings } from "@/services/settings";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+// Inter's automatic fallback is a local font with Arabic letters, which would be used before Plex Arabic.
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", adjustFontFallback: false });
 const plexArabic = IBM_Plex_Sans_Arabic({
   subsets: ["arabic"],
   weight: ["400", "500", "600"],

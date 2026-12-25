@@ -315,15 +315,16 @@ export function DashboardClient({
             <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <CheckCircle2 className="size-3.5 text-accent-fg" aria-hidden="true" />
-                <span>
+                {/* bdi keeps the numbers in order in a right-to-left layout. */}
+                <bdi>
                   {doneTodayCount} of {todayTasks.length} tasks done
-                </span>
+                </bdi>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <Flame className="size-3.5 text-amber-500" aria-hidden="true" />
-                <span>
+                <bdi>
                   {habitsDoneCount} of {habits.length} habits completed
-                </span>
+                </bdi>
               </span>
             </div>
           </div>
@@ -373,7 +374,7 @@ export function DashboardClient({
               <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
               <h2 className="text-base font-semibold">Today&apos;s Tasks</h2>
               <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
-                {todayTasks.filter((t) => t.status !== "done").length} left
+                <bdi>{todayTasks.filter((t) => t.status !== "done").length} left</bdi>
               </span>
             </div>
             <Link
@@ -527,7 +528,7 @@ export function DashboardClient({
           <div className="mb-4 rounded-xl bg-bg p-3">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="font-medium text-muted">Today&apos;s progress</span>
-              <span className="font-semibold text-fg">
+              <span dir="ltr" className="font-semibold text-fg">
                 {habitsDoneCount} / {habits.length} ({habitPct}%)
               </span>
             </div>
@@ -689,7 +690,9 @@ export function DashboardClient({
                           />
                         </div>
                         <span className="shrink-0 text-xs font-medium text-muted">
-                          {completed}/{total} tasks
+                          <bdi>
+                            {completed}/{total} tasks
+                          </bdi>
                         </span>
                       </div>
                     </Link>

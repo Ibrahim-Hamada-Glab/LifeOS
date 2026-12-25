@@ -1,9 +1,11 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Modal } from "@/components/modal";
 import { ApiError, apiFetch } from "@/lib/client-api";
 import { MAX_TITLE } from "@/lib/limits";
+import { defaultDueDate } from "./quick-task";
 import { useShell } from "./shell-context";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm";
@@ -15,6 +17,7 @@ const KINDS = {
 
 export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: () => void }) {
   const { notify } = useShell();
+  const pathname = usePathname();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const { heading, action, path, done } = KINDS[kind];
@@ -49,7 +52,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm">
               <span className="text-muted">Due date</span>
-              <input name="dueDate" type="date" className={FIELD} />
+              <input name="dueDate" type="date" defaultValue={defaultDueDate(pathname)} className={FIELD} />
             </label>
             <label className="space-y-1.5 text-sm">
               <span className="text-muted">Priority</span>
