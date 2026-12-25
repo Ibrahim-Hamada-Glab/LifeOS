@@ -1,0 +1,436 @@
+"use client";
+
+import {
+  Check,
+  MessageSquare,
+  MessageSquarePlus,
+  PanelLeft,
+  PanelRightOpen,
+  Pencil,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
+import { ChatSlideOver } from "@/components/chat/ChatSlideOver";
+import { deleteChatSession, fetchChatSessions, renameChatSession } from "@/components/chat/chat-client";
+import { ChatThreadView } from "@/components/chat/chat-thread-view";
+import { Modal } from "@/components/modal";
+import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
+
+type ChatWorkspaceProps = {
+  initialSessions: ChatSessionDTO[];
+  initialSessionId: string | null;
+  initialContext?: ChatContext;
+};
+
+function formatThreadTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+export function ChatWorkspace({
+  initialSessions,
+  initialSessionId,
+  initialContext,
+}: ChatWorkspaceProps) {
+  const searchId = useId();
+  const [sessions, setSessions] = useState<ChatSessionDTO[]>(initialSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId);
+  const [filterText, setFilterText] = useState("");
+  const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [slideOverOpen, setSlideOverOpen] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [sidebarError, setSidebarError] = useState("");
+
+  // Sync active session ID into URL query parameter so browser reload keeps the exact thread open
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (activeSessionId) {
+      url.searchParams.set("session", activeSessionId);
+    } else {
+      url.searchParams.delete("session");
+    }
+    window.history.replaceState(null, "", url.toString());
+  }, [activeSessionId]);
+
+  // Refresh threads when slide-over closes in case a thread was created there
+  useEffect(() => {
+    if (!slideOverOpen) {
+      fetchChatSessions()
+        .then(setSessions)
+        .catch(() => {});
+    }
+  }, [slideOverOpen]);
+
+  const filteredSessions = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((s) => s.title.toLowerCase().includes(q));
+  }, [sessions, filterText]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId],
+  );
+
+  const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
+    setActiveSessionId(sessionId);
+    setSessions((prev) => {
+      const now = new Date().toISOString();
+      const existing = prev.find((s) => s.id === sessionId);
+      if (existing) {
+        const updated = { ...existing, title, updatedAt: now };
+        return [updated, ...prev.filter((s) => s.id !== sessionId)];
+      }
+      if (created || !existing) {
+        return [{ id: sessionId, title, createdAt: now, updatedAt: now }, ...prev];
+      }
+      return prev;
+    });
+  }, []);
+
+  function startNewChat() {
+    setActiveSessionId(null);
+    setMobileThreadsOpen(false);
+  }
+
+  function startRename(session: ChatSessionDTO) {
+    setEditingId(session.id);
+    setEditingTitle(session.title);
+    setDeletingId(null);
+    setSidebarError("");
+  }
+
+  async function submitRename(event: FormEvent) {
+    event.preventDefault();
+    if (!editingId) return;
+    const trimmed = editingTitle.trim();
+    if (!trimmed) {
+      setEditingId(null);
+      return;
+    }
+    try {
+      const updated = await renameChatSession(editingId, trimmed);
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setEditingId(null);
+      setSidebarError("");
+    } catch (cause) {
+      setSidebarError(cause instanceof Error ? cause.message : "Could not rename chat.");
+    }
+  }
+
+  async function confirmDelete(id: string) {
+    try {
+      await deleteChatSession(id);
+      setSessions((prev) => {
+        const remaining = prev.filter((s) => s.id !== id);
+        if (activeSessionId === id) {
+          setActiveSessionId(remaining[0]?.id ?? null);
+        }
+        return remaining;
+      });
+      setDeletingId(null);
+      setSidebarError("");
+    } catch (cause) {
+      setSidebarError(cause instanceof Error ? cause.message : "Could not delete chat.");
+    }
+  }
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col bg-surface">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+        <button
+          type="button"
+          onClick={startNewChat}
+          className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+        >
+          <MessageSquarePlus className="size-4" aria-hidden="true" />
+          <span>New chat</span>
+        </button>
+        {mobileThreadsOpen && (
+          <button
+            type="button"
+            aria-label="Close threads sidebar"
+            onClick={() => setMobileThreadsOpen(false)}
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {sessions.length >= 4 && (
+        <search className="shrink-0 border-b border-line p-2.5">
+          <label htmlFor={searchId} className="sr-only">
+            Filter saved chats
+          </label>
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute start-2.5 size-3.5 text-muted" aria-hidden="true" />
+            <input
+              id={searchId}
+              type="search"
+              value={filterText}
+              onChange={(event) => setFilterText(event.target.value)}
+              placeholder="Filter chats…"
+              dir="auto"
+              className="h-8 w-full rounded-lg border border-line bg-bg ps-8 pe-2.5 text-xs text-fg placeholder:text-muted focus:border-accent"
+            />
+          </div>
+        </search>
+      )}
+
+      {sidebarError && (
+        <p role="alert" className="mx-2.5 mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400">
+          {sidebarError}
+        </p>
+      )}
+
+      <nav aria-label="Saved chat threads" className="flex-1 overflow-y-auto p-2">
+        {filteredSessions.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-muted">
+            {sessions.length === 0
+              ? "No saved threads yet. Start a conversation and it will be saved here."
+              : "No chats match your filter."}
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {filteredSessions.map((session) => {
+              const selected = session.id === activeSessionId;
+              const isEditing = editingId === session.id;
+              const isDeleting = deletingId === session.id;
+
+              if (isEditing) {
+                return (
+                  <li key={session.id}>
+                    <form onSubmit={submitRename} className="flex items-center gap-1 rounded-lg border border-accent bg-bg p-1">
+                      <label htmlFor={`rename-${session.id}`} className="sr-only">
+                        Rename chat thread
+                      </label>
+                      <input
+                        id={`rename-${session.id}`}
+                        type="text"
+                        autoFocus
+                        maxLength={80}
+                        dir="auto"
+                        value={editingTitle}
+                        onChange={(event) => setEditingTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setEditingId(null);
+                          }
+                        }}
+                        className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-xs text-fg outline-none"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Save chat title"
+                        className="grid size-7 place-items-center rounded text-emerald-500 hover:bg-emerald-500/15"
+                      >
+                        <Check className="size-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Cancel rename"
+                        onClick={() => setEditingId(null)}
+                        className="grid size-7 place-items-center rounded text-muted hover:bg-indigo-500/10 hover:text-fg"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </form>
+                  </li>
+                );
+              }
+
+              return (
+                <li
+                  key={session.id}
+                  className={`group flex items-center gap-1 rounded-lg transition-colors ${
+                    selected
+                      ? "bg-indigo-500/15 text-accent-fg"
+                      : "text-muted hover:bg-indigo-500/10 hover:text-fg"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() => {
+                      setActiveSessionId(session.id);
+                      setMobileThreadsOpen(false);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-start text-xs"
+                  >
+                    <MessageSquare className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium" dir="auto">
+                        {session.title}
+                      </span>
+                      <span className="block text-[11px] opacity-70">{formatThreadTime(session.updatedAt)}</span>
+                    </span>
+                  </button>
+
+                  {isDeleting ? (
+                    <div className="flex shrink-0 items-center gap-0.5 pe-1">
+                      <button
+                        type="button"
+                        onClick={() => void confirmDelete(session.id)}
+                        className="rounded bg-red-500 px-1.5 py-1 text-[11px] font-medium text-white hover:bg-red-600"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Cancel delete"
+                        onClick={() => setDeletingId(null)}
+                        className="grid size-6 place-items-center rounded text-muted hover:text-fg"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-0.5 pe-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`Rename ${session.title}`}
+                        title="Rename"
+                        onClick={() => startRename(session)}
+                        className="grid size-7 place-items-center rounded text-muted hover:bg-bg/70 hover:text-fg"
+                      >
+                        <Pencil className="size-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${session.title}`}
+                        title="Delete"
+                        onClick={() => {
+                          setDeletingId(session.id);
+                          setEditingId(null);
+                        }}
+                        className="grid size-7 place-items-center rounded text-muted hover:bg-red-500/15 hover:text-red-500"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </nav>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto flex h-[calc(100dvh-5.5rem)] min-h-[28rem] max-w-6xl overflow-hidden rounded-xl border border-line bg-bg shadow-xs sm:h-[calc(100dvh-7.5rem)]">
+      {/* Desktop persistent threads sidebar */}
+      <aside aria-label="Chat history" className="hidden w-64 shrink-0 border-e border-line lg:block">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile threads modal */}
+      {mobileThreadsOpen && (
+        <Modal
+          label="Chat threads"
+          onClose={() => setMobileThreadsOpen(false)}
+          className="drawer me-auto h-dvh max-h-none w-72 max-w-[85vw] border-e border-line bg-surface"
+        >
+          {sidebarContent}
+        </Modal>
+      )}
+
+      {/* Active chat column */}
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label="Open chat threads"
+              onClick={() => setMobileThreadsOpen(true)}
+              className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
+            >
+              <PanelLeft className="size-5 rtl:-scale-x-100" aria-hidden="true" />
+            </button>
+            <h1 className="truncate text-sm font-semibold text-fg" dir="auto">
+              {activeSession ? activeSession.title : "New conversation"}
+            </h1>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSlideOverOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
+              title="Open slide-over panel (Ctrl/Cmd + J)"
+            >
+              <PanelRightOpen className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Slide-over</span>
+              <kbd className="hidden font-sans text-[11px] opacity-75 md:inline">Ctrl J</kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
+            >
+              <Settings className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">AI Settings</span>
+            </button>
+          </div>
+        </header>
+
+        <ChatThreadView
+          sessionId={activeSessionId}
+          onSessionChange={handleSessionChange}
+          externalContext={initialContext}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      </section>
+
+      {/* AI Settings modal (reuses standalone <AiSettingsTab />) */}
+      {settingsOpen && (
+        <Modal
+          label="AI Assistant Settings"
+          onClose={() => setSettingsOpen(false)}
+          className="mx-auto mt-[6vh] max-h-[88dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-2xl"
+        >
+          <div className="mb-3 flex items-center justify-end">
+            <button
+              type="button"
+              aria-label="Close AI settings"
+              onClick={() => setSettingsOpen(false)}
+              className="grid size-8 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+          <AiSettingsTab />
+        </Modal>
+      )}
+
+      {/* Standalone slide-over preview, also responds to Ctrl/Cmd + J */}
+      <ChatSlideOver
+        open={slideOverOpen}
+        onOpenChange={setSlideOverOpen}
+        context={initialContext}
+        initialSessionId={activeSessionId}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,116 @@
+export const AI_PROVIDERS = ["anthropic", "google", "openai"] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+export type AiProviderDefaults = {
+  id: AiProvider;
+  label: string;
+  shortLabel: string;
+  description: string;
+  defaultModel: string;
+  suggestedModels: readonly string[];
+  defaultBaseUrl: string;
+  apiKeyPlaceholder: string;
+  apiKeyOptional?: boolean;
+};
+
+export const AI_PROVIDER_DEFAULTS: Record<AiProvider, AiProviderDefaults> = {
+  anthropic: {
+    id: "anthropic",
+    label: "Anthropic (Claude)",
+    shortLabel: "Claude",
+    description: "Claude models via the Anthropic Messages API.",
+    defaultModel: "claude-sonnet-4-20250514",
+    suggestedModels: ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
+    defaultBaseUrl: "https://api.anthropic.com",
+    apiKeyPlaceholder: "sk-ant-...",
+  },
+  google: {
+    id: "google",
+    label: "Google (Gemini)",
+    shortLabel: "Gemini",
+    description: "Gemini models via Google AI Studio / Generative Language API.",
+    defaultModel: "gemini-2.5-flash",
+    suggestedModels: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+    defaultBaseUrl: "https://generativelanguage.googleapis.com",
+    apiKeyPlaceholder: "AIza...",
+  },
+  openai: {
+    id: "openai",
+    label: "OpenAI-compatible / Local Ollama",
+    shortLabel: "OpenAI / Ollama",
+    description: "OpenAI, Ollama, LM Studio, OpenRouter, or any /v1/chat/completions endpoint.",
+    defaultModel: "llama3.2",
+    suggestedModels: ["llama3.2", "qwen2.5", "gpt-4o-mini", "gpt-4.1-mini"],
+    defaultBaseUrl: "http://localhost:11434/v1",
+    apiKeyPlaceholder: "sk-... (optional for local Ollama)",
+    apiKeyOptional: true,
+  },
+};
+
+export type AiSettingsRecord = {
+  provider: AiProvider;
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+};
+
+export type PublicProviderConfig = {
+  model: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  envKeyAvailable: boolean;
+};
+
+export type PublicAiSettings = {
+  provider: AiProvider;
+  model: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  envKeyAvailable: boolean;
+  providerConfigs: Record<AiProvider, PublicProviderConfig>;
+};
+
+export type ChatContext = {
+  noteId?: string | null;
+  projectId?: string | null;
+  noteTitle?: string | null;
+  projectTitle?: string | null;
+  pathname?: string | null;
+};
+
+export type StoredToolCall = {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  summary: string;
+  kind: "read" | "write";
+  result?: unknown;
+  error?: string;
+};
+
+export type ChatSessionDTO = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatMessageDTO = {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  toolCalls: StoredToolCall[] | null;
+  createdAt: string;
+};
+
+export type ChatStreamEvent =
+  | { type: "session"; sessionId: string; title: string; created: boolean }
+  | { type: "text"; delta: string }
+  | { type: "tool_start"; id: string; name: string; args: Record<string, unknown>; label: string; kind: "read" | "write" }
+  | { type: "tool_result"; toolCall: StoredToolCall }
+  | { type: "done"; sessionId: string; messageId: string; title: string; mutated: boolean }
+  | { type: "error"; message: string };

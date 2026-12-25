@@ -1,0 +1,235 @@
+import { inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import { settings } from "@/db/schema";
+import {
+  AI_PROVIDERS,
+  AI_PROVIDER_DEFAULTS,
+  type AiProvider,
+  type AiSettingsRecord,
+  type PublicAiSettings,
+  type PublicProviderConfig,
+} from "./types";
+
+const SETTING_KEYS = ["aiProvider", "aiModel", "aiApiKey", "aiBaseUrl", "aiProviderConfigs"] as const;
+
+type ProviderConfigEntry = {
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+};
+
+type ProviderConfigMap = Partial<Record<AiProvider, ProviderConfigEntry>>;
+
+function isHttpUrl(value: string): boolean {
+  if (!value) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export const updateAiSettingsSchema = z
+  .strictObject({
+    provider: z.enum(AI_PROVIDERS).optional(),
+    model: z.string().trim().max(200).optional(),
+    apiKey: z.string().trim().max(500).optional(),
+    baseUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine(isHttpUrl, "Base URL must start with http:// or https://")
+      .optional(),
+    clearApiKey: z.boolean().optional(),
+  })
+  .refine((patch) => Object.keys(patch).length > 0, "Send at least one field to update");
+
+export function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 8) return "••••••••";
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
+
+function getEnvApiKey(provider: AiProvider): string {
+  if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY?.trim() ?? "";
+  if (provider === "google") return (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim() ?? "";
+  return process.env.OPENAI_API_KEY?.trim() ?? "";
+}
+
+function parseJsonSafe(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function readRawRows(): Record<string, unknown> {
+  const rows = getDb()
+    .select()
+    .from(settings)
+    .where(inArray(settings.key, [...SETTING_KEYS]))
+    .all();
+  return Object.fromEntries(rows.map((row) => [row.key, parseJsonSafe(row.value)]));
+}
+
+function parseProvider(value: unknown): AiProvider {
+  return typeof value === "string" && (AI_PROVIDERS as readonly string[]).includes(value)
+    ? (value as AiProvider)
+    : "anthropic";
+}
+
+function parseProviderConfigs(value: unknown): ProviderConfigMap {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const map: ProviderConfigMap = {};
+  for (const provider of AI_PROVIDERS) {
+    const raw = (value as Record<string, unknown>)[provider];
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const entry = raw as Record<string, unknown>;
+      map[provider] = {
+        model: typeof entry.model === "string" ? entry.model : undefined,
+        baseUrl: typeof entry.baseUrl === "string" ? entry.baseUrl : undefined,
+        apiKey: typeof entry.apiKey === "string" ? entry.apiKey : undefined,
+      };
+    }
+  }
+  return map;
+}
+
+/** Reads the active AI settings (including raw API key) for server-side LLM requests. */
+export function getAiSettings(): AiSettingsRecord {
+  const raw = readRawRows();
+  const provider = parseProvider(raw.aiProvider);
+  const defaults = AI_PROVIDER_DEFAULTS[provider];
+  const configs = parseProviderConfigs(raw.aiProviderConfigs);
+  const perProvider = configs[provider];
+
+  const model =
+    (typeof raw.aiModel === "string" && raw.aiModel.trim()) ||
+    perProvider?.model?.trim() ||
+    defaults.defaultModel;
+  const baseUrl =
+    (typeof raw.aiBaseUrl === "string" && raw.aiBaseUrl.trim()) ||
+    perProvider?.baseUrl?.trim() ||
+    defaults.defaultBaseUrl;
+  const savedKey =
+    typeof raw.aiApiKey === "string"
+      ? raw.aiApiKey.trim()
+      : (perProvider?.apiKey?.trim() ?? "");
+
+  return {
+    provider,
+    model,
+    baseUrl,
+    apiKey: savedKey || getEnvApiKey(provider),
+  };
+}
+
+/** Returns safe client-facing AI settings without exposing raw API keys. */
+export function getPublicAiSettings(): PublicAiSettings {
+  const raw = readRawRows();
+  const activeProvider = parseProvider(raw.aiProvider);
+  const configs = parseProviderConfigs(raw.aiProviderConfigs);
+
+  const providerConfigs = {} as Record<AiProvider, PublicProviderConfig>;
+  for (const provider of AI_PROVIDERS) {
+    const defaults = AI_PROVIDER_DEFAULTS[provider];
+    const stored = configs[provider];
+    const isActive = provider === activeProvider;
+
+    const model =
+      (isActive && typeof raw.aiModel === "string" && raw.aiModel.trim()) ||
+      stored?.model?.trim() ||
+      defaults.defaultModel;
+    const baseUrl =
+      (isActive && typeof raw.aiBaseUrl === "string" && raw.aiBaseUrl.trim()) ||
+      stored?.baseUrl?.trim() ||
+      defaults.defaultBaseUrl;
+    const savedKey =
+      (isActive && typeof raw.aiApiKey === "string" ? raw.aiApiKey.trim() : undefined) ??
+      stored?.apiKey?.trim() ??
+      "";
+    const envKey = getEnvApiKey(provider);
+
+    providerConfigs[provider] = {
+      model,
+      baseUrl,
+      hasApiKey: savedKey.length > 0,
+      apiKeyPreview: maskApiKey(savedKey),
+      envKeyAvailable: envKey.length > 0,
+    };
+  }
+
+  const active = providerConfigs[activeProvider];
+  return {
+    provider: activeProvider,
+    model: active.model,
+    baseUrl: active.baseUrl,
+    hasApiKey: active.hasApiKey,
+    apiKeyPreview: active.apiKeyPreview,
+    envKeyAvailable: active.envKeyAvailable,
+    providerConfigs,
+  };
+}
+
+/** Saves AI provider settings in the local SQLite `settings` table. */
+export function updateAiSettings(patch: z.infer<typeof updateAiSettingsSchema>): PublicAiSettings {
+  const raw = readRawRows();
+  const prevProvider = parseProvider(raw.aiProvider);
+  const configs = parseProviderConfigs(raw.aiProviderConfigs);
+
+  // Preserve previous active provider config before potentially switching.
+  if (typeof raw.aiModel === "string" || typeof raw.aiBaseUrl === "string" || typeof raw.aiApiKey === "string") {
+    configs[prevProvider] = {
+      model: typeof raw.aiModel === "string" ? raw.aiModel : configs[prevProvider]?.model,
+      baseUrl: typeof raw.aiBaseUrl === "string" ? raw.aiBaseUrl : configs[prevProvider]?.baseUrl,
+      apiKey: typeof raw.aiApiKey === "string" ? raw.aiApiKey : configs[prevProvider]?.apiKey,
+    };
+  }
+
+  const nextProvider = patch.provider ?? prevProvider;
+  const defaults = AI_PROVIDER_DEFAULTS[nextProvider];
+  const existingForNext = configs[nextProvider] ?? {};
+
+  const nextModel =
+    patch.model !== undefined
+      ? patch.model || defaults.defaultModel
+      : existingForNext.model || defaults.defaultModel;
+
+  const nextBaseUrl =
+    patch.baseUrl !== undefined
+      ? patch.baseUrl || defaults.defaultBaseUrl
+      : existingForNext.baseUrl || defaults.defaultBaseUrl;
+
+  let nextApiKey = existingForNext.apiKey ?? "";
+  if (patch.clearApiKey) {
+    nextApiKey = "";
+  } else if (patch.apiKey !== undefined && patch.apiKey.length > 0) {
+    nextApiKey = patch.apiKey;
+  }
+
+  configs[nextProvider] = {
+    model: nextModel,
+    baseUrl: nextBaseUrl,
+    apiKey: nextApiKey,
+  };
+
+  const rows = [
+    { key: "aiProvider", value: JSON.stringify(nextProvider) },
+    { key: "aiModel", value: JSON.stringify(nextModel) },
+    { key: "aiBaseUrl", value: JSON.stringify(nextBaseUrl) },
+    { key: "aiApiKey", value: JSON.stringify(nextApiKey) },
+    { key: "aiProviderConfigs", value: JSON.stringify(configs) },
+  ];
+
+  getDb()
+    .insert(settings)
+    .values(rows)
+    .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } })
+    .run();
+
+  return getPublicAiSettings();
+}

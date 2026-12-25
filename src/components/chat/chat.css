@@ -1,0 +1,53 @@
+/* Auto-sizing chat composer textarea with graceful fixed-height fallback */
+.chat-composer-textarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 2.75rem;
+  max-block-size: 10lh;
+}
+
+/* Native top-layer slide-over dialog (inline-end aligned, LTR & RTL aware) */
+dialog.chat-slide-over {
+  inset-block: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  margin-block: 0;
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+  padding: 0;
+  width: min(28rem, 100dvw);
+  max-width: 100dvw;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  overscroll-behavior: contain;
+  transition: translate 200ms ease-out;
+  translate: 0;
+}
+
+dialog.chat-slide-over[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.chat-slide-over::backdrop {
+  background: rgb(4 6 12 / 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@starting-style {
+  dialog.chat-slide-over[open] {
+    translate: 100%;
+  }
+  [dir="rtl"] dialog.chat-slide-over[open] {
+    translate: -100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.chat-slide-over {
+    transition: none;
+  }
+}

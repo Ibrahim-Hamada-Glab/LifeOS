@@ -1,0 +1,757 @@
+"use client";
+
+import {
+  AlertCircle,
+  ArrowUp,
+  Bot,
+  FileText,
+  FolderKanban,
+  Loader2,
+  Paperclip,
+  Settings,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  AI_PROVIDER_DEFAULTS,
+  type ChatContext,
+  type ChatMessageDTO,
+  type PublicAiSettings,
+  type StoredToolCall,
+} from "@/app/api/chat/_lib/types";
+import { AI_SETTINGS_CHANGED_EVENT } from "@/components/settings/AiSettingsTab";
+import {
+  fetchAiSettings,
+  fetchChatSessionDetail,
+  fetchWorkspaceContextOptions,
+  streamChatMessage,
+  type NoteOption,
+  type ProjectOption,
+} from "./chat-client";
+import { MarkdownContent } from "./markdown-content";
+import { PendingToolBadge, ToolCallBadge, type PendingToolCall } from "./tool-call-badge";
+import "./chat.css";
+
+const DEFAULT_PROMPTS = [
+  "What needs my attention today?",
+  "List my active projects and tasks",
+  "Create a task: Buy groceries",
+  "لخّص مهامي وعاداتي اليوم",
+] as const;
+
+const NOTE_CONTEXT_PROMPTS = [
+  "Summarize this note",
+  "Turn this note into tasks",
+  "Improve and organize this note",
+] as const;
+
+const PROJECT_CONTEXT_PROMPTS = [
+  "What tasks are left in this project?",
+  "Suggest next steps and add tasks to this project",
+] as const;
+
+export type ChatThreadViewProps = {
+  sessionId: string | null;
+  onSessionChange?: (sessionId: string, title: string, created: boolean) => void;
+  /** Externally supplied workspace context (e.g., from current note or project page). */
+  externalContext?: ChatContext;
+  /** Compact density for slide-over panel. */
+  compact?: boolean;
+  /** Callback to open AI provider settings. */
+  onOpenSettings?: () => void;
+  /** Focus the message composer when mounted or toggled open. */
+  autoFocusInput?: boolean;
+};
+
+type UiMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  toolCalls: StoredToolCall[];
+  pendingTools?: PendingToolCall[];
+  streaming?: boolean;
+};
+
+function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
+  return rows
+    .filter((row): row is ChatMessageDTO & { role: "user" | "assistant" } => row.role === "user" || row.role === "assistant")
+    .map((row) => ({
+      id: row.id,
+      role: row.role,
+      content: row.content,
+      toolCalls: row.toolCalls ?? [],
+    }));
+}
+
+export function ChatThreadView({
+  sessionId,
+  onSessionChange,
+  externalContext,
+  compact = false,
+  onOpenSettings,
+  autoFocusInput = false,
+}: ChatThreadViewProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const inputId = useId();
+  const contextPickerId = useId();
+
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+
+  const [aiSettings, setAiSettings] = useState<PublicAiSettings | null>(null);
+  const [notes, setNotes] = useState<NoteOption[]>([]);
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [manualContext, setManualContext] = useState<ChatContext>({});
+
+  const formRef = useRef<HTMLFormElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const skipNextFetchForSessionRef = useRef<string | null>(null);
+  const stickToBottomRef = useRef(true);
+
+  const effectiveContext: ChatContext = useMemo(
+    () => ({
+      noteId: manualContext.noteId !== undefined ? manualContext.noteId : externalContext?.noteId ?? null,
+      projectId: manualContext.projectId !== undefined ? manualContext.projectId : externalContext?.projectId ?? null,
+      noteTitle: manualContext.noteTitle ?? externalContext?.noteTitle ?? null,
+      projectTitle: manualContext.projectTitle ?? externalContext?.projectTitle ?? null,
+      pathname,
+    }),
+    [manualContext, externalContext, pathname],
+  );
+
+  // Sync manual context overrides when external context changes
+  useEffect(() => {
+    if (externalContext?.noteId || externalContext?.projectId) {
+      setManualContext({});
+    }
+  }, [externalContext?.noteId, externalContext?.projectId]);
+
+  // Load AI settings + workspace context options
+  useEffect(() => {
+    let active = true;
+    fetchAiSettings()
+      .then((data) => {
+        if (active) setAiSettings(data);
+      })
+      .catch(() => {});
+
+    fetchWorkspaceContextOptions()
+      .then((data) => {
+        if (active) {
+          setNotes(data.notes);
+          setProjects(data.projects);
+        }
+      })
+      .catch(() => {});
+
+    const onSettingsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<PublicAiSettings>).detail;
+      if (detail) setAiSettings(detail);
+    };
+    window.addEventListener(AI_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    return () => {
+      active = false;
+      window.removeEventListener(AI_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    };
+  }, []);
+
+  // Load thread messages whenever sessionId changes
+  useEffect(() => {
+    if (!sessionId) {
+      setMessages([]);
+      setError("");
+      setLoadingThread(false);
+      return;
+    }
+
+    if (skipNextFetchForSessionRef.current === sessionId) {
+      skipNextFetchForSessionRef.current = null;
+      return;
+    }
+
+    let active = true;
+    setLoadingThread(true);
+    setError("");
+    fetchChatSessionDetail(sessionId)
+      .then(({ messages: loaded }) => {
+        if (!active) return;
+        setMessages(toUiMessages(loaded));
+        stickToBottomRef.current = true;
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Could not load conversation.");
+      })
+      .finally(() => {
+        if (active) setLoadingThread(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
+
+  // Auto-focus composer if requested
+  useEffect(() => {
+    if (autoFocusInput) {
+      textareaRef.current?.focus();
+    }
+  }, [autoFocusInput]);
+
+  // Abort active stream on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  // Auto-scroll when messages update and user hasn't scrolled up
+  useEffect(() => {
+    if (stickToBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    }
+  }, [messages]);
+
+  function handleScroll() {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom < 80;
+  }
+
+  const activeNoteLabel = useMemo(() => {
+    if (!effectiveContext.noteId) return null;
+    return (
+      effectiveContext.noteTitle ||
+      notes.find((n) => n.id === effectiveContext.noteId)?.title ||
+      "Selected note"
+    );
+  }, [effectiveContext.noteId, effectiveContext.noteTitle, notes]);
+
+  const activeProjectLabel = useMemo(() => {
+    if (!effectiveContext.projectId) return null;
+    return (
+      effectiveContext.projectTitle ||
+      projects.find((p) => p.id === effectiveContext.projectId)?.title ||
+      "Selected project"
+    );
+  }, [effectiveContext.projectId, effectiveContext.projectTitle, projects]);
+
+  const providerNeedsKey =
+    aiSettings !== null &&
+    !AI_PROVIDER_DEFAULTS[aiSettings.provider].apiKeyOptional &&
+    !aiSettings.hasApiKey &&
+    !aiSettings.envKeyAvailable;
+
+  const stopStreaming = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setMessages((prev) =>
+      prev.map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [] } : m)),
+    );
+  }, []);
+
+  const sendMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || streaming) return;
+
+      setError("");
+      setInput("");
+      setPickerOpen(false);
+      stickToBottomRef.current = true;
+
+      const userMsgId = `local-user-${crypto.randomUUID()}`;
+      const assistantMsgId = `local-assistant-${crypto.randomUUID()}`;
+
+      setMessages((prev) => [
+        ...prev,
+        { id: userMsgId, role: "user", content: text, toolCalls: [] },
+        { id: assistantMsgId, role: "assistant", content: "", toolCalls: [], pendingTools: [], streaming: true },
+      ]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setStreaming(true);
+
+      let resolvedSessionId = sessionId;
+
+      try {
+        await streamChatMessage({
+          sessionId,
+          message: text,
+          context: effectiveContext,
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.type === "session") {
+              resolvedSessionId = event.sessionId;
+              if (event.sessionId !== sessionId) {
+                skipNextFetchForSessionRef.current = event.sessionId;
+              }
+              onSessionChange?.(event.sessionId, event.title, event.created);
+            } else if (event.type === "text") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, content: m.content + event.delta } : m,
+                ),
+              );
+            } else if (event.type === "tool_start") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        pendingTools: [
+                          ...(m.pendingTools ?? []),
+                          {
+                            id: event.id,
+                            name: event.name,
+                            args: event.args,
+                            label: event.label,
+                            kind: event.kind,
+                          },
+                        ],
+                      }
+                    : m,
+                ),
+              );
+            } else if (event.type === "tool_result") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        pendingTools: (m.pendingTools ?? []).filter((p) => p.id !== event.toolCall.id),
+                        toolCalls: [...m.toolCalls, event.toolCall],
+                      }
+                    : m,
+                ),
+              );
+            } else if (event.type === "done") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, id: event.messageId, streaming: false, pendingTools: [] }
+                    : m,
+                ),
+              );
+              onSessionChange?.(event.sessionId, event.title, false);
+              if (event.mutated) {
+                router.refresh();
+                // Refresh context picker options in case a new note was created
+                fetchWorkspaceContextOptions()
+                  .then((data) => {
+                    setNotes(data.notes);
+                    setProjects(data.projects);
+                  })
+                  .catch(() => {});
+              }
+            } else if (event.type === "error") {
+              setError(event.message);
+              setMessages((prev) =>
+                prev
+                  .map((m) => (m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m))
+                  .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
+              );
+            }
+          },
+        });
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          const message = cause instanceof Error ? cause.message : "Something went wrong sending your message.";
+          setError(message);
+          setMessages((prev) =>
+            prev
+              .map((m) => (m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m))
+              .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
+          );
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+        setStreaming(false);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m,
+          ),
+        );
+        // Ensure sidebar order refreshes even if created session stayed active
+        if (resolvedSessionId) {
+          textareaRef.current?.focus();
+        }
+      }
+    },
+    [effectiveContext, onSessionChange, router, sessionId, streaming],
+  );
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void sendMessage(input);
+  }
+
+  /** IME-safe Enter-to-submit (guards isComposing and Safari's keyCode === 229). */
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+        return;
+      }
+      if (!streaming && input.trim()) {
+        formRef.current?.requestSubmit();
+      }
+    }
+  }
+
+  const starterPrompts = activeNoteLabel
+    ? NOTE_CONTEXT_PROMPTS
+    : activeProjectLabel
+      ? PROJECT_CONTEXT_PROMPTS
+      : DEFAULT_PROMPTS;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Provider warning banner when API key is missing */}
+      {providerNeedsKey && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Add your {AI_PROVIDER_DEFAULTS[aiSettings.provider].shortLabel} API key or switch to Local Ollama to start chatting.
+            </span>
+          </span>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 px-2.5 py-1 font-medium hover:bg-amber-500/15"
+            >
+              <Settings className="size-3.5" aria-hidden="true" />
+              Configure AI
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Messages scroll area */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        role="log"
+        aria-live="polite"
+        aria-label="Conversation messages"
+        className={`flex-1 overflow-y-auto ${compact ? "px-3 py-4" : "px-4 py-6 sm:px-6"}`}
+      >
+        {loadingThread ? (
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            <span>Loading conversation…</span>
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center gap-4 py-8 text-center">
+            <div className="grid size-12 place-items-center rounded-2xl bg-indigo-500/15 text-accent-fg">
+              <Sparkles className="size-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-fg">LifeOS AI Assistant</h2>
+              <p className="text-sm text-muted">
+                <bdi>
+                  Ask about your tasks, notes, projects, habits, or journal—or ask me to create and update them directly.
+                </bdi>
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              {starterPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void sendMessage(prompt)}
+                  dir="auto"
+                  className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-fg transition-colors hover:border-accent hover:bg-indigo-500/10"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className={`mx-auto space-y-4 ${compact ? "max-w-full" : "max-w-3xl"}`}>
+            {messages.map((msg) => {
+              if (msg.role === "user") {
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div
+                      dir="auto"
+                      className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-4 py-2.5 text-sm leading-relaxed text-white shadow-xs"
+                    >
+                      {msg.content}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div key={msg.id} className="flex items-start gap-2.5">
+                  <div
+                    aria-hidden="true"
+                    className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-surface text-accent-fg"
+                  >
+                    <Bot className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    {(msg.toolCalls.length > 0 || (msg.pendingTools && msg.pendingTools.length > 0)) && (
+                      <div className="flex flex-wrap gap-1.5" aria-label="Workspace actions">
+                        {msg.toolCalls.map((tc) => (
+                          <ToolCallBadge key={tc.id} toolCall={tc} />
+                        ))}
+                        {(msg.pendingTools ?? []).map((pending) => (
+                          <PendingToolBadge key={pending.id} tool={pending} />
+                        ))}
+                      </div>
+                    )}
+
+                    {(msg.content || msg.streaming) && (
+                      <div
+                        dir="auto"
+                        className="rounded-2xl rounded-ss-sm border border-line bg-surface px-4 py-3 text-fg shadow-xs"
+                      >
+                        {msg.content ? (
+                          <MarkdownContent content={msg.content} />
+                        ) : (
+                          <span className="inline-flex items-center gap-2 text-xs text-muted">
+                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                            <span>Thinking…</span>
+                          </span>
+                        )}
+                        {msg.streaming && msg.content && (
+                          <span
+                            aria-hidden="true"
+                            className="ms-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-accent align-middle"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            <div ref={bottomRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Error banner */}
+      {error && (
+        <div
+          role="alert"
+          className={`mx-auto mb-2 flex w-full items-center justify-between gap-2 px-3 ${compact ? "" : "max-w-3xl sm:px-6"}`}
+        >
+          <div className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+              <span dir="auto">{error}</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onOpenSettings && /api key|connect|ollama|provider|401|403/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="rounded border border-red-500/40 px-2 py-0.5 font-medium hover:bg-red-500/15"
+                >
+                  AI Settings
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setError("")}
+                className="rounded p-0.5 hover:bg-red-500/15"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Composer footer */}
+      <div className={`shrink-0 border-t border-line bg-surface ${compact ? "p-3" : "px-4 py-3 sm:px-6"}`}>
+        <div className={`mx-auto space-y-2 ${compact ? "max-w-full" : "max-w-3xl"}`}>
+          {/* Active context badges + picker */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={pickerOpen}
+              aria-controls={contextPickerId}
+              onClick={() => setPickerOpen((open) => !open)}
+              className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-line bg-bg px-2 py-1 text-xs text-muted hover:border-accent hover:text-fg"
+            >
+              <Paperclip className="size-3.5" aria-hidden="true" />
+              <span>Attach context</span>
+            </button>
+
+            {activeNoteLabel && (
+              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-indigo-500/10 px-2 py-1 text-xs text-accent-fg">
+                <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate" dir="auto">
+                  {activeNoteLabel}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Remove note context"
+                  onClick={() => setManualContext((c) => ({ ...c, noteId: null, noteTitle: null }))}
+                  className="rounded p-0.5 hover:bg-indigo-500/20"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+
+            {activeProjectLabel && (
+              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-indigo-500/10 px-2 py-1 text-xs text-accent-fg">
+                <FolderKanban className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate" dir="auto">
+                  {activeProjectLabel}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Remove project context"
+                  onClick={() => setManualContext((c) => ({ ...c, projectId: null, projectTitle: null }))}
+                  className="rounded p-0.5 hover:bg-indigo-500/20"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+
+            {aiSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                disabled={!onOpenSettings}
+                className="ms-auto hidden items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted hover:bg-indigo-500/10 hover:text-fg disabled:cursor-default sm:inline-flex"
+              >
+                <span>{AI_PROVIDER_DEFAULTS[aiSettings.provider].shortLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span className="max-w-36 truncate font-mono text-[11px]">{aiSettings.model}</span>
+              </button>
+            )}
+          </div>
+
+          {pickerOpen && (
+            <div
+              id={contextPickerId}
+              className="grid gap-2 rounded-xl border border-line bg-bg p-2.5 sm:grid-cols-2"
+            >
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-muted">Active note</span>
+                <select
+                  value={effectiveContext.noteId ?? ""}
+                  onChange={(event) => {
+                    const id = event.target.value || null;
+                    const match = notes.find((n) => n.id === id);
+                    setManualContext((c) => ({ ...c, noteId: id, noteTitle: match?.title ?? null }));
+                  }}
+                  className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
+                >
+                  <option value="">None</option>
+                  {notes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.icon ? `${n.icon} ` : ""}
+                      {n.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-muted">Active project</span>
+                <select
+                  value={effectiveContext.projectId ?? ""}
+                  onChange={(event) => {
+                    const id = event.target.value || null;
+                    const match = projects.find((p) => p.id === id);
+                    setManualContext((c) => ({ ...c, projectId: id, projectTitle: match?.title ?? null }));
+                  }}
+                  className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
+                >
+                  <option value="">None</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({p.status})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          {/* Message form */}
+          <form
+            ref={formRef}
+            onSubmit={handleFormSubmit}
+            className="flex items-end gap-2 rounded-xl border border-line bg-bg p-2 focus-within:border-accent"
+          >
+            <label htmlFor={inputId} className="sr-only">
+              Message LifeOS AI Assistant
+            </label>
+            <textarea
+              ref={textareaRef}
+              id={inputId}
+              name="message"
+              rows={1}
+              dir="auto"
+              enterKeyHint="send"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              placeholder="Ask anything or tell me to create a task, note, or journal entry… (Enter to send)"
+              className="chat-composer-textarea resize-none bg-transparent px-2 py-2 text-base sm:text-sm text-fg outline-none placeholder:text-muted"
+            />
+            {streaming ? (
+              <button
+                type="button"
+                onClick={stopStreaming}
+                aria-label="Stop response"
+                className="grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-400"
+              >
+                <Square className="size-4 fill-current" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                aria-label="Send message"
+                className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-40"
+              >
+                <ArrowUp className="size-5" aria-hidden="true" />
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
