@@ -27,8 +27,8 @@ import {
   deleteChatSession,
   fetchChatSessionDetail,
   fetchChatSessionsPage,
+  refreshSessionList,
   renameChatSession,
-  resolveInitialSessions,
   type SessionListState,
 } from "@/components/chat/chat-client";
 import { ChatThreadView } from "@/components/chat/chat-thread-view";
@@ -72,7 +72,9 @@ export function ChatWorkspace({
     loadedOffset: initialLoadedOffset,
     pinnedSessionId: initialPinnedSessionId,
   });
+  const [refreshingSessions, setRefreshingSessions] = useState(false);
   const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId);
   const [filterText, setFilterText] = useState("");
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
@@ -85,9 +87,11 @@ export function ChatWorkspace({
   const [sidebarError, setSidebarError] = useState("");
 
   const wasSlideOverOpenRef = useRef(false);
+  const listStateRef = useRef(listState);
+  listStateRef.current = listState;
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
-  // Monotonic sequence counter invalidates stale overlapping refresh / load-older responses.
+  // Monotonic sequence counter invalidates stale overlapping refresh, load-older, create, and delete requests.
   const listRequestSeqRef = useRef(0);
 
   const { sessions, totalCount: totalSessionsCount, loadedOffset } = listState;
@@ -109,53 +113,31 @@ export function ChatWorkspace({
     if (!justClosed) return;
 
     const seq = ++listRequestSeqRef.current;
+    setRefreshingSessions(true);
     setLoadingMoreSessions(false);
 
     void (async () => {
       try {
-        const { sessions: loaded, totalCount } = await fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0);
+        const result = await refreshSessionList({
+          getLatestState: () => listStateRef.current,
+          getLatestActiveSessionId: () => activeSessionIdRef.current,
+          loadPage: () => fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0),
+          loadSessionDetail: fetchChatSessionDetail,
+        });
         if (seq !== listRequestSeqRef.current) return;
 
-        const currentActiveId = activeSessionIdRef.current;
-        if (currentActiveId && !loaded.some((s) => s.id === currentActiveId)) {
-          // Check whether an older active chat still exists so we re-pin it or fall back if deleted.
-          try {
-            const { session: activeDetail } = await fetchChatSessionDetail(currentActiveId);
-            if (seq !== listRequestSeqRef.current) return;
-            const resolved = resolveInitialSessions(loaded, currentActiveId, () => activeDetail);
-            setListState({
-              sessions: resolved.sessions,
-              totalCount,
-              loadedOffset: resolved.loadedOffset,
-              pinnedSessionId: resolved.pinnedSessionId,
-            });
-          } catch (detailError) {
-            if (seq !== listRequestSeqRef.current) return;
-            setListState({
-              sessions: loaded,
-              totalCount,
-              loadedOffset: loaded.length,
-              pinnedSessionId: null,
-            });
-            const msg = detailError instanceof Error ? detailError.message : "";
-            if (/not found/i.test(msg)) {
-              setActiveSessionId(loaded[0]?.id ?? null);
-            } else {
-              setSidebarError(msg || "Could not verify active chat.");
-            }
-          }
-        } else {
-          setListState({
-            sessions: loaded,
-            totalCount,
-            loadedOffset: loaded.length,
-            pinnedSessionId: null,
-          });
+        setListState(result.nextState);
+        if (result.fallbackActiveId !== undefined) {
+          setActiveSessionId(result.fallbackActiveId);
         }
-        setSidebarError("");
+        setSidebarError(result.error);
       } catch (cause) {
         if (seq !== listRequestSeqRef.current) return;
         setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+      } finally {
+        if (seq === listRequestSeqRef.current) {
+          setRefreshingSessions(false);
+        }
       }
     })();
   }, [slideOverOpen]);
@@ -172,14 +154,20 @@ export function ChatWorkspace({
   );
 
   const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
+    if (created || sessionId === listStateRef.current.pinnedSessionId) {
+      // Invalidate any in-flight refresh / load-older request whose offset predates this list shift.
+      listRequestSeqRef.current++;
+      setRefreshingSessions(false);
+      setLoadingMoreSessions(false);
+    }
     if (created) setActiveSessionId(sessionId);
     setListState((prev) => applySessionUpdate(prev, sessionId, title, created));
   }, []);
 
   async function loadOlderSessions() {
-    if (loadingMoreSessions) return;
+    if (loadingMoreSessions || refreshingSessions) return;
     const seq = ++listRequestSeqRef.current;
-    const requestOffset = loadedOffset;
+    const requestOffset = listStateRef.current.loadedOffset;
     setLoadingMoreSessions(true);
     setSidebarError("");
     try {
@@ -233,17 +221,26 @@ export function ChatWorkspace({
   }
 
   async function confirmDelete(id: string) {
+    if (pendingDeleteId) return;
+    setPendingDeleteId(id);
     try {
       await deleteChatSession(id);
-      const remaining = sessions.filter((s) => s.id !== id);
-      setListState((prev) => applySessionDelete(prev, id));
-      if (activeSessionId === id) {
-        setActiveSessionId(remaining[0]?.id ?? null);
+      // Invalidate any in-flight refresh / load-older request captured before this deletion.
+      listRequestSeqRef.current++;
+      setRefreshingSessions(false);
+      setLoadingMoreSessions(false);
+
+      const nextState = applySessionDelete(listStateRef.current, id);
+      setListState(nextState);
+      if (activeSessionIdRef.current === id) {
+        setActiveSessionId(nextState.sessions[0]?.id ?? null);
       }
       setDeletingId(null);
       setSidebarError("");
     } catch (cause) {
       setSidebarError(cause instanceof Error ? cause.message : "Could not delete chat.");
+    } finally {
+      setPendingDeleteId(null);
     }
   }
 
@@ -384,16 +381,18 @@ export function ChatWorkspace({
                     <div className="flex shrink-0 items-center gap-0.5 pe-1">
                       <button
                         type="button"
+                        disabled={pendingDeleteId !== null}
                         onClick={() => void confirmDelete(session.id)}
-                        className="rounded bg-red-500 px-1.5 py-1 text-[11px] font-medium text-white hover:bg-red-600"
+                        className="rounded bg-red-500 px-1.5 py-1 text-[11px] font-medium text-white hover:bg-red-600 disabled:opacity-60"
                       >
-                        Delete
+                        {pendingDeleteId === session.id ? "…" : "Delete"}
                       </button>
                       <button
                         type="button"
+                        disabled={pendingDeleteId !== null}
                         aria-label="Cancel delete"
                         onClick={() => setDeletingId(null)}
-                        className="grid size-6 place-items-center rounded text-muted hover:text-fg"
+                        className="grid size-6 place-items-center rounded text-muted hover:text-fg disabled:opacity-60"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                       </button>
@@ -411,13 +410,14 @@ export function ChatWorkspace({
                       </button>
                       <button
                         type="button"
+                        disabled={pendingDeleteId !== null}
                         aria-label={`Delete ${session.title}`}
                         title="Delete"
                         onClick={() => {
                           setDeletingId(session.id);
                           setEditingId(null);
                         }}
-                        className="grid size-7 place-items-center rounded text-muted hover:bg-red-500/15 hover:text-red-500"
+                        className="grid size-7 place-items-center rounded text-muted hover:bg-red-500/15 hover:text-red-500 disabled:opacity-60"
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />
                       </button>
@@ -432,13 +432,15 @@ export function ChatWorkspace({
           <div className="pt-2">
             <button
               type="button"
-              disabled={loadingMoreSessions}
+              disabled={loadingMoreSessions || refreshingSessions}
               onClick={() => void loadOlderSessions()}
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs font-medium text-muted hover:border-accent hover:text-fg disabled:opacity-60"
             >
               {loadingMoreSessions
                 ? "Loading older chats…"
-                : `Load older chats (${totalSessionsCount - loadedOffset} more)`}
+                : refreshingSessions
+                  ? "Refreshing chats…"
+                  : `Load older chats (${totalSessionsCount - loadedOffset} more)`}
             </button>
           </div>
         )}

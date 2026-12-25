@@ -39,6 +39,7 @@ import {
   applySessionDelete,
   applySessionPage,
   applySessionUpdate,
+  refreshSessionList,
   resolveInitialSessions,
   upsertSessionList,
   type ChatSessionsPage,
@@ -173,6 +174,75 @@ describe("URL, link safety, and pure helpers", () => {
     // Deleting a pinned session does not decrement loadedOffset; deleting a contiguous row does.
     expect(applySessionDelete(state, "s-3")).toMatchObject({ totalCount: 3, loadedOffset: 2, pinnedSessionId: null });
     expect(applySessionDelete(state, "s-0")).toMatchObject({ totalCount: 3, loadedOffset: 1, pinnedSessionId: "s-3" });
+  });
+
+  it("refreshes sessions cleanly across re-pin, 404 fallback, concurrent selection switch, and non-404 errors", async () => {
+    const mk = (id: string, title: string) => ({
+      id,
+      title,
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    });
+    const page0 = { sessions: [mk("s-1", "Newest"), mk("s-2", "Second")], totalCount: 3, hasMore: true };
+    const older = mk("s-old", "Older chat");
+    const prevState: SessionListState = {
+      sessions: [...page0.sessions, older],
+      totalCount: 3,
+      loadedOffset: 2,
+      pinnedSessionId: "s-old",
+    };
+
+    // 1. Existing older active chat is re-pinned with exact loadedOffset and no error
+    const repinned = await refreshSessionList({
+      getLatestState: () => prevState,
+      getLatestActiveSessionId: () => "s-old",
+      loadPage: async () => page0,
+      loadSessionDetail: async () => ({ session: older }),
+    });
+    expect(repinned.error).toBe("");
+    expect(repinned.fallbackActiveId).toBeUndefined();
+    expect(repinned.nextState).toMatchObject({ loadedOffset: 2, pinnedSessionId: "s-old" });
+    expect(repinned.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old"]);
+
+    // 2. Deleted active chat (404) falls back to newest session when still selected
+    const deletedFallback = await refreshSessionList({
+      getLatestState: () => prevState,
+      getLatestActiveSessionId: () => "s-old",
+      loadPage: async () => page0,
+      loadSessionDetail: async () => {
+        throw new Error("Chat session not found");
+      },
+    });
+    expect(deletedFallback.error).toBe("");
+    expect(deletedFallback.fallbackActiveId).toBe("s-1");
+    expect(deletedFallback.nextState.pinnedSessionId).toBeNull();
+
+    // 3. Deleted chat (404) does NOT override activeSessionId if user switched away during the await
+    let currentActive: string | null = "s-old";
+    const switchedDuringAwait = await refreshSessionList({
+      getLatestState: () => prevState,
+      getLatestActiveSessionId: () => currentActive,
+      loadPage: async () => page0,
+      loadSessionDetail: async () => {
+        currentActive = "s-2";
+        throw new Error("Chat session not found");
+      },
+    });
+    expect(switchedDuringAwait.fallbackActiveId).toBeUndefined();
+
+    // 4. Non-404 error (500/network) preserves active chat in sidebar and returns the error message
+    const serverErr = await refreshSessionList({
+      getLatestState: () => prevState,
+      getLatestActiveSessionId: () => "s-old",
+      loadPage: async () => page0,
+      loadSessionDetail: async () => {
+        throw new Error("Request failed (500)");
+      },
+    });
+    expect(serverErr.error).toBe("Request failed (500)");
+    expect(serverErr.fallbackActiveId).toBeUndefined();
+    expect(serverErr.nextState.pinnedSessionId).toBe("s-old");
+    expect(serverErr.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old"]);
   });
 
   it("parses chunked SSE frames across arbitrary byte splits", async () => {

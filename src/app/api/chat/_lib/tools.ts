@@ -1,4 +1,5 @@
-import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import type { Database } from "better-sqlite3";
+import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
@@ -75,17 +76,43 @@ function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolea
     needle ? sql`json_array_length(${pages.tags}) > 0` : undefined,
   );
 
-  // SQLite lower() without ICU only folds ASCII; filter tagged notes with JS Unicode folding before capping.
+  // SQLite lower() without ICU only folds ASCII; stream (id, tagsJson) via a single cursor and stop at cap + 1.
   if (needle) {
-    const taggedRows = getDb()
-      .select(pageSummaryColumns)
+    const db = getDb();
+    const idTagsQuery = db
+      .select({ id: pages.id, tagsJson: pages.tags })
       .from(pages)
       .where(whereClause)
       .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+      .toSQL();
+
+    const matchedIds: string[] = [];
+    const client = (db as unknown as { $client: Database }).$client;
+    const stmt = client.prepare<unknown[], { id: string; tagsJson: string }>(idTagsQuery.sql);
+    for (const row of stmt.iterate(...idTagsQuery.params)) {
+      let tagList: unknown;
+      try {
+        tagList = JSON.parse(row.tagsJson);
+      } catch {
+        continue;
+      }
+      if (Array.isArray(tagList) && tagList.some((t) => typeof t === "string" && t.toLowerCase() === needle)) {
+        matchedIds.push(row.id);
+        if (matchedIds.length > MAX_TOOL_LIST_ROWS) break;
+      }
+    }
+
+    const truncated = matchedIds.length > MAX_TOOL_LIST_ROWS;
+    const pageIds = truncated ? matchedIds.slice(0, MAX_TOOL_LIST_ROWS) : matchedIds;
+    if (pageIds.length === 0) return { items: [], truncated: false };
+
+    const items = db
+      .select(pageSummaryColumns)
+      .from(pages)
+      .where(inArray(pages.id, pageIds))
+      .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
       .all();
-    const matched = taggedRows.filter((n) => n.tags.some((t) => t.toLowerCase() === needle));
-    const truncated = matched.length > MAX_TOOL_LIST_ROWS;
-    return { items: truncated ? matched.slice(0, MAX_TOOL_LIST_ROWS) : matched, truncated };
+    return { items, truncated };
   }
 
   const rows = getDb()
