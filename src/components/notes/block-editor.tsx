@@ -39,7 +39,6 @@ import {
   computeNumberedIndices,
   createBlock,
   detectMarkdownShortcut,
-  insertImages,
   isListType,
   SLASH_COMMANDS,
   type BlockType,
@@ -47,8 +46,6 @@ import {
   type InsertPoint,
 } from "./blocks";
 import { ImageBlock, NoteImage } from "./image-block";
-import { ImageInsertQueue } from "./image-insert-queue";
-import { uploadImages } from "./image-upload";
 
 const MAX_LIST_INDENT = 4;
 
@@ -199,18 +196,18 @@ type SlashState = {
 };
 
 export function BlockEditor({
-  noteId,
   blocks,
   onChange,
   onBlur,
-  notify,
+  onAddImages,
+  uploading,
 }: {
-  noteId: string;
   blocks: EditorBlock[];
   onChange: (next: EditorBlock[]) => void;
   onBlur?: () => void;
-  /** Shows a message that stays visible when this editor is gone. */
-  notify: (message: string) => void;
+  /** Uploads and inserts images. Resolves to the block to continue writing in, or null. */
+  onAddImages: (files: File[], point: InsertPoint) => Promise<string | null>;
+  uploading: boolean;
 }) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
@@ -218,33 +215,8 @@ export function BlockEditor({
   const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
   const pendingFocusRef = useRef<{ id: string; caret?: "start" | "end" } | null>(null);
 
-  const [uploads, setUploads] = useState(0);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickPointRef = useRef<InsertPoint | null>(null);
-  // An upload finishes in a later render, so it reads the newest values from here.
-  const latestRef = useRef({ blocks, onChange });
-  useLayoutEffect(() => {
-    latestRef.current = { blocks, onChange };
-  });
-
-  const insertQueueRef = useRef<ImageInsertQueue | null>(null);
-  useLayoutEffect(() => {
-    const queue = new ImageInsertQueue((point, images) => {
-      const latest = latestRef.current;
-      // Keep the caret where it is if the user moved on to another block meanwhile
-      const focused = document.activeElement;
-      const mayFocus = focused === document.body || focused === blockRefs.current.get(point.blockId);
-      const result = insertImages(latest.blocks, point, images);
-      if (mayFocus) pendingFocusRef.current = { id: result.focusId, caret: "start" };
-      // Another upload can finish before the next render
-      latestRef.current = { ...latest, blocks: result.blocks };
-      latest.onChange(result.blocks);
-    });
-    insertQueueRef.current = queue;
-    return () => queue.close();
-  }, [noteId]);
-
   useEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending) return;
@@ -298,15 +270,11 @@ export function BlockEditor({
   }
 
   async function addImages(files: File[], point: InsertPoint) {
-    const queue = insertQueueRef.current;
-    if (!queue) return;
-    setUploadError(null);
-    setUploads((count) => count + 1);
-    const upload = uploadImages(files);
-    const [{ error }, added] = await Promise.all([upload, queue.add(upload.then(({ images }) => images), point)]);
-    setUploads((count) => count - 1);
-    if (error) setUploadError(error);
-    if (!added) notify("The image was not added, because you left the note during the upload.");
+    const focusId = await onAddImages(files, point);
+    // Keep the caret where it is if the user moved on to another block meanwhile
+    const focused = document.activeElement;
+    const mayFocus = focused === document.body || focused === blockRefs.current.get(point.blockId);
+    if (focusId && mayFocus) focusBlock(focusId, "start");
   }
 
   function pickImages(point: InsertPoint) {
@@ -754,19 +722,12 @@ export function BlockEditor({
         }}
       />
       <div aria-live="polite" className="sticky top-2 z-10 empty:hidden">
-        {uploads > 0 ? (
+        {uploading && (
           <p className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-muted shadow-sm">
             <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
             Uploading image...
           </p>
-        ) : uploadError ? (
-          <p className="inline-flex items-center gap-2 rounded-lg border border-rose-500/30 bg-surface px-3 py-1.5 text-xs text-rose-600 shadow-sm">
-            {uploadError}
-            <button type="button" onClick={() => setUploadError(null)} className="font-medium underline">
-              Dismiss
-            </button>
-          </p>
-        ) : null}
+        )}
       </div>
 
       {mode === "preview" ? (

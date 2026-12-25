@@ -145,12 +145,13 @@ export type InsertPoint = { blockId: string; text: string; start: number; end: n
 /**
  * Inserts images at a point captured before their upload, splitting the text there.
  * If that block changed or is gone since then, nothing is split and the images go after it, or at the end.
+ * `movePoint` updates another point that was captured before this insert.
  */
 export function insertImages(
   blocks: readonly EditorBlock[],
   point: InsertPoint,
   images: readonly EditorBlock[],
-): { blocks: EditorBlock[]; focusId: string } {
+): { blocks: EditorBlock[]; focusId: string; movePoint: (other: InsertPoint) => InsertPoint } {
   const found = blocks.findIndex((block) => block.id === point.blockId);
   const index = found >= 0 ? found : blocks.length - 1;
   const block = blocks[index];
@@ -170,11 +171,28 @@ export function insertImages(
         : [createBlock(block.type === "quote" ? "quote" : "paragraph", textAfter)];
     }
   }
+  const textAfterBlock = tail[0];
   // Leaves a line to keep writing on when the images would end the note.
   if (tail.length === 0 && rest.length === 0) tail = [createBlock("paragraph")];
   return {
     blocks: [...before, ...head, ...images, ...tail, ...rest],
     focusId: (tail[0] ?? rest[0]).id,
+    movePoint: (other) => {
+      if (other.blockId !== point.blockId || images.length === 0) return other;
+      if (canSplit && other.text === point.text) {
+        if (other.end <= point.start && other.start < point.start) {
+          return { ...other, text: other.text.slice(0, point.start) };
+        }
+        if (textAfterBlock && other.start > point.end) {
+          const [start, end] = [other.start - point.end, other.end - point.end];
+          return { blockId: textAfterBlock.id, text: textAfterBlock.text, start, end };
+        }
+      } else if (!canSplit && block?.text === other.text && other.end < other.text.length) {
+        // The block is still whole, so a place inside its text is still right
+        return other;
+      }
+      return { blockId: images[images.length - 1].id, text: "", start: 0, end: 0 };
+    },
   };
 }
 

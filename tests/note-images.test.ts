@@ -1,68 +1,97 @@
-import { describe, expect, it, vi } from "vitest";
-import { createBlock, createImageBlock, insertImages, type EditorBlock, type InsertPoint } from "@/components/notes/blocks";
-import { ImageInsertQueue } from "@/components/notes/image-insert-queue";
+import { describe, expect, it } from "vitest";
+import { createBlock, createImageBlock, type EditorBlock, type InsertPoint } from "@/components/notes/blocks";
 import { MIN_IMAGE_WIDTH, resizedWidth } from "@/components/notes/image-resize";
+import { LEFT_NOTE_MESSAGE, NoteImageInserter } from "@/components/notes/note-image-inserter";
 
-const image = (name: string) => createImageBlock(`/uploads/${name}.png`, name);
-const pointIn = (block: EditorBlock, at: number): InsertPoint => ({ blockId: block.id, text: block.text, start: at, end: at });
+type Upload = { images: EditorBlock[]; error: string | null };
 
-function pendingUpload() {
-  let resolve!: (images: EditorBlock[]) => void;
-  const promise = new Promise<EditorBlock[]>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
+const pointIn = (block: EditorBlock, start: number, end = start): InsertPoint => ({
+  blockId: block.id,
+  text: block.text,
+  start,
+  end,
+});
 
-/** A note that changes the way the editor changes it. */
+/** An open note, with uploads that finish when the test says so. */
 function openNote(blocks: EditorBlock[]) {
-  const note = { blocks };
-  const queue = new ImageInsertQueue((point, images) => {
-    note.blocks = insertImages(note.blocks, point, images).blocks;
-  });
-  return { queue, texts: () => note.blocks.map((block) => block.text) };
+  const note = { id: "a", blocks };
+  const finishers: ((result: Upload) => void)[] = [];
+  const inserter = new NoteImageInserter(
+    { id: () => note.id, blocks: () => note.blocks, change: (next) => (note.blocks = next) },
+    () => new Promise<Upload>((resolve) => finishers.push(resolve)),
+  );
+  return {
+    note,
+    add: (point: InsertPoint) => inserter.add("a", [], point),
+    /** Finishes the nth upload with an image of that name. */
+    finish: (n: number) =>
+      finishers[n - 1]({ images: [createImageBlock(`/uploads/${n}.png`, String(n))], error: null }),
+    fail: (n: number) => finishers[n - 1]({ images: [], error: "offline" }),
+    texts: () => note.blocks.map((block) => block.text),
+  };
 }
 
-describe("ImageInsertQueue", () => {
-  it.each([
-    ["an empty block", "", 0, ["1", "2", "3", "last"]],
-    ["the start of a block", "text", 0, ["1", "2", "3", "text", "last"]],
-    ["the middle of a block", "text", 2, ["te", "1", "2", "3", "xt", "last"]],
-    ["the end of a block", "text", 4, ["text", "1", "2", "3", "last"]],
-  ])("keeps overlapping uploads together and in order at %s", async (_name, text, at, expected) => {
+describe("NoteImageInserter", () => {
+  it.each<[string, string, number[], string[]]>([
+    ["an empty block", "", [0, 0, 0], ["1", "2", "3", "last"]],
+    ["the start of a block", "text", [0, 0, 0], ["1", "2", "3", "text", "last"]],
+    ["the middle of a block", "text", [2, 2, 2], ["te", "1", "2", "3", "xt", "last"]],
+    ["the end of a block", "text", [4, 4, 4], ["text", "1", "2", "3", "last"]],
+    ["places going down", "text", [1, 2, 4], ["t", "1", "e", "2", "xt", "3", "last"]],
+    ["places going up", "text", [4, 2, 0], ["3", "te", "2", "xt", "1", "last"]],
+  ])("puts overlapping uploads where they were added: %s", async (_name, text, places, expected) => {
     const block = createBlock("paragraph", text);
-    const { queue, texts } = openNote([block, createBlock("paragraph", "last")]);
-    const first = pendingUpload();
-    const second = pendingUpload();
-    const done = [
-      queue.add(first.promise, pointIn(block, at)),
-      queue.add(second.promise, pointIn(block, at)),
-      queue.add(Promise.resolve([image("3")]), pointIn(block, at)),
-    ];
-    second.resolve([image("2")]);
-    first.resolve([image("1")]);
-    expect(await Promise.all(done)).toEqual([true, true, true]);
+    const { add, finish, texts } = openNote([block, createBlock("paragraph", "last")]);
+    const done = places.map((place) => add(pointIn(block, place)));
+    [3, 1, 2].forEach(finish);
+    await Promise.all(done);
     expect(texts()).toEqual(expected);
   });
 
-  it("drops an upload that finishes after the note was closed", async () => {
-    const insert = vi.fn();
-    const queue = new ImageInsertQueue(insert);
-    const upload = pendingUpload();
-    const done = queue.add(upload.promise, pointIn(createBlock(), 0));
-    queue.close();
-    upload.resolve([image("1")]);
-    expect(await done).toBe(false);
-    expect(insert).not.toHaveBeenCalled();
+  it("keeps the place of an upload added after the text was edited", async () => {
+    const block = createBlock("paragraph", "text");
+    const { note, add, finish, texts } = openNote([block]);
+    const first = add(pointIn(block, 2));
+    const edited = { ...block, text: "longer text" };
+    note.blocks = [edited];
+    const second = add(pointIn(edited, 6));
+    finish(1);
+    finish(2);
+    await Promise.all([first, second]);
+    expect(texts()).toEqual(["longer", "2", " text", "1", ""]);
   });
 
-  it("continues after an upload that fails", async () => {
+  it("does not add an image to another note, and says so", async () => {
     const block = createBlock("paragraph", "text");
-    const { queue, texts } = openNote([block]);
-    const failed = queue.add(Promise.reject(new Error("offline")), pointIn(block, 4));
-    const next = queue.add(Promise.resolve([image("2")]), pointIn(block, 4));
-    await expect(failed).rejects.toThrow("offline");
-    expect(await next).toBe(true);
+    const { note, add, finish, texts } = openNote([block]);
+    const done = add(pointIn(block, 4));
+    Object.assign(note, { id: "b", blocks: [createBlock("paragraph", "other")] });
+    finish(1);
+    expect(await done).toEqual({ focusId: null, error: LEFT_NOTE_MESSAGE });
+    expect(texts()).toEqual(["other"]);
+  });
+
+  it("adds the image at the end when the note was closed and opened again", async () => {
+    const block = createBlock("paragraph", "text");
+    const { note, add, finish, texts } = openNote([block]);
+    const done = add(pointIn(block, 2));
+    note.blocks = [createBlock("paragraph", "text"), createBlock("paragraph", "newer")];
+    finish(1);
+    expect((await done).error).toBeNull();
+    expect(texts()).toEqual(["text", "newer", "1", ""]);
+  });
+
+  it("reports a failed upload after the note was left, and continues with the next one", async () => {
+    const block = createBlock("paragraph", "text");
+    const { note, add, finish, fail, texts } = openNote([block]);
+    const failed = add(pointIn(block, 4));
+    const next = add(pointIn(block, 4));
+    note.id = "b";
+    fail(1);
+    expect(await failed).toEqual({ focusId: null, error: "offline" });
+    note.id = "a";
+    finish(2);
+    await next;
     expect(texts()).toEqual(["text", "2", ""]);
   });
 });

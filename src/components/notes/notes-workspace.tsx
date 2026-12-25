@@ -24,7 +24,9 @@ import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
 import { BlockEditor } from "./block-editor";
-import { blocksToMarkdown, markdownToBlocks, type EditorBlock } from "./blocks";
+import { blocksToMarkdown, markdownToBlocks, type EditorBlock, type InsertPoint } from "./blocks";
+import { uploadImages } from "./image-upload";
+import { NoteImageInserter } from "./note-image-inserter";
 import {
   applyMetadataSummaryPatch,
   MetadataUpdater,
@@ -118,6 +120,29 @@ export function NotesWorkspace({
   const [deleting, setDeleting] = useState(false);
 
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+  // Changes together with activePageIdRef, so an upload that finishes between renders never mixes two notes
+  const blocksRef = useRef(blocks);
+  const showBlocks = useCallback((next: EditorBlock[]) => {
+    blocksRef.current = next;
+    setBlocks(next);
+  }, []);
+  const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
+  const [imageInserter] = useState(
+    () =>
+      new NoteImageInserter(
+        {
+          id: () => activePageIdRef.current,
+          blocks: () => blocksRef.current,
+          change: (next) => {
+            showBlocks(next);
+            if (activePageIdRef.current) {
+              queueRef.current?.schedule(activePageIdRef.current, { content: blocksToMarkdown(next) });
+            }
+          },
+        },
+        uploadImages,
+      ),
+  );
   const selectionSeqRef = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -236,7 +261,7 @@ export function NotesWorkspace({
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    setBlocks(markdownToBlocks(merged.content));
+    showBlocks(markdownToBlocks(merged.content));
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
   }, []);
 
@@ -380,7 +405,7 @@ export function NotesWorkspace({
       setProjectId(created.projectId);
       setParentId(created.parentId);
       setPageTags(created.tags);
-      setBlocks(markdownToBlocks(created.content));
+      showBlocks(markdownToBlocks(created.content));
       setSaveStatus("saved");
       syncUrl(created.id);
       notify("Note created");
@@ -416,7 +441,7 @@ export function NotesWorkspace({
         setProjectId(null);
         setParentId(null);
         setPageTags([]);
-        setBlocks([]);
+        showBlocks([]);
         setSaveStatus("saved");
         syncUrl(null);
 
@@ -441,11 +466,20 @@ export function NotesWorkspace({
   }
 
   function handleBlocksChange(nextBlocks: EditorBlock[]) {
-    // A late change from the note that was just left is saved, but must not show in the new one
-    if (activePageIdRef.current === selectedId) setBlocks(nextBlocks);
+    showBlocks(nextBlocks);
     if (!selectedId) return;
     const md = blocksToMarkdown(nextBlocks);
     queueRef.current?.schedule(selectedId, { content: md });
+  }
+
+  async function handleAddImages(files: File[], point: InsertPoint): Promise<string | null> {
+    if (!selectedId) return null;
+    const noteId = selectedId;
+    setUploadingNoteIds((prev) => [...prev, noteId]);
+    const { focusId, error } = await imageInserter.add(noteId, files, point);
+    setUploadingNoteIds((prev) => prev.toSpliced(prev.indexOf(noteId), 1));
+    if (error) notify(error);
+    return focusId;
   }
 
   function handleIconChange(nextIcon: string | null) {
@@ -892,10 +926,10 @@ export function NotesWorkspace({
 
             {/* Rich Block Editor */}
             <BlockEditor
-              noteId={selectedId}
               blocks={blocks}
               onChange={handleBlocksChange}
-              notify={notify}
+              onAddImages={handleAddImages}
+              uploading={uploadingNoteIds.includes(selectedId)}
               onBlur={() => void flushCurrentNote()}
             />
           </div>
