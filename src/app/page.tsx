@@ -6,12 +6,20 @@ import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
-export default function DashboardPage() {
+export default async function DashboardPage() {
   const today = todayLocal();
   const initialGreeting = greetingForHour(new Date().getHours());
 
+  const [allTasks, allHabits, allLogs, allProjects, allPages] = await Promise.all([
+    listTasks(),
+    listHabits(),
+    listHabitLogs(),
+    listProjects(),
+    listPages(),
+  ]);
+
   // Project only the columns needed by the Dashboard to minimize SSR serialization payload
-  const tasks = listTasks().map(({ id, title, status, priority, dueDate, projectId, order }) => ({
+  const tasks = allTasks.map(({ id, title, status, priority, dueDate, projectId, order }) => ({
     id,
     title,
     status,
@@ -20,16 +28,16 @@ export default function DashboardPage() {
     projectId,
     order,
   }));
-  const habits = listHabits().map(({ id, title, icon, color }) => ({ id, title, icon, color }));
-  const habitLogs = listHabitLogs().map(({ habitId, date, completed }) => ({ habitId, date, completed }));
-  const projects = listProjects().map(({ id, title, color, status, targetDate }) => ({
+  const habits = allHabits.map(({ id, title, icon, color }) => ({ id, title, icon, color }));
+  const habitLogs = allLogs.map(({ habitId, date, completed }) => ({ habitId, date, completed }));
+  const projects = allProjects.map(({ id, title, color, status, targetDate }) => ({
     id,
     title,
     color,
     status,
     targetDate,
   }));
-  const notes = listPages().map(({ id, title, icon, tags, isFavorite, updatedAt }) => ({
+  const notes = allPages.map(({ id, title, icon, tags, isFavorite, updatedAt }) => ({
     id,
     title,
     icon,

@@ -58,8 +58,8 @@ const Hint = ({ children }: { children: ReactNode }) => (
   </p>
 );
 
-/** Ready-to-copy MCP configuration for each supported client. */
-export function McpSetupTab() {
+/** For an MCP server that runs on this computer. */
+function LocalSetup() {
   const [config, setConfig] = useState<McpConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,5 +112,111 @@ export function McpSetupTab() {
         <Snippet label="mcp_config.json" code={json} />
       </Client>
     </div>
+  );
+}
+
+const KEY_PLACEHOLDER = "YOUR_MCP_API_KEY";
+const URL_PLACEHOLDER = "https://your-app.vercel.app";
+
+/** For the MCP endpoint of a deployed LifeOS. */
+function RemoteSetup({ origin }: { origin: string }) {
+  const [key, setKey] = useState("");
+  const url = `${origin}/api/mcp`;
+  const authorization = `Bearer ${key.trim() || KEY_PLACEHOLDER}`;
+  const toJson = (server: object) => JSON.stringify({ mcpServers: { lifeos: server } }, null, 2);
+
+  // The header goes through env because some clients on Windows split arguments at spaces.
+  const bridge = toJson({
+    command: "npx",
+    args: ["-y", "mcp-remote", url, "--header", "Authorization:${AUTH_HEADER}"],
+    env: { AUTH_HEADER: authorization },
+  });
+  const direct = toJson({ type: "http", url, headers: { Authorization: authorization } });
+  const command = `claude mcp add --transport http --scope user lifeos ${url} --header "Authorization: ${authorization}"`;
+
+  return (
+    <div className="divide-y divide-line px-1">
+      <div className="pb-4">
+        <Hint>
+          Let AI agents on any computer read and update your deployed LifeOS. If a config file already lists other
+          servers, add only the lifeos entry to its mcpServers.
+        </Hint>
+        <label htmlFor="mcp-key" className="mt-3 block text-sm font-medium">
+          MCP API key
+        </label>
+        <p id="mcp-key-help" className="mt-1 text-xs text-muted">
+          The MCP_API_KEY you set on Vercel. It only fills in the snippets below and is not saved.
+        </p>
+        <input
+          id="mcp-key"
+          type="password"
+          autoComplete="off"
+          aria-describedby="mcp-key-help"
+          placeholder={KEY_PLACEHOLDER}
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+          className="mt-2 h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm"
+        />
+        {origin === URL_PLACEHOLDER && (
+          <Hint>Replace {URL_PLACEHOLDER} with your own address, or open this page there to have it filled in.</Hint>
+        )}
+      </div>
+      <Client title="Claude Desktop">
+        <Hint>Open Settings → Developer → Edit Config, paste this, then restart Claude Desktop. It needs Node.js.</Hint>
+        <Snippet label="claude_desktop_config.json" code={bridge} />
+      </Client>
+      <Client title="Claude Code">
+        <Hint>Run the command to add LifeOS to every project, or save the file in one project’s folder.</Hint>
+        <Snippet label="Terminal" code={command} />
+        <Snippet label=".mcp.json" code={direct} />
+      </Client>
+      <Client title="agy (Antigravity)">
+        <Hint>Save this in .gemini/config/mcp_config.json in your home folder, then restart agy. It needs Node.js.</Hint>
+        <Snippet label="mcp_config.json" code={bridge} />
+      </Client>
+    </div>
+  );
+}
+
+const MODES = [
+  { value: "local", label: "Local" },
+  { value: "remote", label: "Remote (Vercel)" },
+] as const;
+
+/** Ready-to-copy MCP configuration for each supported client. isLocal: the app is opened on its own computer. */
+export function McpSetupTab({ isLocal }: { isLocal: boolean }) {
+  const [mode, setMode] = useState<(typeof MODES)[number]["value"]>(isLocal ? "local" : "remote");
+  const [origin, setOrigin] = useState(URL_PLACEHOLDER);
+
+  useEffect(() => {
+    if (!isLocal) setOrigin(window.location.origin);
+  }, [isLocal]);
+
+  return (
+    <>
+      <fieldset className="mb-4 flex w-fit rounded-lg border border-line bg-bg p-1">
+        <legend className="sr-only">Where LifeOS runs</legend>
+        {MODES.map(({ value, label }) => (
+          <label
+            key={value}
+            className="cursor-pointer rounded-md px-3 py-1.5 text-sm text-muted has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
+          >
+            <input
+              type="radio"
+              name="mcp-mode"
+              className="sr-only"
+              checked={mode === value}
+              onChange={() => setMode(value)}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {mode === "remote" && <RemoteSetup origin={origin} />}
+      {mode === "local" && isLocal && <LocalSetup />}
+      {mode === "local" && !isLocal && (
+        <Hint>Open LifeOS on the computer where it is installed to see its local config.</Hint>
+      )}
+    </>
   );
 }

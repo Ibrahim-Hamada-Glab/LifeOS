@@ -3,6 +3,7 @@ import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
+import { isAuthEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
 import { getSettings } from "@/services/settings";
 import "./globals.css";
@@ -14,17 +15,17 @@ const plexArabic = IBM_Plex_Sans_Arabic({
   variable: "--font-plex-arabic",
 });
 
-// Every page reads the local database, so nothing is rendered at build time.
+// Every page reads the database, so nothing is rendered at build time.
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s | ${APP_NAME}` },
-  description: "Your notes, tasks, habits, journal and projects, stored on this computer.",
+  description: "Your notes, tasks, habits, journal and projects.",
   icons: { icon: "/favicon.svg" },
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  const settings = getSettings();
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const settings = await getSettings();
   return (
     <html
       lang="en"
@@ -34,7 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <body>
         <ShellProvider initialSettings={settings}>
-          <AppShell>{children}</AppShell>
+          <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
         </ShellProvider>
       </body>
     </html>

@@ -5,5 +5,5 @@ export const GET = handle(() => getPublicAiSettings());
 
 export const PATCH = handle(async (request) => {
   const patch = await readBody(request, updateAiSettingsSchema);
-  return updateAiSettings(patch);
+  return await updateAiSettings(patch);
 });

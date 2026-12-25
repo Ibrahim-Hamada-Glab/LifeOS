@@ -13,20 +13,19 @@ type NotesPageProps = {
 
 export default async function NotesPage({ searchParams }: NotesPageProps) {
   const params = await searchParams;
-  const pages = listPages();
-  const projects = listProjects().map(({ id, title, color }) => ({ id, title, color }));
-  const tags = listTags();
+  const [pages, allProjects, tags] = await Promise.all([listPages(), listProjects(), listTags()]);
+  const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
   const activeTag = params.tag?.trim() || null;
 
   const candidateId = params.id ?? (activeTag ? pages.find((p) => p.tags.includes(activeTag))?.id : pages[0]?.id);
   let initialSelected: FullNote | null = null;
   if (candidateId) {
     try {
-      initialSelected = getPage(candidateId);
+      initialSelected = await getPage(candidateId);
     } catch (error) {
       if (!(error instanceof NotFoundError)) throw error;
       if (pages[0]) {
-        initialSelected = getPage(pages[0].id);
+        initialSelected = await getPage(pages[0].id);
       }
     }
   }

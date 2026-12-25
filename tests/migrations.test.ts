@@ -1,23 +1,23 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { createClient, type Client } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/db/client";
 import * as schema from "@/db/schema";
 
 let folder: string;
-let sqlite: Database.Database;
+let client: Client;
 
 beforeEach(() => {
   folder = mkdtempSync(path.join(tmpdir(), "lifeos-"));
-  sqlite = new Database(":memory:");
+  client = createClient({ url: ":memory:" });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  sqlite.close();
+  client.close();
   rmSync(folder, { recursive: true });
 });
 
@@ -41,10 +41,10 @@ INSERT INTO parent VALUES ('p');
 --> statement-breakpoint
 INSERT INTO child VALUES ('c', 'p');`;
 
-it("keeps child rows when a migration rebuilds their parent table", () => {
-  const db = drizzle(sqlite, { schema });
+it("keeps child rows when a migration rebuilds their parent table", async () => {
+  const db = drizzle(client, { schema });
   writeMigrations([CREATE]);
-  applyMigrations(db, folder);
+  await applyMigrations(db, folder);
   writeMigrations([
     CREATE,
     `PRAGMA foreign_keys=OFF;
@@ -57,21 +57,21 @@ DROP TABLE parent;
 --> statement-breakpoint
 ALTER TABLE new_parent RENAME TO parent;`,
   ]);
-  applyMigrations(db, folder);
+  await applyMigrations(db, folder);
 
-  expect(sqlite.prepare("SELECT id FROM child").all()).toEqual([{ id: "c" }]);
-  expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+  expect((await client.execute("SELECT id FROM child")).rows).toMatchObject([{ id: "c" }]);
+  expect((await client.execute("PRAGMA foreign_keys")).rows).toMatchObject([{ foreign_keys: 1 }]);
 });
 
-it("reports broken links once, after the migration that caused them, and still opens", () => {
+it("reports broken links once, after the migration that caused them, and still opens", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const db = drizzle(sqlite, { schema });
+  const db = drizzle(client, { schema });
   writeMigrations([`${CREATE}\n--> statement-breakpoint\nDELETE FROM parent;`]);
 
-  applyMigrations(db, folder);
+  await applyMigrations(db, folder);
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/broken links.*child/));
-  expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+  expect((await client.execute("PRAGMA foreign_keys")).rows).toMatchObject([{ foreign_keys: 1 }]);
 
-  applyMigrations(db, folder);
+  await applyMigrations(db, folder);
   expect(warn).toHaveBeenCalledTimes(1);
 });

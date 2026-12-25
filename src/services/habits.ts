@@ -21,9 +21,10 @@ export const habitLogSchema = z.strictObject({
 /** Logs are small and shown by period, so a full date range bounds them instead of a limit. */
 export const habitLogRangeSchema = z.object({ from: dateSchema, to: dateSchema });
 
-export function listHabits(paging: Paging = {}) {
+export async function listHabits(paging: Paging = {}) {
   const { limit, offset } = pageOf(paging);
-  return getDb()
+  const db = await getDb();
+  return db
     .select()
     .from(habits)
     .orderBy(asc(habits.createdAt), asc(habits.id))
@@ -32,26 +33,31 @@ export function listHabits(paging: Paging = {}) {
     .all();
 }
 
-export function getHabit(id: string) {
-  return found(getDb().select().from(habits).where(eq(habits.id, id)).get(), "Habit");
+export async function getHabit(id: string) {
+  const db = await getDb();
+  return found(await db.select().from(habits).where(eq(habits.id, id)).get(), "Habit");
 }
 
-export function createHabit(input: z.infer<typeof createHabitSchema>) {
-  return getDb().insert(habits).values(input).returning().get();
+export async function createHabit(input: z.infer<typeof createHabitSchema>) {
+  const db = await getDb();
+  return db.insert(habits).values(input).returning().get();
 }
 
-export function updateHabit(id: string, patch: z.infer<typeof updateHabitSchema>) {
-  return found(getDb().update(habits).set(patch).where(eq(habits.id, id)).returning().get(), "Habit");
+export async function updateHabit(id: string, patch: z.infer<typeof updateHabitSchema>) {
+  const db = await getDb();
+  return found(await db.update(habits).set(patch).where(eq(habits.id, id)).returning().get(), "Habit");
 }
 
 /** Deletes a habit together with its logs. */
-export function deleteHabit(id: string) {
-  found(getDb().delete(habits).where(eq(habits.id, id)).returning({ id: habits.id }).get(), "Habit");
+export async function deleteHabit(id: string) {
+  const db = await getDb();
+  found(await db.delete(habits).where(eq(habits.id, id)).returning({ id: habits.id }).get(), "Habit");
 }
 
 /** API requests must give a range. Calls from inside the app may leave it out, because best streaks need every log. */
-export function listHabitLogs({ from, to }: Partial<z.infer<typeof habitLogRangeSchema>> = {}) {
-  return getDb()
+export async function listHabitLogs({ from, to }: Partial<z.infer<typeof habitLogRangeSchema>> = {}) {
+  const db = await getDb();
+  return db
     .select()
     .from(habitLogs)
     .where(and(from ? gte(habitLogs.date, from) : undefined, to ? lte(habitLogs.date, to) : undefined))
@@ -60,8 +66,9 @@ export function listHabitLogs({ from, to }: Partial<z.infer<typeof habitLogRange
 }
 
 /** Sets whether a habit was completed on a date, replacing any earlier log. */
-export function setHabitLog(input: z.infer<typeof habitLogSchema>) {
-  return getDb()
+export async function setHabitLog(input: z.infer<typeof habitLogSchema>) {
+  const db = await getDb();
+  return db
     .insert(habitLogs)
     .values(input)
     .onConflictDoUpdate({ target: [habitLogs.habitId, habitLogs.date], set: { completed: input.completed } })

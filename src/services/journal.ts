@@ -15,9 +15,10 @@ export const journalFilterSchema = pagingSchema.extend({
   to: dateSchema.optional(),
 });
 
-export function listJournalEntries({ from, to, ...paging }: Partial<z.infer<typeof journalFilterSchema>> = {}) {
+export async function listJournalEntries({ from, to, ...paging }: Partial<z.infer<typeof journalFilterSchema>> = {}) {
   const { limit, offset } = pageOf(paging);
-  return getDb()
+  const db = await getDb();
+  return db
     .select()
     .from(journalEntries)
     .where(and(from ? gte(journalEntries.date, from) : undefined, to ? lte(journalEntries.date, to) : undefined))
@@ -27,14 +28,16 @@ export function listJournalEntries({ from, to, ...paging }: Partial<z.infer<type
     .all();
 }
 
-export function getJournalEntry(date: string) {
-  return found(getDb().select().from(journalEntries).where(eq(journalEntries.date, date)).get(), "Journal entry");
+export async function getJournalEntry(date: string) {
+  const db = await getDb();
+  return found(await db.select().from(journalEntries).where(eq(journalEntries.date, date)).get(), "Journal entry");
 }
 
 /** Creates or updates the single entry for a date. Omitted fields keep their value. */
-export function saveJournalEntry(date: string, input: z.infer<typeof saveJournalSchema>) {
+export async function saveJournalEntry(date: string, input: z.infer<typeof saveJournalSchema>) {
   const updatedAt = new Date().toISOString();
-  return getDb()
+  const db = await getDb();
+  return db
     .insert(journalEntries)
     .values({ ...input, date, updatedAt })
     .onConflictDoUpdate({ target: journalEntries.date, set: { ...input, updatedAt } })
@@ -42,8 +45,9 @@ export function saveJournalEntry(date: string, input: z.infer<typeof saveJournal
     .get();
 }
 
-export function deleteJournalEntry(date: string) {
-  const row = getDb()
+export async function deleteJournalEntry(date: string) {
+  const db = await getDb();
+  const row = await db
     .delete(journalEntries)
     .where(eq(journalEntries.date, date))
     .returning({ id: journalEntries.id })

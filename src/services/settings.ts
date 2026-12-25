@@ -16,15 +16,20 @@ const DEFAULTS: AppSettings = { theme: "dark", direction: "ltr", sidebarCollapse
 const KEYS = Object.keys(DEFAULTS);
 
 /** Values are stored as JSON; only the known app settings are returned. */
-export function getSettings(): AppSettings {
-  const rows = getDb().select().from(settings).where(inArray(settings.key, KEYS)).all();
-  const saved = Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.value)]));
-  return settingsSchema.parse({ ...DEFAULTS, ...saved });
+export function parseSettings(rows: { key: string; value: string }[]): AppSettings {
+  const saved = rows.filter((row) => KEYS.includes(row.key)).map((row) => [row.key, JSON.parse(row.value)]);
+  return settingsSchema.parse({ ...DEFAULTS, ...Object.fromEntries(saved) });
 }
 
-export function updateSettings(patch: z.infer<typeof updateSettingsSchema>): AppSettings {
+export async function getSettings(): Promise<AppSettings> {
+  const db = await getDb();
+  return parseSettings(await db.select().from(settings).where(inArray(settings.key, KEYS)).all());
+}
+
+export async function updateSettings(patch: z.infer<typeof updateSettingsSchema>): Promise<AppSettings> {
   const rows = Object.entries(patch).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
-  getDb()
+  const db = await getDb();
+  await db
     .insert(settings)
     .values(rows)
     .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } })

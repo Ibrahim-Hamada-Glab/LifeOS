@@ -8,49 +8,51 @@ import { colorSchema, pageOf, patchOf, tagNameSchema, type Paging } from "./vali
 export const createTagSchema = z.strictObject({ name: tagNameSchema, color: colorSchema.optional() });
 export const updateTagSchema = patchOf(createTagSchema);
 
-const TAGGED_TABLES = [pages, tasks] as const;
+type TaggedTable = typeof pages | typeof tasks;
 
-export function listTags(paging: Paging = {}) {
+export async function listTags(paging: Paging = {}) {
   const { limit, offset } = pageOf(paging);
-  return getDb().select().from(tags).orderBy(asc(tags.name)).limit(limit).offset(offset).all();
+  const db = await getDb();
+  return db.select().from(tags).orderBy(asc(tags.name)).limit(limit).offset(offset).all();
 }
 
-export function createTag(input: z.infer<typeof createTagSchema>) {
-  return getDb().insert(tags).values(input).returning().get();
+export async function createTag(input: z.infer<typeof createTagSchema>) {
+  const db = await getDb();
+  return db.insert(tags).values(input).returning().get();
 }
+
+/** The tag's name as stored when the statement runs, so it must run before the tag itself changes. */
+const storedName = (id: string) => sql`(SELECT name FROM tags WHERE id = ${id})`;
 
 /** Updates a tag. A new name is also applied to every page and task that uses it. */
-export function updateTag(id: string, patch: z.infer<typeof updateTagSchema>) {
-  return getDb().transaction(
-    (tx) => {
-      const before = found(tx.select().from(tags).where(eq(tags.id, id)).get(), "Tag");
-      const after = tx.update(tags).set(patch).where(eq(tags.id, id)).returning().get();
-      if (after.name !== before.name) {
-        for (const table of TAGGED_TABLES) {
-          // DISTINCT: an item may already carry the new name as an unregistered tag.
-          tx.run(sql`UPDATE ${table} SET tagsJson = (
-              SELECT json_group_array(DISTINCT CASE WHEN value = ${before.name} THEN ${after.name} ELSE value END)
-              FROM json_each(tagsJson))
-            WHERE EXISTS (SELECT 1 FROM json_each(tagsJson) WHERE value = ${before.name})`);
-        }
-      }
-      return after;
-    },
-    { behavior: "immediate" },
-  );
+export async function updateTag(id: string, patch: z.infer<typeof updateTagSchema>) {
+  const db = await getDb();
+  const update = db.update(tags).set(patch).where(eq(tags.id, id)).returning();
+  const { name } = patch;
+  if (name === undefined) return found(await update.get(), "Tag");
+
+  // DISTINCT: an item may already carry the new name as an unregistered tag.
+  const rename = (table: TaggedTable) =>
+    db.run(sql`UPDATE ${table} SET tagsJson = (
+        SELECT json_group_array(DISTINCT CASE WHEN value = ${storedName(id)} THEN ${name} ELSE value END)
+        FROM json_each(tagsJson))
+      WHERE ${storedName(id)} <> ${name}
+        AND EXISTS (SELECT 1 FROM json_each(tagsJson) WHERE value = ${storedName(id)})`);
+  const [, , updated] = await db.batch([rename(pages), rename(tasks), update]);
+  return found(updated.at(0), "Tag");
 }
 
 /** Deletes a tag and removes it from every page and task. */
-export function deleteTag(id: string) {
-  getDb().transaction(
-    (tx) => {
-      const { name } = found(tx.delete(tags).where(eq(tags.id, id)).returning({ name: tags.name }).get(), "Tag");
-      for (const table of TAGGED_TABLES) {
-        tx.run(sql`UPDATE ${table} SET tagsJson = (
-            SELECT json_group_array(value) FROM json_each(tagsJson) WHERE value <> ${name})
-          WHERE EXISTS (SELECT 1 FROM json_each(tagsJson) WHERE value = ${name})`);
-      }
-    },
-    { behavior: "immediate" },
-  );
+export async function deleteTag(id: string) {
+  const db = await getDb();
+  const remove = (table: TaggedTable) =>
+    db.run(sql`UPDATE ${table} SET tagsJson = (
+        SELECT json_group_array(value) FROM json_each(tagsJson) WHERE value <> ${storedName(id)})
+      WHERE EXISTS (SELECT 1 FROM json_each(tagsJson) WHERE value = ${storedName(id)})`);
+  const [, , deleted] = await db.batch([
+    remove(pages),
+    remove(tasks),
+    db.delete(tags).where(eq(tags.id, id)).returning({ id: tags.id }),
+  ]);
+  found(deleted.at(0), "Tag");
 }

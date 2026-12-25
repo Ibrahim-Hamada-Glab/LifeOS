@@ -19,49 +19,52 @@ export type SearchResult = {
 };
 
 /** Finds the text in notes, tasks, projects, habits and journal entries. */
-export function search(query: string): SearchResult[] {
+export async function search(query: string): Promise<SearchResult[]> {
   if (!query) return [];
-  const db = getDb();
+  const db = await getDb();
   const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
   const matches = (column: SQLiteColumn): SQL => sql`${column} LIKE ${pattern} ESCAPE '\\'`;
   // Cut the snippet in SQL so long notes are never loaded in full.
   const snippet = (column: SQLiteColumn) =>
     sql<string>`substr(${column}, max(1, instr(lower(${column}), lower(${query})) - ${SNIPPET_LEAD}), ${SNIPPET_LENGTH})`;
 
-  const pageRows = db
+  const pageQuery = db
     .select({ id: pages.id, title: pages.title, snippet: snippet(pages.content) })
     .from(pages)
     .where(or(matches(pages.title), matches(pages.content)))
     .orderBy(desc(pages.updatedAt))
-    .limit(LIMIT_PER_TYPE)
-    .all();
-  const taskRows = db
+    .limit(LIMIT_PER_TYPE);
+  const taskQuery = db
     .select({ id: tasks.id, title: tasks.title, snippet: snippet(tasks.description) })
     .from(tasks)
     .where(or(matches(tasks.title), matches(tasks.description)))
     .orderBy(desc(tasks.updatedAt))
-    .limit(LIMIT_PER_TYPE)
-    .all();
-  const projectRows = db
+    .limit(LIMIT_PER_TYPE);
+  const projectQuery = db
     .select({ id: projects.id, title: projects.title, snippet: snippet(projects.description) })
     .from(projects)
     .where(or(matches(projects.title), matches(projects.description)))
     .orderBy(desc(projects.createdAt))
-    .limit(LIMIT_PER_TYPE)
-    .all();
-  const habitRows = db
+    .limit(LIMIT_PER_TYPE);
+  const habitQuery = db
     .select({ id: habits.id, title: habits.title, snippet: sql<string>`''` })
     .from(habits)
     .where(matches(habits.title))
-    .limit(LIMIT_PER_TYPE)
-    .all();
-  const journalRows = db
+    .limit(LIMIT_PER_TYPE);
+  const journalQuery = db
     .select({ id: journalEntries.id, title: journalEntries.date, snippet: snippet(journalEntries.content) })
     .from(journalEntries)
     .where(or(matches(journalEntries.date), matches(journalEntries.content)))
     .orderBy(desc(journalEntries.date))
-    .limit(LIMIT_PER_TYPE)
-    .all();
+    .limit(LIMIT_PER_TYPE);
+
+  const [pageRows, taskRows, projectRows, habitRows, journalRows] = await db.batch([
+    pageQuery,
+    taskQuery,
+    projectQuery,
+    habitQuery,
+    journalQuery,
+  ]);
 
   const label = (type: SearchResult["type"], rows: Omit<SearchResult, "type">[]) =>
     rows.map((row) => ({ type, ...row }));

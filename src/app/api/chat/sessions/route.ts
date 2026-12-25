@@ -17,12 +17,12 @@ const listSessionsQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 });
 
-export const GET = handle((request) => {
+export const GET = handle(async (request) => {
   const query = readQuery(request, listSessionsQuerySchema);
   const limit = query.limit ?? DEFAULT_SESSION_LIST_LIMIT;
   const offset = query.offset ?? 0;
-  const sessions = listChatSessions(limit, offset);
-  const totalCount = countChatSessions();
+  const sessions = await listChatSessions(limit, offset);
+  const totalCount = await countChatSessions();
   return {
     sessions,
     totalCount,
@@ -33,5 +33,5 @@ export const GET = handle((request) => {
 export const POST = handle(async (request) => {
   const hasJson = request.headers.get("content-type")?.startsWith("application/json");
   const body = hasJson ? await readBody(request, createSessionSchema) : {};
-  return createChatSession(body.title);
+  return await createChatSession(body.title);
 }, 201);

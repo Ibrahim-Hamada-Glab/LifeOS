@@ -22,73 +22,70 @@ const post = (body: unknown) =>
     new Request(URL_, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     context,
   );
-const exported = () => backupSchema.parse(JSON.parse(JSON.stringify(exportBackup())));
+const exported = async () => backupSchema.parse(JSON.parse(JSON.stringify(await exportBackup())));
 
-beforeAll(() => {
+beforeAll(async () => {
   process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-backup-")), "test.db");
   // The child is stored before its parent, so a restore must not depend on row order.
-  const child = createPage({ title: "Child", tags: ["a"] });
-  updatePage(child.id, { parentId: createPage({ title: "Parent" }).id });
-  setHabitLog({ habitId: listHabits()[0].id, date: "2026-01-02", completed: true });
-  saveJournalEntry("2026-01-02", { content: "Hi" });
-  createTag({ name: "a" });
-  updateSettings({ theme: "light" });
-  const session = getDb().insert(chatSessions).values({ title: "Chat" }).returning().get();
-  getDb()
+  const child = await createPage({ title: "Child", tags: ["a"] });
+  await updatePage(child.id, { parentId: (await createPage({ title: "Parent" })).id });
+  await setHabitLog({ habitId: (await listHabits())[0].id, date: "2026-01-02", completed: true });
+  await saveJournalEntry("2026-01-02", { content: "Hi" });
+  await createTag({ name: "a" });
+  await updateSettings({ theme: "light" });
+  const session = await (await getDb()).insert(chatSessions).values({ title: "Chat" }).returning().get();
+  await (await getDb())
     .insert(chatMessages)
     .values({ sessionId: session.id, role: "assistant", toolCalls: [{ name: "x" }] })
     .run();
 });
 
-const saveAiSettings = (value: string) =>
-  getDb()
+const saveAiSettings = async (value: string) =>
+  (await getDb())
     .insert(settings)
     .values(["aiApiKey", "aiBaseUrl"].map((key) => ({ key, value: JSON.stringify(value) })))
     .run();
-const aiSettings = () =>
-  getDb()
-    .select()
-    .from(settings)
-    .all()
+const aiSettings = async () =>
+  (await (await getDb()).select().from(settings).all())
     .filter((row) => row.key.startsWith("ai"))
     .map((row) => JSON.parse(row.value));
 
 it("restores an identical copy after a clear, over HTTP", async () => {
   const before = await (await GET(new Request(URL_), context)).json();
   expect((await DELETE(new Request(URL_, { method: "DELETE" }), context)).status).toBe(200);
-  expect(listPages()).toEqual([]);
+  expect(await listPages()).toEqual([]);
   expect((await post(before)).status).toBe(200);
-  expect(exported().data).toEqual(before.data);
-  expect(getSettings().theme).toBe("light");
+  expect((await exported()).data).toEqual(before.data);
+  expect((await getSettings()).theme).toBe("light");
 });
 
-it("restores more rows than fit in one insert", () => {
-  const backup = exported();
+it("restores more rows than fit in one insert", async () => {
+  const backup = await exported();
   const task = backup.data.tasks[0];
   backup.data.tasks = Array.from({ length: 1201 }, (_, i) => ({ ...task, id: `task-${i}` }));
-  importBackup(backup);
-  expect(listTasks()).toHaveLength(1201);
+  await importBackup(backup);
+  expect(await listTasks()).toHaveLength(1201);
 });
 
-it("clears settings and AI keys but keeps the marker that stops starter data from returning", () => {
-  const backup = exported();
-  saveAiSettings("secret");
-  clearAllData();
-  expect(getSettings().theme).toBe("dark");
-  expect(getDb().select().from(settings).all().map((row) => row.key)).toEqual(["seededAt"]);
-  importBackup(backup);
+it("clears settings and AI keys but keeps the marker that stops starter data from returning", async () => {
+  const backup = await exported();
+  await saveAiSettings("secret");
+  await clearAllData();
+  expect((await getSettings()).theme).toBe("dark");
+  expect((await (await getDb()).select().from(settings).all()).map((row) => row.key)).toEqual(["seededAt"]);
+  await importBackup(backup);
 });
 
-it("never exports AI settings, and keeps the local ones on import", () => {
-  saveAiSettings("local");
-  const backup = exported();
+it("never exports AI settings, and keeps the local ones on import", async () => {
+  await saveAiSettings("local");
+  const backup = await exported();
   expect(JSON.stringify(backup)).not.toContain("aiApiKey");
   backup.data.settings.push({ key: "aiApiKey", value: '"from file"' });
-  importBackup(backup);
-  expect(aiSettings()).toEqual(["local", "local"]);
+  await importBackup(backup);
+  expect(await aiSettings()).toEqual(["local", "local"]);
 });
 
-it("runs newer migrations on an older backup", () => {
+it("runs newer migrations on an older backup", async () => {
   const [first, ...rest] = readMigrationFiles({ migrationsFolder: "drizzle" });
   // Pretend the first version called the mood column "feeling" and a later one renamed it.
   const migrations = [
@@ -96,54 +93,54 @@ it("runs newer migrations on an older backup", () => {
     ...rest,
     { sql: ["ALTER TABLE journalEntries RENAME COLUMN feeling TO mood"] },
   ];
-  const backup = exported();
+  const backup = await exported();
   const { mood: _mood, ...entry } = backup.data.journalEntries[0];
   backup.schemaVersion = 1;
   backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
-  expect(upgradeBackup(backup, migrations).journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+  expect((await upgradeBackup(backup, migrations)).journalEntries).toEqual([{ ...entry, mood: "calm" }]);
 });
 
-it("loads child rows before their parents after a migration that rebuilt a table", () => {
+it("loads child rows before their parents after a migration that rebuilt a table", async () => {
   // Drizzle ends every table rebuild with this pragma.
   const migrations = [...readMigrationFiles({ migrationsFolder: "drizzle" }), { sql: ["PRAGMA foreign_keys=ON;"] }];
-  const backup = { ...exported(), schemaVersion: migrations.length };
-  expect(upgradeBackup(backup, migrations).chatMessages).toHaveLength(1);
+  const backup = { ...(await exported()), schemaVersion: migrations.length };
+  expect((await upgradeBackup(backup, migrations)).chatMessages).toHaveLength(1);
 });
 
-it("labels an export with the version of the open database, not of the files on disk", () => {
-  const { schemaVersion } = exported();
-  getDb().run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('test', 0)`);
-  expect(exported().schemaVersion).toBe(schemaVersion + 1);
-  getDb().run(sql`DELETE FROM __drizzle_migrations WHERE hash = 'test'`);
+it("labels an export with the version of the open database, not of the files on disk", async () => {
+  const { schemaVersion } = await exported();
+  await (await getDb()).run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('test', 0)`);
+  expect((await exported()).schemaVersion).toBe(schemaVersion + 1);
+  await (await getDb()).run(sql`DELETE FROM __drizzle_migrations WHERE hash = 'test'`);
 });
 
 it.each([
   ["table", "CREATE TABLE goals (id TEXT PRIMARY KEY)", "DROP TABLE goals"],
   ["column", "ALTER TABLE tasks ADD COLUMN effort TEXT", "ALTER TABLE tasks DROP COLUMN effort"],
 ])("refuses to export, import or clear when an update added a %s this app does not know", async (_kind, add, remove) => {
-  const before = exported();
-  getDb().run(sql.raw(add));
+  const before = await exported();
+  await (await getDb()).run(sql.raw(add));
   const responses = [
     await GET(new Request(URL_), context),
     await post(before),
     await DELETE(new Request(URL_, { method: "DELETE" }), context),
   ];
-  getDb().run(sql.raw(remove));
+  await (await getDb()).run(sql.raw(remove));
   expect(responses.map((response) => response.status)).toEqual([400, 400, 400]);
   for (const response of responses) expect((await response.json()).error).toMatch(/Restart it/);
-  expect(exported().data).toEqual(before.data);
+  expect((await exported()).data).toEqual(before.data);
 });
 
 it("keeps the current data when an import is rejected", async () => {
-  createTask({ title: "Keep me" });
-  const before = exported();
+  await createTask({ title: "Keep me" });
+  const before = await exported();
   const reject = async (change: (backup: Backup) => void, message: RegExp) => {
     const bad = structuredClone(before);
     change(bad);
     const response = await post(bad);
     expect((await response.json()).error).toMatch(message);
     expect(response.status).toBe(400);
-    expect(exported().data).toEqual(before.data);
+    expect((await exported()).data).toEqual(before.data);
   };
   await reject(({ data }) => (data.pages[0].parentId = "missing"), /linked item/);
   await reject(({ data }) => (data.tasks[0].status = "unknown"), /status/);

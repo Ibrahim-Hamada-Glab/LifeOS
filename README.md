@@ -1,6 +1,6 @@
 # LifeOS
 
-Notes, tasks, habits, a journal and projects in one place. Everything is stored on your computer in `data/lifeos.db` (SQLite).
+Notes, tasks, habits, a journal and projects in one place. By default everything is stored on your computer in `data/lifeos.db` (SQLite). You can also [deploy it to Vercel](#deploy-to-vercel) with a cloud database.
 
 ## Run it
 
@@ -12,8 +12,6 @@ npm start
 
 Open http://localhost:3000. For development, use `npm run dev`.
 
-If `npm install` fails while compiling `better-sqlite3`, run `npm install --ignore-scripts`. The package already includes ready-made binaries for Windows, macOS and Linux.
-
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` | Check types |
@@ -21,7 +19,58 @@ If `npm install` fails while compiling `better-sqlite3`, run `npm install --igno
 | `npm run build:mcp` | Build the MCP server to `mcp/server.mjs` |
 | `npm run mcp` | Run the MCP server from source |
 
+## Deploy to Vercel
+
+1. Create a database at [turso.tech](https://turso.tech) and copy its URL (`libsql://…`) and an auth token.
+2. Import this repository in Vercel and add these environment variables before the first deployment:
+
+| Variable | Value |
+| --- | --- |
+| `TURSO_DATABASE_URL` | The database URL from Turso |
+| `TURSO_AUTH_TOKEN` | The database token from Turso |
+| `APP_PASSWORD` | The password for the login page. Use a long one, because anyone can reach the page |
+| `MCP_API_KEY` | A random key for AI agents, such as the output of `openssl rand -hex 32` |
+
+3. Deploy, open the site and log in. Tables and starter data are created on the first visit.
+
+Two more variables are optional:
+
+- `LIFEOS_TIMEZONE`, such as `Europe/London`. Vercel runs in UTC, so without it "today" can be the wrong date around midnight.
+- `AUTH_SECRET`, an extra secret for signing the session cookie.
+
+Changing `APP_PASSWORD` or `AUTH_SECRET` logs out every device. Without `APP_PASSWORD`, a deployed LifeOS refuses all requests.
+
+To move your data, export a backup from your local LifeOS and import it on the deployed one. Vercel rejects requests above 4.5 MB, so to import a larger backup, start LifeOS on your computer with the two `TURSO_` variables set and import it there.
+
+The same variables work locally in `.env.local`; see `.env.example`. Leave them all out to stay offline with no login.
+
 ## Connect AI agents (MCP)
+
+### Remote: your deployed LifeOS
+
+The deployed app serves the same tools at `https://your-app.vercel.app/api/mcp`. Every request needs the header `Authorization: Bearer <MCP_API_KEY>`. On the Settings page of the deployed app, choose **Remote (Vercel)** to copy the config for your client.
+
+For Claude Code:
+
+```sh
+claude mcp add --transport http --scope user lifeos https://your-app.vercel.app/api/mcp --header "Authorization: Bearer YOUR_MCP_API_KEY"
+```
+
+For Claude Desktop and agy, which connect through `mcp-remote`:
+
+```json
+{
+  "mcpServers": {
+    "lifeos": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://your-app.vercel.app/api/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer YOUR_MCP_API_KEY" }
+    }
+  }
+}
+```
+
+### Local: LifeOS on this computer
 
 The `lifeos` MCP server lets AI agents on your computer read and update your data. It uses the same database as the web app, and both can run at the same time.
 
@@ -82,4 +131,4 @@ On the Settings page you can export everything as one JSON file, restore it, or 
 - **Import replaces everything** you have now. If the file is not valid, nothing changes.
 - Backups from older versions of LifeOS are upgraded when you import them.
 - The export includes your chats, so keep the file private.
-- AI settings, including API keys, are never exported. Importing keeps the ones on this computer, and clearing deletes them. Keys are stored as plain text in `data/lifeos.db`, so do not share that file.
+- AI settings, including API keys, are never exported. Importing keeps the ones already in the database, and clearing deletes them. Keys are stored as plain text in the database (`data/lifeos.db` or Turso), so do not share it.

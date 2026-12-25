@@ -14,8 +14,8 @@ type ProjectsPageProps = {
 export default async function ProjectsPage({ searchParams }: ProjectsPageProps) {
   const params = await searchParams;
   const today = todayLocal();
-  const projects = listProjects();
-  const tasks = listTasks().map(({ id, title, status, priority, dueDate, projectId }) => ({
+  const [projects, allTasks, allPages] = await Promise.all([listProjects(), listTasks(), listPages()]);
+  const tasks = allTasks.map(({ id, title, status, priority, dueDate, projectId }) => ({
     id,
     title,
     status,
@@ -23,7 +23,7 @@ export default async function ProjectsPage({ searchParams }: ProjectsPageProps) 
     dueDate,
     projectId,
   }));
-  const notes = listPages().map(({ id, title, icon, tags, projectId, updatedAt }) => ({
+  const notes = allPages.map(({ id, title, icon, tags, projectId, updatedAt }) => ({
     id,
     title,
     icon,

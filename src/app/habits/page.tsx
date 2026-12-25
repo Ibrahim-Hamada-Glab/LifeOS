@@ -23,21 +23,20 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
   const initialTab = params.tab === "journal" ? "journal" : "habits";
   const initialDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : today;
 
-  const habits = listHabits();
-  const logs = listHabitLogs();
+  const [habits, logs] = await Promise.all([listHabits(), listHabitLogs()]);
 
   // Load the active date's full entry + a SQL-bounded 90-day window of previews for the sidebar
   let initialActiveJournal: JournalEntryItem | null = null;
   try {
-    initialActiveJournal = getJournalEntry(initialDate);
+    initialActiveJournal = await getJournalEntry(initialDate);
   } catch (error) {
     if (!(error instanceof NotFoundError)) throw error;
   }
 
-  const initialRecentJournals: JournalSummaryItem[] = listJournalEntries({
+  const initialRecentJournals: JournalSummaryItem[] = (await listJournalEntries({
     from: addDays(today, -RECENT_JOURNAL_DAYS),
     to: today,
-  })
+  }))
     .slice(0, RECENT_JOURNAL_LIMIT)
     .map((entry) => ({
       id: entry.id,

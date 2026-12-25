@@ -103,8 +103,9 @@ function parseJsonSafe(raw: string): unknown {
   }
 }
 
-function readRawRows(): Record<string, unknown> {
-  const rows = getDb()
+async function readRawRows(): Promise<Record<string, unknown>> {
+  const db = await getDb();
+  const rows = await db
     .select()
     .from(settings)
     .where(inArray(settings.key, [...SETTING_KEYS]))
@@ -136,8 +137,8 @@ function parseProviderConfigs(value: unknown): ProviderConfigMap {
 }
 
 /** Reads the active AI settings (including raw API key) for server-side LLM requests. */
-export function getAiSettings(): AiSettingsRecord {
-  const raw = readRawRows();
+export async function getAiSettings(): Promise<AiSettingsRecord> {
+  const raw = await readRawRows();
   const provider = parseProvider(raw.aiProvider);
   const defaults = AI_PROVIDER_DEFAULTS[provider];
   const configs = parseProviderConfigs(raw.aiProviderConfigs);
@@ -165,8 +166,8 @@ export function getAiSettings(): AiSettingsRecord {
 }
 
 /** Returns safe client-facing AI settings without exposing raw API keys. */
-export function getPublicAiSettings(): PublicAiSettings {
-  const raw = readRawRows();
+export async function getPublicAiSettings(): Promise<PublicAiSettings> {
+  const raw = await readRawRows();
   const activeProvider = parseProvider(raw.aiProvider);
   const configs = parseProviderConfigs(raw.aiProviderConfigs);
 
@@ -211,9 +212,9 @@ export function getPublicAiSettings(): PublicAiSettings {
   };
 }
 
-/** Saves AI provider settings in the local SQLite `settings` table. */
-export function updateAiSettings(patch: z.infer<typeof updateAiSettingsSchema>): PublicAiSettings {
-  const raw = readRawRows();
+/** Saves AI provider settings in the `settings` table. */
+export async function updateAiSettings(patch: z.infer<typeof updateAiSettingsSchema>): Promise<PublicAiSettings> {
+  const raw = await readRawRows();
   const prevProvider = parseProvider(raw.aiProvider);
   const configs = parseProviderConfigs(raw.aiProviderConfigs);
 
@@ -268,7 +269,8 @@ export function updateAiSettings(patch: z.infer<typeof updateAiSettingsSchema>):
     { key: "aiProviderConfigs", value: JSON.stringify(configs) },
   ];
 
-  getDb()
+  const db = await getDb();
+  await db
     .insert(settings)
     .values(rows)
     .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } })

@@ -18,11 +18,17 @@ function initialMonthWindow(todayIso: string): { from: string; to: string } {
   };
 }
 
-export default function CalendarPage() {
+export default async function CalendarPage() {
   const today = todayLocal();
   const { from, to } = initialMonthWindow(today);
 
-  const tasks = listTasks({ dueFrom: from, dueTo: to }).map(
+  const [monthTasks, monthEntries, allProjects] = await Promise.all([
+    listTasks({ dueFrom: from, dueTo: to }),
+    listJournalEntries({ from, to }),
+    listProjects(),
+  ]);
+
+  const tasks = monthTasks.map(
     ({ id, title, status, priority, dueDate, projectId, order }) => ({
       id,
       title,
@@ -34,14 +40,14 @@ export default function CalendarPage() {
     }),
   );
 
-  const journals: CalendarJournalSummary[] = listJournalEntries({ from, to }).map((entry) => ({
+  const journals: CalendarJournalSummary[] = monthEntries.map((entry) => ({
     id: entry.id,
     date: entry.date,
     preview: extractJournalPreview(entry.content),
     mood: entry.mood,
   }));
 
-  const projects = listProjects().map(({ id, title, color }) => ({ id, title, color }));
+  const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
 
   return (
     <CalendarWorkspace

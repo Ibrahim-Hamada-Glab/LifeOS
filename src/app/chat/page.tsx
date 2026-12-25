@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { countChatSessions, getChatSession, listChatSessions } from "@/app/api/chat/_lib/sessions";
-import type { ChatContext } from "@/app/api/chat/_lib/types";
+import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
 import { resolveInitialSessions } from "@/components/chat/chat-client";
 import { NotFoundError } from "@/services/errors";
 import { ChatWorkspace } from "./chat-workspace";
@@ -17,18 +17,19 @@ type ChatPageProps = {
 
 export default async function ChatPage({ searchParams }: ChatPageProps) {
   const params = await searchParams;
-  const pageSessions = listChatSessions();
-  const totalCount = countChatSessions();
+  const [pageSessions, totalCount] = await Promise.all([listChatSessions(), countChatSessions()]);
   const requestedId = typeof params.session === "string" ? params.session : null;
 
-  const initial = resolveInitialSessions(pageSessions, requestedId, (id) => {
+  // An older session outside the first page has to be loaded on its own.
+  let requested: ChatSessionDTO | null = null;
+  if (requestedId && !pageSessions.some((session) => session.id === requestedId)) {
     try {
-      return getChatSession(id);
+      requested = await getChatSession(requestedId);
     } catch (error) {
-      if (error instanceof NotFoundError) return null;
-      throw error;
+      if (!(error instanceof NotFoundError)) throw error;
     }
-  });
+  }
+  const initial = resolveInitialSessions(pageSessions, requestedId, () => requested);
 
   const initialContext: ChatContext | undefined =
     params.noteId || params.projectId

@@ -21,9 +21,10 @@ export const pageFilterSchema = pagingSchema.extend({ isFavorite: z.stringbool()
 const { content: _content, ...summaryColumns } = getTableColumns(pages);
 
 /** Lists pages without their content, favorites first. */
-export function listPages(filter: Partial<z.infer<typeof pageFilterSchema>> = {}) {
+export async function listPages(filter: Partial<z.infer<typeof pageFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
-  return getDb()
+  const db = await getDb();
+  return db
     .select(summaryColumns)
     .from(pages)
     .where(filter.isFavorite === undefined ? undefined : eq(pages.isFavorite, filter.isFavorite))
@@ -33,17 +34,20 @@ export function listPages(filter: Partial<z.infer<typeof pageFilterSchema>> = {}
     .all();
 }
 
-export function getPage(id: string) {
-  return found(getDb().select().from(pages).where(eq(pages.id, id)).get(), "Page");
+export async function getPage(id: string) {
+  const db = await getDb();
+  return found(await db.select().from(pages).where(eq(pages.id, id)).get(), "Page");
 }
 
-export function createPage(input: z.infer<typeof createPageSchema>) {
-  return getDb().insert(pages).values(input).returning().get();
+export async function createPage(input: z.infer<typeof createPageSchema>) {
+  const db = await getDb();
+  return db.insert(pages).values(input).returning().get();
 }
 
 /** True when candidateId is pageId itself or sits anywhere below it. */
-function isInSubtree(pageId: string, candidateId: string): boolean {
-  const rows = getDb().all(sql`
+async function isInSubtree(pageId: string, candidateId: string): Promise<boolean> {
+  const db = await getDb();
+  const rows = await db.all(sql`
     WITH RECURSIVE subtree(id) AS (
       SELECT ${pageId}
       UNION
@@ -53,11 +57,12 @@ function isInSubtree(pageId: string, candidateId: string): boolean {
   return rows.length > 0;
 }
 
-export function updatePage(id: string, patch: z.infer<typeof updatePageSchema>) {
-  if (patch.parentId && isInSubtree(id, patch.parentId)) {
+export async function updatePage(id: string, patch: z.infer<typeof updatePageSchema>) {
+  if (patch.parentId && (await isInSubtree(id, patch.parentId))) {
     throw new InvalidInputError("A page cannot be moved inside itself or one of its subpages");
   }
-  const row = getDb()
+  const db = await getDb();
+  const row = await db
     .update(pages)
     .set({ ...patch, updatedAt: new Date().toISOString() })
     .where(eq(pages.id, id))
@@ -67,13 +72,14 @@ export function updatePage(id: string, patch: z.infer<typeof updatePageSchema>) 
 }
 
 /** Deletes one page. Its subpages move up to the deleted page's parent. */
-export function deletePage(id: string) {
-  getDb().transaction(
-    (tx) => {
-      const page = found(tx.select({ parentId: pages.parentId }).from(pages).where(eq(pages.id, id)).get(), "Page");
-      tx.update(pages).set({ parentId: page.parentId }).where(eq(pages.parentId, id)).run();
-      tx.delete(pages).where(eq(pages.id, id)).run();
-    },
-    { behavior: "immediate" },
-  );
+export async function deletePage(id: string) {
+  const db = await getDb();
+  const [, deleted] = await db.batch([
+    db
+      .update(pages)
+      .set({ parentId: sql`(SELECT parentId FROM pages WHERE id = ${id})` })
+      .where(eq(pages.parentId, id)),
+    db.delete(pages).where(eq(pages.id, id)).returning({ id: pages.id }),
+  ]);
+  found(deleted.at(0), "Page");
 }

@@ -1,7 +1,7 @@
-import type { Database } from "better-sqlite3";
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
+import { brokenConstraint } from "@/db/errors";
 import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
@@ -34,7 +34,7 @@ export type ChatToolDefinition = {
   description: string;
   parameters: JsonSchema;
   pendingLabel: (args: Record<string, unknown>) => string;
-  execute: (args: Record<string, unknown>) => { summary: string; result: unknown };
+  execute: (args: Record<string, unknown>) => Promise<{ summary: string; result: unknown }>;
 };
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
@@ -68,7 +68,7 @@ export function normalizeArgs(
   return out;
 }
 
-function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
+async function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
   const needle = filter.tag?.toLowerCase();
   const whereClause = and(
     filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
@@ -76,37 +76,22 @@ function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolea
     needle ? sql`json_array_length(${pages.tags}) > 0` : undefined,
   );
 
-  // SQLite lower() without ICU only folds ASCII; stream (id, tagsJson) via a single cursor and stop at cap + 1.
+  // SQLite lower() without ICU only folds ASCII, so tags are compared here, reading only ids and tags.
   if (needle) {
-    const db = getDb();
-    const idTagsQuery = db
-      .select({ id: pages.id, tagsJson: pages.tags })
+    const db = await getDb();
+    const tagged = await db
+      .select({ id: pages.id, tags: pages.tags })
       .from(pages)
       .where(whereClause)
       .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
-      .toSQL();
-
-    const matchedIds: string[] = [];
-    const client = (db as unknown as { $client: Database }).$client;
-    const stmt = client.prepare<unknown[], { id: string; tagsJson: string }>(idTagsQuery.sql);
-    for (const row of stmt.iterate(...idTagsQuery.params)) {
-      let tagList: unknown;
-      try {
-        tagList = JSON.parse(row.tagsJson);
-      } catch {
-        continue;
-      }
-      if (Array.isArray(tagList) && tagList.some((t) => typeof t === "string" && t.toLowerCase() === needle)) {
-        matchedIds.push(row.id);
-        if (matchedIds.length > MAX_TOOL_LIST_ROWS) break;
-      }
-    }
+      .all();
+    const matchedIds = tagged.filter((row) => row.tags.some((tag) => tag.toLowerCase() === needle)).map((row) => row.id);
 
     const truncated = matchedIds.length > MAX_TOOL_LIST_ROWS;
     const pageIds = truncated ? matchedIds.slice(0, MAX_TOOL_LIST_ROWS) : matchedIds;
     if (pageIds.length === 0) return { items: [], truncated: false };
 
-    const items = db
+    const items = await db
       .select(pageSummaryColumns)
       .from(pages)
       .where(inArray(pages.id, pageIds))
@@ -115,7 +100,8 @@ function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolea
     return { items, truncated };
   }
 
-  const rows = getDb()
+  const db = await getDb();
+  const rows = await db
     .select(pageSummaryColumns)
     .from(pages)
     .where(whereClause)
@@ -127,8 +113,9 @@ function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolea
   return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
 }
 
-function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
-  const rows = getDb()
+async function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
+  const db = await getDb();
+  const rows = await db
     .select()
     .from(projects)
     .where(status ? eq(projects.status, status) : undefined)
@@ -140,8 +127,9 @@ function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
   return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
 }
 
-function queryRecentJournalEntries(limit: number) {
-  return getDb()
+async function queryRecentJournalEntries(limit: number) {
+  const db = await getDb();
+  return db
     .select()
     .from(journalEntries)
     .orderBy(desc(journalEntries.date))
@@ -162,15 +150,15 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       properties: {},
     },
     pendingLabel: () => "Loading today's summary…",
-    execute: () => {
+    execute: async () => {
       const today = todayLocal();
-      const dueOrOverdue = listTasks({ dueTo: today }).filter((t) => t.status !== "done");
+      const dueOrOverdue = (await listTasks({ dueTo: today })).filter((t) => t.status !== "done");
       const dueToday = dueOrOverdue.filter((t) => t.dueDate === today);
       const overdue = dueOrOverdue.filter((t) => t.dueDate !== null && t.dueDate < today);
-      const inProgress = listTasks({ status: "in_progress" });
+      const inProgress = await listTasks({ status: "in_progress" });
 
-      const allHabits = listHabits();
-      const todayLogs = listHabitLogs({ from: today, to: today });
+      const allHabits = await listHabits();
+      const todayLogs = await listHabitLogs({ from: today, to: today });
       const logByHabit = new Map(todayLogs.map((l) => [l.habitId, l.completed]));
       const habits = allHabits.map((h) => ({
         id: h.id,
@@ -181,13 +169,13 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
 
       let journal = null;
       try {
-        journal = getJournalEntry(today);
+        journal = await getJournalEntry(today);
       } catch (err) {
         if (!(err instanceof NotFoundError)) throw err;
       }
 
-      const activeProjects = queryProjectsFiltered("active").items;
-      const pinnedNotes = queryPagesFiltered({ favoritesOnly: true }).items;
+      const activeProjects = (await queryProjectsFiltered("active")).items;
+      const pinnedNotes = (await queryPagesFiltered({ favoritesOnly: true })).items;
 
       return {
         summary: `Loaded today's summary (${plural(dueToday.length, "task")} due today, ${plural(overdue.length, "overdue")})`,
@@ -219,9 +207,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const q = stringArg(args, "query");
       return q ? `Searching for "${q}"…` : "Searching workspace…";
     },
-    execute: (args) => {
+    execute: async (args) => {
       const { query } = z.object({ query: z.string().trim().min(1).max(200) }).parse(args);
-      const results = search(query);
+      const results = await search(query);
       return {
         summary: `Searched "${query}" (${plural(results.length, "match", "matches")})`,
         result: results,
@@ -241,7 +229,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       },
     },
     pendingLabel: () => "Listing notes…",
-    execute: (args) => {
+    execute: async (args) => {
       const filter = z
         .object({
           projectId: idSchema.optional(),
@@ -250,7 +238,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         })
         .parse(args);
 
-      const { items: notes, truncated } = queryPagesFiltered({
+      const { items: notes, truncated } = await queryPagesFiltered({
         projectId: filter.projectId,
         favoritesOnly: filter.favoritesOnly,
         tag: filter.tag,
@@ -276,9 +264,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       required: ["id"],
     },
     pendingLabel: () => "Reading note…",
-    execute: (args) => {
+    execute: async (args) => {
       const { id } = z.object({ id: idSchema }).parse(args);
-      const note = getPage(id);
+      const note = await getPage(id);
       return {
         summary: `Read note: ${note.title}`,
         result: note,
@@ -299,9 +287,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       },
     },
     pendingLabel: () => "Listing tasks…",
-    execute: (args) => {
+    execute: async (args) => {
       const filter = taskFilterSchema.parse(args);
-      const items = listTasks(filter);
+      const items = await listTasks(filter);
       return {
         summary: `Listed ${plural(items.length, "task")}`,
         result: items,
@@ -319,9 +307,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       },
     },
     pendingLabel: () => "Listing projects…",
-    execute: (args) => {
+    execute: async (args) => {
       const { status } = z.object({ status: z.enum(PROJECT_STATUSES).optional() }).parse(args);
-      const { items, truncated } = queryProjectsFiltered(status);
+      const { items, truncated } = await queryProjectsFiltered(status);
       return {
         summary: truncated
           ? `Listed first ${items.length} projects (more exist; refine filters)`
@@ -342,7 +330,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       },
     },
     pendingLabel: () => "Listing habits…",
-    execute: (args) => {
+    execute: async (args) => {
       const { from, to } = z
         .object({
           from: dateSchema.optional(),
@@ -352,8 +340,8 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
 
       const endDate = to ?? todayLocal();
       const startDate = from ?? addDays(endDate, -DEFAULT_HABIT_LOOKBACK_DAYS);
-      const allHabits = listHabits();
-      const logs = listHabitLogs({ from: startDate, to: endDate });
+      const allHabits = await listHabits();
+      const logs = await listHabitLogs({ from: startDate, to: endDate });
 
       const logsByHabit = new Map<string, Array<{ date: string; completed: boolean }>>();
       for (const log of logs) {
@@ -389,7 +377,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const d = stringArg(args, "date");
       return d ? `Reading journal for ${d}…` : "Reading journal…";
     },
-    execute: (args) => {
+    execute: async (args) => {
       const { date, from, to } = z
         .object({
           date: dateSchema.optional(),
@@ -400,7 +388,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
 
       if (date) {
         try {
-          const entry = getJournalEntry(date);
+          const entry = await getJournalEntry(date);
           return { summary: `Read journal for ${date}`, result: entry };
         } catch (err) {
           if (err instanceof NotFoundError) {
@@ -411,7 +399,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       }
 
       if (from || to) {
-        const entries = listJournalEntries({ from, to });
+        const entries = await listJournalEntries({ from, to });
         return {
           summary: `Loaded ${plural(entries.length, "journal entry", "journal entries")}`,
           result: entries,
@@ -419,7 +407,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       }
 
       const today = todayLocal();
-      const recent = queryRecentJournalEntries(MAX_RECENT_JOURNAL_ENTRIES);
+      const recent = await queryRecentJournalEntries(MAX_RECENT_JOURNAL_ENTRIES);
       const todayEntry = recent.find((e) => e.date === today) ?? null;
       return {
         summary: todayEntry
@@ -452,14 +440,14 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const title = stringArg(args, "title");
       return title ? `Creating task: ${title}…` : "Creating task…";
     },
-    execute: (args) => {
+    execute: async (args) => {
       const cleaned = normalizeArgs(
         args,
         ["dueDate", "projectId"],
         ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
       );
       const parsed = createTaskSchema.parse(cleaned);
-      const task = createTask(parsed);
+      const task = await createTask(parsed);
       return {
         summary: `Created task: ${task.title}`,
         result: task,
@@ -485,7 +473,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       required: ["id"],
     },
     pendingLabel: () => "Updating task…",
-    execute: (args) => {
+    execute: async (args) => {
       const { id, ...rest } = args;
       const taskId = idSchema.parse(id);
       const cleaned = normalizeArgs(
@@ -494,7 +482,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         ["title", "description", "status", "priority", "dueDate", "tags", "projectId", "order"],
       );
       const patch = updateTaskSchema.parse(cleaned);
-      const task = updateTask(taskId, patch);
+      const task = await updateTask(taskId, patch);
       return {
         summary: `Updated task: ${task.title}`,
         result: task,
@@ -513,9 +501,9 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       required: ["id"],
     },
     pendingLabel: () => "Completing task…",
-    execute: (args) => {
+    execute: async (args) => {
       const { id } = z.object({ id: idSchema }).parse(args);
-      const task = updateTask(id, { status: "done" });
+      const task = await updateTask(id, { status: "done" });
       return {
         summary: `Completed task: ${task.title}`,
         result: task,
@@ -543,14 +531,14 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const title = stringArg(args, "title");
       return title ? `Creating note: ${title}…` : "Creating note…";
     },
-    execute: (args) => {
+    execute: async (args) => {
       const cleaned = normalizeArgs(
         args,
         ["icon", "parentId", "projectId"],
         ["title", "content", "icon", "parentId", "projectId", "tags", "isFavorite"],
       );
       const parsed = createPageSchema.parse(cleaned);
-      const note = createPage(parsed);
+      const note = await createPage(parsed);
       return {
         summary: `Created note: ${note.title}`,
         result: note,
@@ -576,7 +564,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       required: ["id"],
     },
     pendingLabel: () => "Updating note…",
-    execute: (args) => {
+    execute: async (args) => {
       const { id, ...rest } = args;
       const noteId = idSchema.parse(id);
       const cleaned = normalizeArgs(
@@ -585,7 +573,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         ["title", "content", "icon", "parentId", "projectId", "tags", "isFavorite"],
       );
       const patch = updatePageSchema.parse(cleaned);
-      const note = updatePage(noteId, patch);
+      const note = await updatePage(noteId, patch);
       return {
         summary: `Updated note: ${note.title}`,
         result: note,
@@ -606,14 +594,14 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       required: ["habitId"],
     },
     pendingLabel: () => "Logging habit…",
-    execute: (args) => {
+    execute: async (args) => {
       const normalized = habitLogSchema.parse({
         habitId: args.habitId,
         date: typeof args.date === "string" && args.date.trim() ? args.date.trim() : todayLocal(),
         completed: typeof args.completed === "boolean" ? args.completed : true,
       });
-      const habit = getHabit(normalized.habitId);
-      const log = setHabitLog(normalized);
+      const habit = await getHabit(normalized.habitId);
+      const log = await setHabitLog(normalized);
       return {
         summary: `${log.completed ? "Logged" : "Unchecked"} habit: ${habit.title} (${log.date})`,
         result: { habit: { id: habit.id, title: habit.title }, log },
@@ -636,12 +624,12 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       const d = stringArg(args, "date") || todayLocal();
       return `Saving journal for ${d}…`;
     },
-    execute: (args) => {
+    execute: async (args) => {
       const date =
         typeof args.date === "string" && args.date.trim() ? dateSchema.parse(args.date.trim()) : todayLocal();
       const patchInput = normalizeArgs(args, ["mood"], ["content", "mood"]);
       const patch = saveJournalSchema.parse(patchInput);
-      const entry = saveJournalEntry(date, patch);
+      const entry = await saveJournalEntry(date, patch);
       return {
         summary: `Saved journal for ${entry.date}`,
         result: entry,
@@ -657,7 +645,7 @@ export function getChatTool(name: string): ChatToolDefinition | undefined {
 }
 
 /** Runs a named workspace tool safely, capturing validation/domain errors cleanly for the model and UI. */
-export function runChatTool(id: string, name: string, rawArgs: Record<string, unknown>): StoredToolCall {
+export async function runChatTool(id: string, name: string, rawArgs: Record<string, unknown>): Promise<StoredToolCall> {
   const tool = TOOL_MAP.get(name);
   if (!tool) {
     return {
@@ -672,7 +660,7 @@ export function runChatTool(id: string, name: string, rawArgs: Record<string, un
   }
 
   try {
-    const { summary, result } = tool.execute(rawArgs);
+    const { summary, result } = await tool.execute(rawArgs);
     return {
       id,
       name,
@@ -686,9 +674,11 @@ export function runChatTool(id: string, name: string, rawArgs: Record<string, un
     const message =
       error instanceof z.ZodError
         ? z.prettifyError(error)
-        : error instanceof Error
-          ? error.message
-          : "Tool execution failed";
+        : brokenConstraint(error) === "foreign key"
+          ? "A linked item does not exist"
+          : error instanceof Error
+            ? error.message
+            : "Tool execution failed";
     return {
       id,
       name,

@@ -16,9 +16,10 @@ export const updateProjectSchema = patchOf(createProjectSchema);
 
 export const projectFilterSchema = pagingSchema.extend({ status: z.enum(PROJECT_STATUSES).optional() });
 
-export function listProjects(filter: Partial<z.infer<typeof projectFilterSchema>> = {}) {
+export async function listProjects(filter: Partial<z.infer<typeof projectFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
-  return getDb()
+  const db = await getDb();
+  return db
     .select()
     .from(projects)
     .where(filter.status ? eq(projects.status, filter.status) : undefined)
@@ -28,19 +29,23 @@ export function listProjects(filter: Partial<z.infer<typeof projectFilterSchema>
     .all();
 }
 
-export function getProject(id: string) {
-  return found(getDb().select().from(projects).where(eq(projects.id, id)).get(), "Project");
+export async function getProject(id: string) {
+  const db = await getDb();
+  return found(await db.select().from(projects).where(eq(projects.id, id)).get(), "Project");
 }
 
-export function createProject(input: z.infer<typeof createProjectSchema>) {
-  return getDb().insert(projects).values(input).returning().get();
+export async function createProject(input: z.infer<typeof createProjectSchema>) {
+  const db = await getDb();
+  return db.insert(projects).values(input).returning().get();
 }
 
-export function updateProject(id: string, patch: z.infer<typeof updateProjectSchema>) {
-  return found(getDb().update(projects).set(patch).where(eq(projects.id, id)).returning().get(), "Project");
+export async function updateProject(id: string, patch: z.infer<typeof updateProjectSchema>) {
+  const db = await getDb();
+  return found(await db.update(projects).set(patch).where(eq(projects.id, id)).returning().get(), "Project");
 }
 
 /** Deletes a project. Its tasks and pages stay, unlinked (ON DELETE SET NULL). */
-export function deleteProject(id: string) {
-  found(getDb().delete(projects).where(eq(projects.id, id)).returning({ id: projects.id }).get(), "Project");
+export async function deleteProject(id: string) {
+  const db = await getDb();
+  found(await db.delete(projects).where(eq(projects.id, id)).returning({ id: projects.id }).get(), "Project");
 }

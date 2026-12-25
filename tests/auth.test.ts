@@ -1,0 +1,119 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as logIn } from "@/app/api/auth/login/route";
+import { POST as logOut } from "@/app/api/auth/logout/route";
+import { SESSION_COOKIE, SESSION_SECONDS, createSession, isValidSession } from "@/lib/auth";
+import { safeNextPath } from "@/lib/next-path";
+import { proxy } from "@/proxy";
+
+const HOST = "lifeos.example.com";
+const context = { params: Promise.resolve({}) };
+
+beforeEach(() => vi.stubEnv("APP_PASSWORD", "correct horse"));
+afterEach(() => vi.unstubAllEnvs());
+
+function visit(path: string, session?: string, host = HOST) {
+  const headers = { host, ...(session && { cookie: `${SESSION_COOKIE}=${session}` }) };
+  return proxy(new NextRequest(`https://${host}${path}`, { headers }));
+}
+const passes = (response: Response) => response.headers.get("x-middleware-next") === "1";
+
+const postPassword = (password: string) =>
+  logIn(
+    new Request(`https://${HOST}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    }),
+    context,
+  );
+
+describe("sessions", () => {
+  it("accepts its own session until it expires", () => {
+    const session = createSession(0);
+    expect(isValidSession(session, SESSION_SECONDS * 1000 - 1)).toBe(true);
+    expect(isValidSession(session, SESSION_SECONDS * 1000)).toBe(false);
+  });
+
+  it("rejects missing, forged and extended sessions", () => {
+    const [expiresAt, signature] = createSession().split(".");
+    for (const session of [undefined, "", "x", `${expiresAt}.x`, `${Number(expiresAt) + 1}.${signature}`]) {
+      expect(isValidSession(session)).toBe(false);
+    }
+  });
+
+  it("ends every session when the password or secret changes", () => {
+    const session = createSession();
+    vi.stubEnv("AUTH_SECRET", "new secret");
+    expect(isValidSession(session)).toBe(false);
+    vi.stubEnv("AUTH_SECRET", "");
+    expect(isValidSession(session)).toBe(true);
+    vi.stubEnv("APP_PASSWORD", "changed");
+    expect(isValidSession(session)).toBe(false);
+  });
+});
+
+describe("proxy with a password", () => {
+  it("sends logged-out pages to the login and remembers where they were going", () => {
+    expect(visit("/").headers.get("location")).toBe(`https://${HOST}/login`);
+    expect(visit("/notes?id=1").headers.get("location")).toBe(`https://${HOST}/login?next=%2Fnotes%3Fid%3D1`);
+  });
+
+  it.each(["/api/tasks", "/api/backup", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
+    expect(visit(path).status).toBe(401);
+  });
+
+  it.each(["/login", "/api/auth/login", "/api/mcp", "/_next/static/a.js", "/favicon.svg"])("leaves %s open", (path) => {
+    expect(passes(visit(path))).toBe(true);
+  });
+
+  it("lets a logged-in visitor through and skips the login page", () => {
+    const session = createSession();
+    expect(passes(visit("/notes", session))).toBe(true);
+    expect(passes(visit("/api/tasks", session))).toBe(true);
+    expect(visit("/login", session).headers.get("location")).toBe(`https://${HOST}/`);
+  });
+});
+
+describe("proxy without a password", () => {
+  beforeEach(() => vi.stubEnv("APP_PASSWORD", ""));
+
+  it("needs no login on this computer", () => {
+    expect(passes(visit("/notes", undefined, "localhost:3000"))).toBe(true);
+    expect(visit("/login", undefined, "localhost:3000").headers.get("location")).toBe("https://localhost:3000/");
+  });
+
+  it("refuses every other address", () => {
+    expect(visit("/").status).toBe(403);
+    expect(visit("/api/tasks").status).toBe(403);
+  });
+
+  it("does not accept any password", async () => {
+    expect((await postPassword("x")).status).toBe(401);
+  });
+});
+
+describe("login and logout", () => {
+  it("sets a protected cookie that works, only for the right password", async () => {
+    const wrong = await postPassword("wrong");
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get("set-cookie")).toBeNull();
+
+    const cookie = (await postPassword("correct horse")).headers.get("set-cookie")!;
+    expect(cookie).toMatch(/; HttpOnly; Secure; SameSite=Lax$/);
+    expect(isValidSession(cookie.match(/=([^;]+)/)?.[1])).toBe(true);
+  });
+
+  it("clears the cookie", async () => {
+    const response = await logOut(new Request(`https://${HOST}/api/auth/logout`, { method: "POST" }), context);
+    expect(response.headers.get("set-cookie")).toContain(`${SESSION_COOKIE}=; Path=/; Max-Age=0`);
+  });
+});
+
+describe("safeNextPath", () => {
+  const origin = `https://${HOST}`;
+  it("keeps paths inside the app", () => expect(safeNextPath("/notes?id=1", origin)).toBe("/notes?id=1"));
+  it.each([null, "", "//evil.com", "/\\evil.com", "https://evil.com/x", "javascript:alert(1)"])("ignores %s", (next) => {
+    expect(safeNextPath(next, origin)).toBe("/");
+  });
+});

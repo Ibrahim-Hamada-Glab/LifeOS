@@ -1,13 +1,36 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LifeOSLogo } from "@/components/logo";
 import { APP_NAME } from "@/lib/brand";
+import { ApiError, apiFetch } from "@/lib/client-api";
 import { NAV_ITEMS } from "@/lib/nav";
+import { useShell } from "./shell-context";
+
+async function logOut(onError: (message: string) => void) {
+  try {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+  } catch (error) {
+    // An expired session is already logged out.
+    if (!(error instanceof ApiError && error.status === 401)) return onError("Could not log out. Try again.");
+  }
+  // A full page load, so no data stays in memory.
+  window.location.assign("/login");
+}
 
 /** Brand header and navigation, shared by the desktop sidebar and the mobile drawer. */
-export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
+export function SidebarContent({
+  canLogOut,
+  collapsed = false,
+  onNavigate,
+}: {
+  canLogOut: boolean;
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  const { notify } = useShell();
   const pathname = usePathname();
   const labelClass = collapsed ? "sr-only" : "truncate";
 
@@ -37,6 +60,19 @@ export function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: 
           );
         })}
       </nav>
+      {canLogOut && (
+        <div className="shrink-0 border-t border-line p-3">
+          <button
+            type="button"
+            onClick={() => logOut(notify)}
+            title={collapsed ? "Log out" : undefined}
+            className="flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-sm font-medium text-muted hover:bg-indigo-500/10 hover:text-fg"
+          >
+            <LogOut className="size-5 shrink-0" aria-hidden="true" />
+            <span className={labelClass}>Log out</span>
+          </button>
+        </div>
+      )}
     </>
   );
 }

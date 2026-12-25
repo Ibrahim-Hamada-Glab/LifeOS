@@ -17,13 +17,13 @@ function fenceUntrustedData(label: string, body: string): string {
   return `<untrusted_workspace_data source="${label}">\n${safeBody}\n</untrusted_workspace_data>`;
 }
 
-export function buildSystemPrompt(context?: ChatContext | null): string {
+export async function buildSystemPrompt(context?: ChatContext | null): Promise<string> {
   const now = new Date();
   const today = todayLocal();
   const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
 
   const sections: string[] = [
-    "You are the built-in AI assistant for LifeOS, a local personal workspace for notes, tasks, habits, daily journal entries, and projects.",
+    "You are the built-in AI assistant for LifeOS, a personal workspace for notes, tasks, habits, daily journal entries, and projects.",
     `Today is ${weekday}, ${today} (local time). Always use YYYY-MM-DD format when passing dates to tools.`,
     [
       "Guidelines:",
@@ -38,7 +38,7 @@ export function buildSystemPrompt(context?: ChatContext | null): string {
 
   if (context?.noteId) {
     try {
-      const note = getPage(context.noteId);
+      const note = await getPage(context.noteId);
       const truncated =
         note.content.length > MAX_NOTE_CONTEXT_CHARS
           ? `${note.content.slice(0, MAX_NOTE_CONTEXT_CHARS)}\n\n[Content truncated — use get_note("${note.id}") if you need full details]`
@@ -68,12 +68,12 @@ export function buildSystemPrompt(context?: ChatContext | null): string {
 
   if (context?.projectId) {
     try {
-      const project = getProject(context.projectId);
-      const db = getDb();
+      const project = await getProject(context.projectId);
+      const db = await getDb();
 
       const totalTasks =
-        db.select({ value: count() }).from(tasks).where(eq(tasks.projectId, project.id)).get()?.value ?? 0;
-      const projectTasks = db
+        (await db.select({ value: count() }).from(tasks).where(eq(tasks.projectId, project.id)).get())?.value ?? 0;
+      const projectTasks = await db
         .select({
           id: tasks.id,
           title: tasks.title,
@@ -88,8 +88,8 @@ export function buildSystemPrompt(context?: ChatContext | null): string {
         .all();
 
       const totalNotes =
-        db.select({ value: count() }).from(pages).where(eq(pages.projectId, project.id)).get()?.value ?? 0;
-      const projectNotes = db
+        (await db.select({ value: count() }).from(pages).where(eq(pages.projectId, project.id)).get())?.value ?? 0;
+      const projectNotes = await db
         .select({ id: pages.id, title: pages.title })
         .from(pages)
         .where(eq(pages.projectId, project.id))

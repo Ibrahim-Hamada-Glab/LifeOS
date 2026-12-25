@@ -8,7 +8,7 @@ async function main() {
   // Clients start this process from any folder, but the database and migrations are
   // found relative to the project root. The built server.mjs sits next to this file.
   process.chdir(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  getDb(); // Fail at startup, not on the first tool call.
+  await getDb(); // Fail at startup, not on the first tool call.
   await createServer().connect(new StdioServerTransport());
 }
 

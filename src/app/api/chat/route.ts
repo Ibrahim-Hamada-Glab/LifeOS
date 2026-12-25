@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { brokenConstraint } from "@/db/errors";
 import { NotFoundError } from "@/services/errors";
 import { idSchema } from "@/services/validation";
 import { buildSystemPrompt } from "./_lib/prompt";
@@ -42,12 +43,6 @@ function formatSse(event: ChatStreamEvent): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
 }
 
-function sqliteErrorCode(error: unknown): string | undefined {
-  if (!(error instanceof Error)) return undefined;
-  if ("code" in error && typeof error.code === "string") return error.code;
-  return sqliteErrorCode(error.cause);
-}
-
 function serializeToolOutput(executed: StoredToolCall): string {
   const raw = JSON.stringify(
     executed.ok
@@ -82,17 +77,17 @@ function historyToProviderMessages(history: ChatMessageDTO[]): ProviderTurnMessa
 }
 
 /** Saves an assistant turn only if non-empty; never throws so error events can always be sent. */
-function trySaveAssistantTurn(
+async function trySaveAssistantTurn(
   sessionId: string,
   content: string,
   toolCalls: StoredToolCall[],
-): { message: ChatMessageDTO | null; sessionDeleted: boolean; saveError: string | null } {
+): Promise<{ message: ChatMessageDTO | null; sessionDeleted: boolean; saveError: string | null }> {
   const trimmed = content.trim();
   if (!trimmed && toolCalls.length === 0) {
     return { message: null, sessionDeleted: false, saveError: null };
   }
   try {
-    const message = appendChatMessage({
+    const message = await appendChatMessage({
       sessionId,
       role: "assistant",
       content: trimmed,
@@ -100,7 +95,7 @@ function trySaveAssistantTurn(
     });
     return { message, sessionDeleted: false, saveError: null };
   } catch (error) {
-    if (sqliteErrorCode(error) === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+    if (brokenConstraint(error) === "foreign key") {
       return { message: null, sessionDeleted: true, saveError: null };
     }
     const detail = error instanceof Error ? error.message : "Database write failed";
@@ -125,7 +120,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   // Validate active provider readiness BEFORE creating a session or saving a user message.
-  const config = getAiSettings();
+  const config = await getAiSettings();
   const configError = validateProviderReady(config);
   if (configError) {
     return Response.json({ error: configError }, { status: 400 });
@@ -137,13 +132,13 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     if (parsedBody.sessionId) {
-      session = getChatSession(parsedBody.sessionId);
-      priorMessages = listRecentChatMessages(session.id, MAX_HISTORY_MESSAGES);
+      session = await getChatSession(parsedBody.sessionId);
+      priorMessages = await listRecentChatMessages(session.id, MAX_HISTORY_MESSAGES);
       if (priorMessages.length === 0 && session.title === "New chat") {
-        session = renameChatSession(session.id, deriveSessionTitle(parsedBody.message));
+        session = await renameChatSession(session.id, deriveSessionTitle(parsedBody.message));
       }
     } else {
-      session = createChatSession(deriveSessionTitle(parsedBody.message));
+      session = await createChatSession(deriveSessionTitle(parsedBody.message));
       created = true;
     }
   } catch (error) {
@@ -154,13 +149,13 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Could not open chat session" }, { status: 500 });
   }
 
-  appendChatMessage({
+  await appendChatMessage({
     sessionId: session.id,
     role: "user",
     content: parsedBody.message,
   });
 
-  const systemPrompt = buildSystemPrompt(parsedBody.context);
+  const systemPrompt = await buildSystemPrompt(parsedBody.context);
   const turnMessages: ProviderTurnMessage[] = [
     ...historyToProviderMessages(priorMessages),
     { role: "user", text: parsedBody.message },
@@ -269,7 +264,7 @@ export async function POST(request: Request): Promise<Response> {
                   summary: `${tc.name}: invalid tool arguments`,
                   error: tc.parseError,
                 }
-              : runChatTool(tc.id, tc.name, tc.args);
+              : await runChatTool(tc.id, tc.name, tc.args);
 
             allToolCalls.push(executed);
             if (executed.ok && executed.kind === "write") {
@@ -318,7 +313,7 @@ export async function POST(request: Request): Promise<Response> {
           accumulatedText.trim() ||
           (allToolCalls.length > 0 ? allToolCalls.map((t) => `• ${t.summary}`).join("\n") : "");
 
-        const { message: savedMessage, sessionDeleted, saveError } = trySaveAssistantTurn(
+        const { message: savedMessage, sessionDeleted, saveError } = await trySaveAssistantTurn(
           activeSession.id,
           finalContent,
           allToolCalls,
@@ -339,7 +334,7 @@ export async function POST(request: Request): Promise<Response> {
           });
         }
       } catch (error) {
-        const { sessionDeleted, saveError } = trySaveAssistantTurn(activeSession.id, accumulatedText, allToolCalls);
+        const { sessionDeleted, saveError } = await trySaveAssistantTurn(activeSession.id, accumulatedText, allToolCalls);
         if (saveError) {
           console.error("Failed to save partial assistant reply:", saveError);
         }

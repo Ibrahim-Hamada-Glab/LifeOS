@@ -15,8 +15,9 @@ function toProgress({ todo = 0, in_progress: inProgress = 0, done = 0 }: StatusC
 }
 
 /** Counts tasks per project and status in SQL, for one project or for all. */
-function countTasks(projectId?: string) {
-  const rows = getDb()
+async function countTasks(projectId?: string) {
+  const db = await getDb();
+  const rows = await db
     .select({ projectId: tasks.projectId, status: tasks.status, count: count() })
     .from(tasks)
     .where(projectId ? eq(tasks.projectId, projectId) : undefined)
@@ -27,37 +28,37 @@ function countTasks(projectId?: string) {
   return byProject;
 }
 
-export function getProjectProgress(projectId: string) {
-  return { project: getProject(projectId), progress: toProgress(countTasks(projectId).get(projectId)) };
+export async function getProjectProgress(projectId: string) {
+  return { project: await getProject(projectId), progress: toProgress((await countTasks(projectId)).get(projectId)) };
 }
 
-export function listProjectsWithProgress(filter?: Parameters<typeof listProjects>[0]) {
-  const counts = countTasks();
-  return listProjects(filter).map((project) => ({ ...project, progress: toProgress(counts.get(project.id)) }));
+export async function listProjectsWithProgress(filter?: Parameters<typeof listProjects>[0]) {
+  const counts = await countTasks();
+  return (await listProjects(filter)).map((project) => ({ ...project, progress: toProgress(counts.get(project.id)) }));
 }
 
-export function listHabitsForDate(date: string) {
+export async function listHabitsForDate(date: string) {
   const completed = new Set(
-    listHabitLogs({ from: date, to: date })
+    (await listHabitLogs({ from: date, to: date }))
       .filter((log) => log.completed)
       .map((log) => log.habitId),
   );
-  return listHabits().map((habit) => ({ ...habit, completed: completed.has(habit.id) }));
+  return (await listHabits()).map((habit) => ({ ...habit, completed: completed.has(habit.id) }));
 }
 
-export function findJournalEntry(date: string) {
-  return listJournalEntries({ from: date, to: date }).at(0) ?? null;
+export async function findJournalEntry(date: string) {
+  return (await listJournalEntries({ from: date, to: date })).at(0) ?? null;
 }
 
-export function getTodaySummary() {
+export async function getTodaySummary() {
   const date = todayLocal();
-  return {
-    date,
-    overdueTasks: listTasks({ dueTo: addDays(date, -1), open: true }),
-    tasksDueToday: listTasks({ dueFrom: date, dueTo: date }),
-    tasksInProgress: listTasks({ status: "in_progress" }),
-    habits: listHabitsForDate(date),
-    journal: findJournalEntry(date),
-    activeProjects: listProjectsWithProgress({ status: "active" }),
-  };
+  const [overdueTasks, tasksDueToday, tasksInProgress, habits, journal, activeProjects] = await Promise.all([
+    listTasks({ dueTo: addDays(date, -1), open: true }),
+    listTasks({ dueFrom: date, dueTo: date }),
+    listTasks({ status: "in_progress" }),
+    listHabitsForDate(date),
+    findJournalEntry(date),
+    listProjectsWithProgress({ status: "active" }),
+  ]);
+  return { date, overdueTasks, tasksDueToday, tasksInProgress, habits, journal, activeProjects };
 }

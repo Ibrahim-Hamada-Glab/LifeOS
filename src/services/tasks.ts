@@ -26,9 +26,10 @@ export const taskFilterSchema = pagingSchema.extend({
   dueTo: dateSchema.optional(),
 });
 
-export function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}) {
+export async function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
-  return getDb()
+  const db = await getDb();
+  return db
     .select()
     .from(tasks)
     .where(
@@ -46,22 +47,25 @@ export function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}
     .all();
 }
 
-export function getTask(id: string) {
-  return found(getDb().select().from(tasks).where(eq(tasks.id, id)).get(), "Task");
+export async function getTask(id: string) {
+  const db = await getDb();
+  return found(await db.select().from(tasks).where(eq(tasks.id, id)).get(), "Task");
 }
 
 /** Creates a task at the end of the list unless an order is given. */
-export function createTask(input: z.infer<typeof createTaskSchema>) {
+export async function createTask(input: z.infer<typeof createTaskSchema>) {
   const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks)`;
-  return getDb()
+  const db = await getDb();
+  return db
     .insert(tasks)
     .values({ ...input, order: input.order ?? nextOrder })
     .returning()
     .get();
 }
 
-export function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) {
-  const row = getDb()
+export async function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) {
+  const db = await getDb();
+  const row = await db
     .update(tasks)
     .set({ ...patch, updatedAt: new Date().toISOString() })
     .where(eq(tasks.id, id))
@@ -70,6 +74,7 @@ export function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) 
   return found(row, "Task");
 }
 
-export function deleteTask(id: string) {
-  found(getDb().delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id }).get(), "Task");
+export async function deleteTask(id: string) {
+  const db = await getDb();
+  found(await db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id }).get(), "Task");
 }

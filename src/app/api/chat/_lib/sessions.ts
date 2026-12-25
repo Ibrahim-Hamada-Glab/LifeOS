@@ -19,8 +19,9 @@ export function deriveSessionTitle(message: string): string {
   return `${singleLine.slice(0, MAX_SESSION_TITLE - 1).trimEnd()}…`;
 }
 
-export function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offset = 0): ChatSessionDTO[] {
-  return getDb()
+export async function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offset = 0): Promise<ChatSessionDTO[]> {
+  const db = await getDb();
+  return db
     .select()
     .from(chatSessions)
     .orderBy(desc(chatSessions.updatedAt), desc(chatSessions.createdAt))
@@ -29,12 +30,14 @@ export function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offset = 0)
     .all();
 }
 
-export function countChatSessions(): number {
-  return getDb().select({ value: count() }).from(chatSessions).get()?.value ?? 0;
+export async function countChatSessions(): Promise<number> {
+  const db = await getDb();
+  return (await db.select({ value: count() }).from(chatSessions).get())?.value ?? 0;
 }
 
-export function getChatSession(id: string): ChatSessionDTO {
-  return found(getDb().select().from(chatSessions).where(eq(chatSessions.id, id)).get(), "Chat session");
+export async function getChatSession(id: string): Promise<ChatSessionDTO> {
+  const db = await getDb();
+  return found(await db.select().from(chatSessions).where(eq(chatSessions.id, id)).get(), "Chat session");
 }
 
 function normalizeToolCalls(raw: unknown[] | null): StoredToolCall[] | null {
@@ -53,8 +56,9 @@ function mapMessageRow(row: typeof chatMessages.$inferSelect): ChatMessageDTO {
   };
 }
 
-export function listChatMessages(sessionId: string): ChatMessageDTO[] {
-  const rows = getDb()
+export async function listChatMessages(sessionId: string): Promise<ChatMessageDTO[]> {
+  const db = await getDb();
+  const rows = await db
     .select()
     .from(chatMessages)
     .where(eq(chatMessages.sessionId, sessionId))
@@ -65,8 +69,9 @@ export function listChatMessages(sessionId: string): ChatMessageDTO[] {
 }
 
 /** Fetches only the most recent `limit` messages for LLM context, returned in chronological order. */
-export function listRecentChatMessages(sessionId: string, limit: number): ChatMessageDTO[] {
-  const rows = getDb()
+export async function listRecentChatMessages(sessionId: string, limit: number): Promise<ChatMessageDTO[]> {
+  const db = await getDb();
+  const rows = await db
     .select()
     .from(chatMessages)
     .where(eq(chatMessages.sessionId, sessionId))
@@ -77,22 +82,24 @@ export function listRecentChatMessages(sessionId: string, limit: number): ChatMe
   return rows.reverse().map(mapMessageRow);
 }
 
-export function getChatSessionWithMessages(id: string): {
+export async function getChatSessionWithMessages(id: string): Promise<{
   session: ChatSessionDTO;
   messages: ChatMessageDTO[];
-} {
-  const session = getChatSession(id);
-  return { session, messages: listChatMessages(id) };
+}> {
+  const session = await getChatSession(id);
+  return { session, messages: await listChatMessages(id) };
 }
 
-export function createChatSession(title = "New chat"): ChatSessionDTO {
+export async function createChatSession(title = "New chat"): Promise<ChatSessionDTO> {
   const cleanTitle = title.trim().slice(0, MAX_SESSION_TITLE) || "New chat";
-  return getDb().insert(chatSessions).values({ title: cleanTitle }).returning().get();
+  const db = await getDb();
+  return db.insert(chatSessions).values({ title: cleanTitle }).returning().get();
 }
 
-export function renameChatSession(id: string, title: string): ChatSessionDTO {
+export async function renameChatSession(id: string, title: string): Promise<ChatSessionDTO> {
   const cleanTitle = title.trim().slice(0, MAX_SESSION_TITLE) || "New chat";
-  const row = getDb()
+  const db = await getDb();
+  const row = await db
     .update(chatSessions)
     .set({ title: cleanTitle, updatedAt: new Date().toISOString() })
     .where(eq(chatSessions.id, id))
@@ -101,39 +108,35 @@ export function renameChatSession(id: string, title: string): ChatSessionDTO {
   return found(row, "Chat session");
 }
 
-export function deleteChatSession(id: string): void {
+export async function deleteChatSession(id: string): Promise<void> {
+  const db = await getDb();
   found(
-    getDb().delete(chatSessions).where(eq(chatSessions.id, id)).returning({ id: chatSessions.id }).get(),
+    await db.delete(chatSessions).where(eq(chatSessions.id, id)).returning({ id: chatSessions.id }).get(),
     "Chat session",
   );
 }
 
-export function appendChatMessage(input: {
+export async function appendChatMessage(input: {
   sessionId: string;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
   toolCalls?: StoredToolCall[] | null;
-}): ChatMessageDTO {
+}): Promise<ChatMessageDTO> {
   const now = new Date().toISOString();
-  const row = getDb().transaction(
-    (tx) => {
-      const inserted = tx
-        .insert(chatMessages)
-        .values({
-          sessionId: input.sessionId,
-          role: input.role,
-          content: input.content,
-          toolCalls: input.toolCalls && input.toolCalls.length > 0 ? input.toolCalls : null,
-          createdAt: now,
-        })
-        .returning()
-        .get();
-
-      tx.update(chatSessions).set({ updatedAt: now }).where(eq(chatSessions.id, input.sessionId)).run();
-      return inserted;
-    },
-    { behavior: "immediate" },
-  );
+  const db = await getDb();
+  const [[row]] = await db.batch([
+    db
+      .insert(chatMessages)
+      .values({
+        sessionId: input.sessionId,
+        role: input.role,
+        content: input.content,
+        toolCalls: input.toolCalls && input.toolCalls.length > 0 ? input.toolCalls : null,
+        createdAt: now,
+      })
+      .returning(),
+    db.update(chatSessions).set({ updatedAt: now }).where(eq(chatSessions.id, input.sessionId)),
+  ]);
 
   return mapMessageRow(row);
 }

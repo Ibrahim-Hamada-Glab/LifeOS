@@ -14,9 +14,8 @@ type TasksPageProps = {
 export default async function TasksPage({ searchParams }: TasksPageProps) {
   const params = await searchParams;
   const today = todayLocal();
-  const tasks = listTasks();
-  const projects = listProjects().map(({ id, title, color }) => ({ id, title, color }));
-  const tags = listTags();
+  const [tasks, allProjects, tags] = await Promise.all([listTasks(), listProjects(), listTags()]);
+  const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
 
   return (
     <TasksWorkspace

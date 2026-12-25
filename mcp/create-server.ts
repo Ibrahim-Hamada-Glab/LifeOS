@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { PROJECT_STATUSES } from "@/db/schema";
+import { brokenConstraint } from "@/db/errors";
 import { todayLocal } from "@/lib/date";
 import { MAX_LIST_LIMIT } from "@/lib/limits";
 import { NotFoundError } from "@/services/errors";
@@ -46,25 +47,23 @@ const pagingInput = {
 };
 
 /** Reads one extra row to learn whether another page follows. */
-function readPage<T>({ limit, offset }: { limit: number; offset: number }, list: (paging: { limit: number; offset: number }) => T[]) {
-  const rows = list({ limit: limit + 1, offset });
+async function readPage<T>(
+  { limit, offset }: { limit: number; offset: number },
+  list: (paging: { limit: number; offset: number }) => Promise<T[]>,
+) {
+  const rows = await list({ limit: limit + 1, offset });
   return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
 }
 
 const toJson = (value: unknown) => JSON.stringify(value, null, 2);
 
-function isForeignKeyError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return ("code" in error && error.code === "SQLITE_CONSTRAINT_FOREIGNKEY") || isForeignKeyError(error.cause);
-}
-
 /** Runs a service call and returns its result as JSON text. The SDK reports thrown errors to the client. */
-function reply(run: () => unknown) {
+async function reply(run: () => unknown) {
   try {
-    return { content: [{ type: "text" as const, text: toJson(run()) }] };
+    return { content: [{ type: "text" as const, text: toJson(await run()) }] };
   } catch (error) {
     if (error instanceof z.ZodError) throw new Error(z.prettifyError(error));
-    if (isForeignKeyError(error)) throw new NotFoundError("Linked item");
+    if (brokenConstraint(error) === "foreign key") throw new NotFoundError("Linked item");
     throw error;
   }
 }
@@ -209,7 +208,7 @@ function registerTools(server: McpServer) {
       inputSchema: z.strictObject({ date: dateInput }),
       annotations: READ,
     },
-    ({ date = todayLocal() }) => reply(() => ({ date, entry: findJournalEntry(date) })),
+    ({ date = todayLocal() }) => reply(async () => ({ date, entry: await findJournalEntry(date) })),
   );
   server.registerTool(
     "upsert_journal",
@@ -228,19 +227,19 @@ function registerResources(server: McpServer) {
     "today",
     "lifeos://today",
     { title: "Today", description: "Today's tasks, habits, journal and active projects", mimeType: JSON_TYPE },
-    (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(getTodaySummary()) }] }),
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(await getTodaySummary()) }] }),
   );
   server.registerResource(
     "projects",
     "lifeos://projects",
     { title: "Projects", description: "All projects with their task progress", mimeType: JSON_TYPE },
-    (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(listProjectsWithProgress()) }] }),
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(await listProjectsWithProgress()) }] }),
   );
   server.registerResource(
     "note",
     new ResourceTemplate("lifeos://notes/{id}", {
-      list: () => ({
-        resources: listPages().map(({ id, title }) => ({
+      list: async () => ({
+        resources: (await listPages()).map(({ id, title }) => ({
           uri: `lifeos://notes/${id}`,
           name: title,
           mimeType: MARKDOWN_TYPE,
@@ -248,8 +247,8 @@ function registerResources(server: McpServer) {
       }),
     }),
     { title: "Note", description: "One note as Markdown", mimeType: MARKDOWN_TYPE },
-    (uri, { id }) => {
-      const { title, content } = getPage(String(id));
+    async (uri, { id }) => {
+      const { title, content } = await getPage(String(id));
       return { contents: [{ uri: uri.href, mimeType: MARKDOWN_TYPE, text: content || `# ${title}` }] };
     },
   );
