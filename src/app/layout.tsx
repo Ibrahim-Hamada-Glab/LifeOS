@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import type { ReactNode } from "react";
+import { Analytics } from "@vercel/analytics/next";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { isAuthEnabled } from "@/lib/auth";
@@ -37,6 +38,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <ShellProvider initialSettings={settings}>
           <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
         </ShellProvider>
+        <Analytics />
       </body>
     </html>
   );
