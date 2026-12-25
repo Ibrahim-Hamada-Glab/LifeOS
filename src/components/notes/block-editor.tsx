@@ -904,7 +904,14 @@ export function BlockEditor({
                 <div
                   data-block-id={block.id}
                   onKeyDown={(event) => {
-                    if (isSlashOpen && event.key === "Escape") setSlash(null);
+                    if (!isSlashOpen || event.key !== "Escape") return;
+                    // A focused menu option goes away with the menu, so the focus returns to the text or the plus button
+                    if (event.target instanceof Element && event.target.closest('[role="listbox"]')) {
+                      const text = blockRefs.current.get(block.id);
+                      const plusButton = event.currentTarget.querySelector("button");
+                      (text instanceof HTMLTextAreaElement ? text : plusButton)?.focus();
+                    }
+                    setSlash(null);
                   }}
                   className="group relative flex items-start gap-1.5 rounded-lg px-1 py-0.5 hover:bg-bg/40"
                 >
