@@ -132,7 +132,7 @@ export function ChatPanelContent({
       {!showSettings && (sessions.length > 0 || sessionsError) && (
         <div className="shrink-0 space-y-1 border-b border-line bg-surface/60 px-3 py-2">
           {sessionsError && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+            <p role="alert" className="text-xs text-red-700 dark:text-red-400">
               {sessionsError}
             </p>
           )}

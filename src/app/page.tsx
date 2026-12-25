@@ -1,6 +1,6 @@
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { greetingForHour } from "@/components/dashboard/ui-utils";
-import { todayLocal } from "@/lib/date";
+import { dayEndsAt, todayLocal } from "@/lib/date";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
@@ -49,6 +49,7 @@ export default async function DashboardPage() {
   return (
     <DashboardClient
       today={today}
+      todayEndsAt={dayEndsAt(today)}
       initialGreeting={initialGreeting}
       initialTasks={tasks}
       initialHabits={habits}

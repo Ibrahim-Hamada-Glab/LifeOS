@@ -719,7 +719,7 @@ export function ChatThreadView({
           role="alert"
           className={`mx-auto mb-2 flex w-full items-center justify-between gap-2 px-3 ${compact ? "" : "max-w-3xl sm:px-6"}`}
         >
-          <div className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+          <div className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-400">
             <span className="flex items-center gap-2">
               <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
               <span dir="auto">{error}</span>
@@ -815,7 +815,7 @@ export function ChatThreadView({
               className="space-y-2 rounded-xl border border-line bg-bg p-2.5"
             >
               {contextLoadError && (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                   {contextLoadError}
                 </p>
               )}
@@ -891,7 +891,7 @@ export function ChatThreadView({
                 onClick={stopStreaming}
                 disabled={stopping}
                 aria-label={stopping ? "Stopping response" : "Stop response"}
-                className="disabled:opacity-40 grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-400"
+                className="disabled:opacity-40 grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-400"
               >
                 <Square className="size-4 fill-current" aria-hidden="true" />
               </button>

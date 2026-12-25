@@ -43,7 +43,7 @@ const STATUS_META: Record<ProjectStatus, { label: string; className: string }> =
   },
   on_hold: {
     label: "On Hold",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
   },
   completed: {
     label: "Completed",
@@ -423,7 +423,7 @@ export function ProjectsWorkspace({
                     {project.targetDate && (
                       <p
                         className={`mt-2.5 flex items-center gap-1.5 text-[11px] ${
-                          pastDue ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted"
+                          pastDue ? "font-medium text-rose-700 dark:text-rose-400" : "text-muted"
                         }`}
                       >
                         <Calendar className="size-3" aria-hidden="true" />

@@ -104,7 +104,7 @@ function KanbanCardContent({
           <span
             className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium ${
               overdue
-                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                 : task.dueDate === today
                   ? "bg-indigo-500/15 text-accent-fg"
                   : "bg-bg text-muted"

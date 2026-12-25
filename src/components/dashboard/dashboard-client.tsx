@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { formatShortDate, greetingForHour } from "@/components/dashboard/ui-utils";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
@@ -57,8 +58,12 @@ export type DashboardNote = {
   updatedAt: string;
 };
 
+const DAY_CHECK_MS = 60_000;
+
 type DashboardProps = {
   today: string;
+  /** When `today` ends in the server's time zone, in epoch milliseconds. */
+  todayEndsAt: number;
   initialGreeting: string;
   initialTasks: DashboardTask[];
   initialHabits: DashboardHabit[];
@@ -72,11 +77,11 @@ const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medi
 const PRIORITY_STYLES: Record<DashboardTask["priority"], { label: string; className: string }> = {
   high: {
     label: "High",
-    className: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+    className: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
   },
   medium: {
     label: "Medium",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
   },
   low: {
     label: "Low",
@@ -109,6 +114,7 @@ function formatRelativeTime(isoTimestamp: string, nowMs: number): string {
 
 export function DashboardClient({
   today,
+  todayEndsAt,
   initialGreeting,
   initialTasks,
   initialHabits,
@@ -116,7 +122,8 @@ export function DashboardClient({
   initialProjects,
   initialNotes,
 }: DashboardProps) {
-  const { openOverlay, toggleChat, notify } = useShell();
+  const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
+  const router = useRouter();
   const quickTaskId = useId();
   const quickPriorityId = useId();
 
@@ -138,10 +145,30 @@ export function DashboardClient({
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setNotes(initialNotes), [initialNotes]);
 
+  // Undated tasks are not listed here, so quick tasks default to the server's day, which the list uses too.
+  useEffect(() => {
+    setQuickTaskDueDate(today);
+    return () => setQuickTaskDueDate("");
+  }, [today, setQuickTaskDueDate]);
+
+  // Reload once the day is over. Keep checking, because a browser clock ahead of the server's asks too early
+  // and gets the same day back. Hidden tabs are skipped, so also check on return.
+  useEffect(() => {
+    const refreshIfDayEnded = () => {
+      if (document.visibilityState === "visible" && Date.now() >= todayEndsAt) router.refresh();
+    };
+    const timer = setInterval(refreshIfDayEnded, DAY_CHECK_MS);
+    document.addEventListener("visibilitychange", refreshIfDayEnded);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfDayEnded);
+    };
+  }, [todayEndsAt, router]);
+
   useEffect(() => {
     setGreeting(greetingForHour(new Date().getHours()));
     setNowMs(Date.now());
-  }, []);
+  }, [today]);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
@@ -315,15 +342,16 @@ export function DashboardClient({
             <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <CheckCircle2 className="size-3.5 text-accent-fg" aria-hidden="true" />
-                <span>
+                {/* bdi keeps the numbers in order in a right-to-left layout. */}
+                <bdi>
                   {doneTodayCount} of {todayTasks.length} tasks done
-                </span>
+                </bdi>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <Flame className="size-3.5 text-amber-500" aria-hidden="true" />
-                <span>
+                <bdi>
                   {habitsDoneCount} of {habits.length} habits completed
-                </span>
+                </bdi>
               </span>
             </div>
           </div>
@@ -373,7 +401,7 @@ export function DashboardClient({
               <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
               <h2 className="text-base font-semibold">Today&apos;s Tasks</h2>
               <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
-                {todayTasks.filter((t) => t.status !== "done").length} left
+                <bdi>{todayTasks.filter((t) => t.status !== "done").length} left</bdi>
               </span>
             </div>
             <Link
@@ -439,7 +467,7 @@ export function DashboardClient({
                             {priorityMeta.label}
                           </span>
                           {overdue && task.dueDate && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-700 dark:text-rose-300">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />
                               <span>Overdue · {formatShortDate(task.dueDate)}</span>
                             </span>
@@ -527,7 +555,7 @@ export function DashboardClient({
           <div className="mb-4 rounded-xl bg-bg p-3">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="font-medium text-muted">Today&apos;s progress</span>
-              <span className="font-semibold text-fg">
+              <span dir="ltr" className="font-semibold text-fg">
                 {habitsDoneCount} / {habits.length} ({habitPct}%)
               </span>
             </div>
@@ -600,7 +628,7 @@ export function DashboardClient({
                         <span
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                             stats.current > 0
-                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                               : "bg-surface text-muted"
                           }`}
                         >
@@ -666,7 +694,7 @@ export function DashboardClient({
                         {project.targetDate && (
                           <span
                             className={`shrink-0 text-xs ${
-                              pastTarget ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted"
+                              pastTarget ? "font-medium text-rose-700 dark:text-rose-400" : "text-muted"
                             }`}
                           >
                             Target {formatShortDate(project.targetDate)}
@@ -689,7 +717,9 @@ export function DashboardClient({
                           />
                         </div>
                         <span className="shrink-0 text-xs font-medium text-muted">
-                          {completed}/{total} tasks
+                          <bdi>
+                            {completed}/{total} tasks
+                          </bdi>
                         </span>
                       </div>
                     </Link>
