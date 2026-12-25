@@ -126,12 +126,20 @@ export function NotesWorkspace({
     blocksRef.current = next;
     setBlocks(next);
   }, []);
+  // After leaving the page, its blocks are old: saving them could overwrite newer edits
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
   const [imageInserter] = useState(
     () =>
       new NoteImageInserter(
         {
-          id: () => activePageIdRef.current,
+          id: () => (mountedRef.current ? activePageIdRef.current : null),
           blocks: () => blocksRef.current,
           change: (next) => {
             showBlocks(next);
@@ -466,7 +474,8 @@ export function NotesWorkspace({
   }
 
   function handleBlocksChange(nextBlocks: EditorBlock[]) {
-    showBlocks(nextBlocks);
+    // A late change from the note that was just left is saved, but must not show in the new one
+    if (activePageIdRef.current === selectedId) showBlocks(nextBlocks);
     if (!selectedId) return;
     const md = blocksToMarkdown(nextBlocks);
     queueRef.current?.schedule(selectedId, { content: md });

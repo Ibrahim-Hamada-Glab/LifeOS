@@ -160,7 +160,8 @@ export function insertImages(
 
   let head: EditorBlock[] = block ? [block] : [];
   let tail: EditorBlock[] = [];
-  const canSplit = found >= 0 && !["code", "divider", "image"].includes(block.type) && block.text === point.text;
+  const hasSplittableText = found >= 0 && !["code", "divider", "image"].includes(block.type);
+  const canSplit = hasSplittableText && block.text === point.text;
   if (canSplit) {
     const textBefore = block.text.slice(0, point.start);
     const textAfter = block.text.slice(point.end);
@@ -187,7 +188,7 @@ export function insertImages(
           const [start, end] = [other.start - point.end, other.end - point.end];
           return { blockId: textAfterBlock.id, text: textAfterBlock.text, start, end };
         }
-      } else if (!canSplit && block?.text === other.text && other.end < other.text.length) {
+      } else if (!canSplit && hasSplittableText && block.text === other.text && other.end < other.text.length) {
         // The block is still whole, so a place inside its text is still right
         return other;
       }

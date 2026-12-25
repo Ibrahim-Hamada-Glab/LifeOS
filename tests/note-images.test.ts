@@ -14,7 +14,7 @@ const pointIn = (block: EditorBlock, start: number, end = start): InsertPoint =>
 
 /** An open note, with uploads that finish when the test says so. */
 function openNote(blocks: EditorBlock[]) {
-  const note = { id: "a", blocks };
+  const note: { id: string | null; blocks: EditorBlock[] } = { id: "a", blocks };
   const finishers: ((result: Upload) => void)[] = [];
   const inserter = new NoteImageInserter(
     { id: () => note.id, blocks: () => note.blocks, change: (next) => (note.blocks = next) },
@@ -59,6 +59,25 @@ describe("NoteImageInserter", () => {
     finish(2);
     await Promise.all([first, second]);
     expect(texts()).toEqual(["longer", "2", " text", "1", ""]);
+  });
+
+  it("keeps the order of overlapping uploads in a code block, which is never split", async () => {
+    const block = createBlock("code", "text");
+    const { add, finish, texts } = openNote([block, createBlock("paragraph", "last")]);
+    const done = [add(pointIn(block, 1)), add(pointIn(block, 2))];
+    [2, 1].forEach(finish);
+    await Promise.all(done);
+    expect(texts()).toEqual(["text", "1", "2", "last"]);
+  });
+
+  it("changes nothing after the notes page was left", async () => {
+    const block = createBlock("paragraph", "text");
+    const { note, add, finish, texts } = openNote([block]);
+    const done = add(pointIn(block, 4));
+    note.id = null;
+    finish(1);
+    expect((await done).error).toBe(LEFT_NOTE_MESSAGE);
+    expect(texts()).toEqual(["text"]);
   });
 
   it("does not add an image to another note, and says so", async () => {
