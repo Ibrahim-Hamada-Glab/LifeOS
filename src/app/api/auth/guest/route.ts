@@ -1,22 +1,24 @@
-import { cookies } from "next/headers";
 import { z } from "zod";
 import { OWNER_TENANT } from "@/db/schema";
 import { handle, readBody } from "@/lib/api";
 import { createGuestSession, guestCookie, hashAddress, isGuestModeEnabled } from "@/lib/auth";
-import { tenantFromCookies } from "@/lib/tenant";
+import { findTenantId } from "@/lib/tenant";
 import { NotFoundError } from "@/services/errors";
 import { createGuest, isGuestActive } from "@/services/guests";
 
-/** Vercel sets this header itself, so visitors cannot choose its value there. */
-const addressOf = (request: Request) => request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+/** Only Vercel is known to set this header itself. Anywhere else, visitors could choose its value. */
+function hashedAddressOf(request: Request): string | null {
+  const address = process.env.VERCEL ? request.headers.get("x-forwarded-for")?.split(",")[0].trim() : undefined;
+  return address ? hashAddress(address) : null;
+}
 
 /** Starts a guest, or continues the one this browser already has. */
 export const POST = handle(async (request) => {
   if (!isGuestModeEnabled()) throw new NotFoundError("Guest mode");
   await readBody(request, z.strictObject({}));
-  const current = tenantFromCookies(await cookies());
+  const current = await findTenantId();
   if (current === OWNER_TENANT || (current && (await isGuestActive(current)))) return { ok: true };
 
-  const id = await createGuest(hashAddress(addressOf(request)));
+  const id = await createGuest(hashedAddressOf(request));
   return Response.json({ ok: true }, { headers: { "Set-Cookie": guestCookie(createGuestSession(id)) } });
 });

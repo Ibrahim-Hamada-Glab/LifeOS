@@ -2,7 +2,7 @@ import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { z } from "zod";
 import { pages, projects } from "@/db/schema";
 import { found, InvalidInputError } from "./errors";
-import { assertLinked, assertRoom, getScope } from "./scope";
+import { assertLinked, getScope, insertOwn } from "./scope";
 import { iconSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
 export const createPageSchema = z.strictObject({
@@ -61,9 +61,7 @@ export async function createPage(input: z.infer<typeof createPageSchema>) {
   const scope = await getScope();
   await assertLinked(scope, projects, input.projectId);
   await assertLinked(scope, pages, input.parentId);
-  await assertRoom(scope, pages);
-  const { db, tenantId } = scope;
-  return db.insert(pages).values({ ...input, tenantId }).returning().get();
+  return insertOwn(scope, pages, (tenantId) => scope.db.insert(pages).values({ ...input, tenantId }).returning().get());
 }
 
 /** True when candidateId is pageId itself or sits anywhere below it. */

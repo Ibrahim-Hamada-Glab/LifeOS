@@ -14,7 +14,14 @@ import { PATCH as patchTask } from "@/app/api/tasks/[id]/route";
 import { POST as postPage } from "@/app/api/pages/route";
 import { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
-import { MAX_GUESTS_PER_ADDRESS, MAX_GUEST_BODY_CHARS, MAX_GUEST_ROWS } from "@/lib/limits";
+import { addDays } from "@/lib/date";
+import {
+  MAX_ACTIVE_GUESTS,
+  MAX_GUESTS_PER_ADDRESS,
+  MAX_GUEST_BODY_CHARS,
+  MAX_GUEST_HABIT_LOGS,
+  MAX_GUEST_ROWS,
+} from "@/lib/limits";
 import { runAsTenant } from "@/lib/tenant";
 import { GuestEndedError, GuestLimitError, GuestNotAllowedError, NotFoundError } from "@/services/errors";
 import { CLOSED_GRACE_MS, MAX_SILENCE_MS } from "@/services/guest-lifetime";
@@ -234,10 +241,45 @@ describe("limits", () => {
     });
   });
 
-  it("limits guests per address", async () => {
-    const ids = [];
-    for (let i = 0; i < MAX_GUESTS_PER_ADDRESS; i++) ids.push(await createGuest("same"));
+  it("still lets a guest at the limit change existing journal entries and habit logs", async () => {
+    await asGuest(async () => {
+      for (let day = (await listJournalEntries()).length; day < MAX_GUEST_ROWS; day++) {
+        await saveJournalEntry(addDays(DATE, day), { content: "x" });
+      }
+      await expect(saveJournalEntry("2030-01-01", { content: "x" })).rejects.toThrow("Guest users can add up to");
+      expect((await saveJournalEntry(addDays(DATE, 1), { content: "changed" })).content).toBe("changed");
+
+      const habitId = (await createHabit({ title: "x" })).id;
+      const db = await getDb();
+      const used = (await listHabitLogs()).length;
+      await db.insert(schema.habitLogs).values(
+        Array.from({ length: MAX_GUEST_HABIT_LOGS - used }, (_, day) => ({ tenantId: guest, habitId, date: addDays(DATE, day) })),
+      );
+      await expect(setHabitLog({ habitId, date: "2030-01-01", completed: true })).rejects.toThrow("Guest users can add");
+      expect((await setHabitLog({ habitId, date: DATE, completed: false })).completed).toBe(false);
+    });
+  });
+
+  it("holds when requests arrive together", async () => {
+    await asGuest(async () => {
+      const attempts = Array.from({ length: MAX_GUEST_ROWS + 5 }, () => createProject({ title: "x" }));
+      await Promise.allSettled(attempts);
+      expect(await listProjects()).toHaveLength(MAX_GUEST_ROWS);
+    });
+  });
+
+  it("limits guests per address, also when they arrive together", async () => {
+    const results = await Promise.allSettled(Array.from({ length: MAX_GUESTS_PER_ADDRESS + 2 }, () => createGuest("same")));
+    const ids = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    expect(ids).toHaveLength(MAX_GUESTS_PER_ADDRESS);
     await expect(createGuest("same")).rejects.toThrow(GuestLimitError);
+    for (const id of ids) await deleteGuest(id);
+  });
+
+  it("limits all guests together when the address is unknown", async () => {
+    const ids = [];
+    for (let active = 1; active < MAX_ACTIVE_GUESTS; active++) ids.push(await createGuest(null));
+    await expect(createGuest(null)).rejects.toThrow(GuestLimitError);
     for (const id of ids) await deleteGuest(id);
   });
 });

@@ -1,6 +1,7 @@
-import { and, count, eq, type SQL } from "drizzle-orm";
+import { and, eq, getTableName, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getDb, type Db } from "@/db/client";
+import { isMissingValue } from "@/db/errors";
 import { OWNER_TENANT, tenants } from "@/db/schema";
 import { MAX_GUEST_ROWS } from "@/lib/limits";
 import { getTenantId, requireOwner } from "@/lib/tenant";
@@ -44,9 +45,31 @@ export async function assertLinked(
   if (!row) throw new InvalidInputError("A linked item does not exist");
 }
 
-/** Keeps guests from filling the database. The owner has no limit. */
-export async function assertRoom({ db, tenantId, own }: Scope, table: TenantTable, max = MAX_GUEST_ROWS): Promise<void> {
-  if (tenantId === OWNER_TENANT) return;
-  const used = (await db.select({ value: count() }).from(table).where(own(table)).get())?.value ?? 0;
-  if (used >= max) throw new InvalidInputError(`Guest users can add up to ${max} of these`);
+type InsertOptions = {
+  /** The most rows of this table a guest can have. */
+  max?: number;
+  /** Finds the row that an upsert would update. Updating it needs no room. */
+  existing?: SQL;
+};
+
+/**
+ * Inserts a row for the current tenant, and keeps guests from filling the database. The owner has no limit.
+ * The limit is part of the tenant value, so it is checked inside the insert itself. A separate check
+ * would let requests that arrive together all pass it. Over the limit the value is NULL, which the column refuses.
+ */
+export async function insertOwn<T>(
+  { tenantId, own }: Scope,
+  table: TenantTable,
+  insert: (tenantId: string | SQL<string>) => Promise<T>,
+  { max = MAX_GUEST_ROWS, existing }: InsertOptions = {},
+): Promise<T> {
+  if (tenantId === OWNER_TENANT) return insert(tenantId);
+  const hasRoom = sql`(SELECT count(*) FROM ${table} WHERE ${own(table)}) < ${max}`;
+  const isUpdate = existing ? sql`EXISTS (SELECT 1 FROM ${table} WHERE ${own(table)} AND ${existing})` : sql`0`;
+  try {
+    return await insert(sql<string>`CASE WHEN ${hasRoom} OR ${isUpdate} THEN ${tenantId} END`);
+  } catch (error) {
+    if (!isMissingValue(error, `${getTableName(table)}.tenantId`)) throw error;
+    throw new InvalidInputError(`Guest users can add up to ${max} of these`);
+  }
 }

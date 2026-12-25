@@ -3,7 +3,7 @@ import { z } from "zod";
 import { habitLogs, habits } from "@/db/schema";
 import { MAX_GUEST_HABIT_LOGS } from "@/lib/limits";
 import { found } from "./errors";
-import { assertLinked, assertRoom, getScope } from "./scope";
+import { assertLinked, getScope, insertOwn } from "./scope";
 import { colorSchema, dateSchema, iconSchema, idSchema, pageOf, patchOf, titleSchema, type Paging } from "./validation";
 
 export const createHabitSchema = z.strictObject({
@@ -42,9 +42,7 @@ export async function getHabit(id: string) {
 
 export async function createHabit(input: z.infer<typeof createHabitSchema>) {
   const scope = await getScope();
-  await assertRoom(scope, habits);
-  const { db, tenantId } = scope;
-  return db.insert(habits).values({ ...input, tenantId }).returning().get();
+  return insertOwn(scope, habits, (tenantId) => scope.db.insert(habits).values({ ...input, tenantId }).returning().get());
 }
 
 export async function updateHabit(id: string, patch: z.infer<typeof updateHabitSchema>) {
@@ -73,12 +71,19 @@ export async function listHabitLogs({ from, to }: Partial<z.infer<typeof habitLo
 export async function setHabitLog(input: z.infer<typeof habitLogSchema>) {
   const scope = await getScope();
   await assertLinked(scope, habits, input.habitId);
-  await assertRoom(scope, habitLogs, MAX_GUEST_HABIT_LOGS);
-  const { db, tenantId } = scope;
-  return db
-    .insert(habitLogs)
-    .values({ ...input, tenantId })
-    .onConflictDoUpdate({ target: [habitLogs.habitId, habitLogs.date], set: { completed: input.completed } })
-    .returning()
-    .get();
+  return insertOwn(
+    scope,
+    habitLogs,
+    (tenantId) =>
+      scope.db
+        .insert(habitLogs)
+        .values({ ...input, tenantId })
+        .onConflictDoUpdate({ target: [habitLogs.habitId, habitLogs.date], set: { completed: input.completed } })
+        .returning()
+        .get(),
+    {
+      max: MAX_GUEST_HABIT_LOGS,
+      existing: and(eq(habitLogs.habitId, input.habitId), eq(habitLogs.date, input.date)),
+    },
+  );
 }
