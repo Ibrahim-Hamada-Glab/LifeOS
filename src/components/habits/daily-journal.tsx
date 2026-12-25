@@ -1,7 +1,7 @@
 "use client";
 
 import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkles, Sun, Trophy } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { apiRequest } from "@/components/dashboard/ui-utils";
 import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
@@ -67,6 +67,9 @@ export function DailyJournal({
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
   const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const originPathRef = useRef(pathname);
+  originPathRef.current = pathname;
   const { notify } = useShell();
   const dateInputId = useId();
   const focusId = useId();
@@ -102,6 +105,8 @@ export function DailyJournal({
           method: "PUT",
           body: payload,
           keepalive: opts.keepalive,
+          originPath: originPathRef.current,
+          forceRefresh: opts.forceRefresh,
         }),
       estimateBytes: (payload) => new TextEncoder().encode(JSON.stringify(payload)).length,
       onSaved: (_date, saved) => {
@@ -132,7 +137,7 @@ export function DailyJournal({
       }
     };
     const handlePageHide = () => {
-      void queueRef.current?.flushAll({ keepalive: true });
+      void queueRef.current?.flushAll({ keepalive: true, forceRefresh: true });
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
@@ -140,7 +145,7 @@ export function DailyJournal({
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("pagehide", handlePageHide);
-      void queueRef.current?.flushAll();
+      void queueRef.current?.flushAll({ forceRefresh: true });
     };
   }, []);
 

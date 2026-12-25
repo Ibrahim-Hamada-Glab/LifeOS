@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/client-api";
+import { markRouterCacheStale } from "@/lib/router-cache";
 
 export const DEFAULT_ACCENT = "#6366F1";
 
@@ -36,11 +37,17 @@ export type TagOption = {
  */
 export async function apiRequest<T>(
   path: string,
-  init: { method: string; body: unknown; keepalive?: boolean },
+  init: { method: string; body: unknown; keepalive?: boolean; originPath?: string | null; forceRefresh?: boolean },
 ): Promise<T> {
   if (!init.keepalive) {
-    return apiFetch<T>(path, { method: init.method, body: init.body });
+    return apiFetch<T>(path, {
+      method: init.method,
+      body: init.body,
+      originPath: init.originPath,
+      forceRefresh: init.forceRefresh,
+    });
   }
+  const originPath = init.originPath ?? (typeof window !== "undefined" ? window.location.pathname : null);
   const response = await fetch(path, {
     method: init.method,
     headers: { "Content-Type": "application/json" },
@@ -51,6 +58,7 @@ export async function apiRequest<T>(
     const failure = await response.json().catch(() => null);
     throw new Error(failure?.error ?? `Request failed (${response.status})`);
   }
+  markRouterCacheStale(originPath, { forceImmediate: init.forceRefresh });
   return response.json();
 }
 
@@ -59,6 +67,7 @@ export async function apiRequest<T>(
  * Returns the created tag, null if 409/duplicate, or throws on unexpected server/network errors.
  */
 export async function registerTag(name: string): Promise<TagOption | null> {
+  const originPath = typeof window !== "undefined" ? window.location.pathname : null;
   const response = await fetch("/api/tags", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -69,5 +78,6 @@ export async function registerTag(name: string): Promise<TagOption | null> {
     const failure = await response.json().catch(() => null);
     throw new Error(failure?.error ?? `Could not register tag (${response.status})`);
   }
+  markRouterCacheStale(originPath);
   return response.json();
 }

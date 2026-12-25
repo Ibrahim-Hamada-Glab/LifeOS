@@ -23,20 +23,18 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
   const initialTab = params.tab === "journal" ? "journal" : "habits";
   const initialDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : today;
 
-  const [habits, logs] = await Promise.all([listHabits(), listHabitLogs()]);
-
-  // Load the active date's full entry + a SQL-bounded 90-day window of previews for the sidebar
-  let initialActiveJournal: JournalEntryItem | null = null;
-  try {
-    initialActiveJournal = await getJournalEntry(initialDate);
-  } catch (error) {
-    if (!(error instanceof NotFoundError)) throw error;
-  }
-
-  const initialRecentJournals: JournalSummaryItem[] = (await listJournalEntries({
-    from: addDays(today, -RECENT_JOURNAL_DAYS),
-    to: today,
-  }))
+  // Load the active date's full entry + a SQL-bounded 90-day window of previews in one parallel batch
+  const activeJournalPromise: Promise<JournalEntryItem | null> = getJournalEntry(initialDate).catch((error) => {
+    if (error instanceof NotFoundError) return null;
+    throw error;
+  });
+  const [habits, logs, initialActiveJournal, recentJournalEntries] = await Promise.all([
+    listHabits(),
+    listHabitLogs(),
+    activeJournalPromise,
+    listJournalEntries({ from: addDays(today, -RECENT_JOURNAL_DAYS), to: today }),
+  ]);
+  const initialRecentJournals: JournalSummaryItem[] = recentJournalEntries
     .slice(0, RECENT_JOURNAL_LIMIT)
     .map((entry) => ({
       id: entry.id,

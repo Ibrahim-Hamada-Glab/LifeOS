@@ -1,15 +1,46 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Modal } from "@/components/modal";
+import {
+  consumeRouterCacheStale,
+  onImmediateRouterRefresh,
+  setActivePathname,
+} from "@/lib/router-cache";
 import { ChatPanel } from "./chat-panel";
 import { CommandPalette } from "./command-palette";
 import { QuickAddDialog } from "./quick-add-dialog";
+import { RouteLoadingRegion } from "./route-loading";
 import { useShell } from "./shell-context";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { SidebarContent } from "./sidebar";
 import { TopBar } from "./top-bar";
+
+function RouterCacheSync() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const prevPathnameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setActivePathname(pathname);
+    const prev = prevPathnameRef.current;
+    prevPathnameRef.current = pathname;
+    if (prev !== null && prev !== pathname && consumeRouterCacheStale()) {
+      router.refresh();
+    }
+  }, [pathname, router]);
+
+  useEffect(() => {
+    const unsubscribe = onImmediateRouterRefresh(() => router.refresh());
+    return () => {
+      unsubscribe();
+      setActivePathname(null);
+    };
+  }, [router]);
+
+  return null;
+}
 
 function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
   const { overlay, closeOverlay } = useShell();
@@ -43,6 +74,8 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
   if (usePathname() === "/login") return children;
   return (
     <div className="flex h-dvh">
+      <RouterCacheSync />
+      <RouteLoadingRegion />
       <aside
         className={`hidden shrink-0 flex-col border-e border-line bg-surface transition-[width] duration-200 md:flex ${
           settings.sidebarCollapsed ? "w-16" : "w-60"

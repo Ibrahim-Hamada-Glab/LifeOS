@@ -7,7 +7,15 @@ import { addDays, todayLocal } from "@/lib/date";
 import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
 import { createHabit, deleteHabit, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, saveJournalEntry } from "@/services/journal";
-import { createPage, deletePage, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
+import {
+  createPage,
+  deletePage,
+  getDefaultPage,
+  getPage,
+  listPages,
+  updatePage,
+  updatePageSchema,
+} from "@/services/pages";
 import { createProject, deleteProject, listProjects } from "@/services/projects";
 import { search } from "@/services/search";
 import { getSettings, updateSettings } from "@/services/settings";
@@ -55,6 +63,13 @@ describe("pages", () => {
     expect(updatePageSchema.safeParse({}).success).toBe(false);
     const page = await createPage({ title: "Keep", content: "text", tags: ["a"] });
     expect(await updatePage(page.id, updatePageSchema.parse({ title: "New" }))).toMatchObject({ content: "text", tags: ["a"] });
+  });
+
+  it("selects the default page and the first page with a tag", async () => {
+    const tagged = await createPage({ title: "Tagged default", tags: ["focus"] });
+    expect((await getDefaultPage("focus"))?.id).toBe(tagged.id);
+    expect(await getDefaultPage("missing-tag")).toBeNull();
+    expect((await getDefaultPage(null))?.id).toBe((await listPages())[0].id);
   });
 });
 

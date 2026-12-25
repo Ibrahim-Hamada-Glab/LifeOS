@@ -4,7 +4,7 @@ import path from "node:path";
 import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { applyMigrations } from "@/db/client";
+import { applyMigrations, shouldInitializeAtRuntime } from "@/db/client";
 import * as schema from "@/db/schema";
 
 let folder: string;
@@ -74,4 +74,11 @@ it("reports broken links once, after the migration that caused them, and still o
 
   await applyMigrations(db, folder);
   expect(warn).toHaveBeenCalledTimes(1);
+});
+
+it("initializes local databases at runtime but skips remote ones on Vercel unless opted in", () => {
+  expect(shouldInitializeAtRuntime("file", {})).toBe(true);
+  expect(shouldInitializeAtRuntime("https", {})).toBe(true);
+  expect(shouldInitializeAtRuntime("https", { VERCEL: "1" })).toBe(false);
+  expect(shouldInitializeAtRuntime("https", { VERCEL: "1", LIFEOS_MIGRATE_ON_START: "1" })).toBe(true);
 });

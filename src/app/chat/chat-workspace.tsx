@@ -96,6 +96,19 @@ export function ChatWorkspace({
 
   const { sessions, totalCount: totalSessionsCount, loadedOffset } = listState;
 
+  // Keep local state in sync when router.refresh() delivers fresh server props.
+  useEffect(() => {
+    setListState({
+      sessions: initialSessions,
+      totalCount: initialTotalCount,
+      loadedOffset: initialLoadedOffset,
+      pinnedSessionId: initialPinnedSessionId,
+    });
+  }, [initialSessions, initialTotalCount, initialLoadedOffset, initialPinnedSessionId]);
+  useEffect(() => {
+    setActiveSessionId(initialSessionId);
+  }, [initialSessionId]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);

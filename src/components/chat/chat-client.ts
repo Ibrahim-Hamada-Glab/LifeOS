@@ -313,12 +313,8 @@ export function renameChatSession(id: string, title: string): Promise<ChatSessio
   });
 }
 
-export async function deleteChatSession(id: string): Promise<void> {
-  const response = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!response.ok && response.status !== 204) {
-    const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Could not delete chat (${response.status})`);
-  }
+export function deleteChatSession(id: string): Promise<void> {
+  return apiFetch<void>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function fetchAiSettings(): Promise<PublicAiSettings> {

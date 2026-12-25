@@ -220,8 +220,7 @@ export function TasksWorkspace({
   }
 
   async function handleDeleteTask(id: string) {
-    const res = await fetch(`/api/tasks/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error("Could not delete task");
+    await apiFetch<void>(`/api/tasks/${id}`, { method: "DELETE" });
     setTasks((prev) => prev.filter((t) => t.id !== id));
     notify("Task deleted");
   }

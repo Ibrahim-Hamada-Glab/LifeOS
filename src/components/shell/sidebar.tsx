@@ -1,7 +1,7 @@
 "use client";
 
 import { LogOut } from "lucide-react";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { LifeOSLogo } from "@/components/logo";
 import { APP_NAME } from "@/lib/brand";
@@ -18,6 +18,12 @@ async function logOut(onError: (message: string) => void) {
   }
   // A full page load, so no data stays in memory.
   window.location.assign("/login");
+}
+
+function NavLinkPending({ collapsed }: { collapsed: boolean }) {
+  const { pending } = useLinkStatus();
+  if (!pending || collapsed) return null;
+  return <progress aria-label="Loading" className="loading-spinner ms-auto shrink-0" />;
 }
 
 /** Brand header and navigation, shared by the desktop sidebar and the mobile drawer. */
@@ -56,6 +62,7 @@ export function SidebarContent({
             >
               <Icon className="size-5 shrink-0" aria-hidden="true" />
               <span className={labelClass}>{label}</span>
+              <NavLinkPending collapsed={collapsed} />
             </Link>
           );
         })}

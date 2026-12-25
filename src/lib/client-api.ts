@@ -1,4 +1,5 @@
 import { MAX_LIST_LIMIT } from "./limits";
+import { markRouterCacheStale } from "./router-cache";
 
 /** The server answered with an error. Its message is safe to show. */
 export class ApiError extends Error {
@@ -10,19 +11,38 @@ export class ApiError extends Error {
   }
 }
 
+export type ApiFetchInit = {
+  method: string;
+  body?: unknown;
+  originPath?: string | null;
+  forceRefresh?: boolean;
+};
+
 /** Calls the LifeOS API and returns its JSON, or undefined for an empty 204 response. */
-export async function apiFetch<T>(path: string, init?: { method: string; body?: unknown }): Promise<T> {
+export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T> {
+  const method = init?.method.toUpperCase();
+  const isMutation = Boolean(
+    method && method !== "GET" && method !== "HEAD" && !path.startsWith("/api/auth/"),
+  );
+  const originPath = isMutation
+    ? (init?.originPath ?? (typeof window !== "undefined" ? window.location.pathname : null))
+    : null;
+  const hasBody = init !== undefined && init.body !== undefined;
+
   const response = await fetch(
     path,
     init && {
       method: init.method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(init.body),
+      headers: hasBody ? { "Content-Type": "application/json" } : undefined,
+      body: hasBody ? JSON.stringify(init.body) : undefined,
     },
   );
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
     throw new ApiError(failure?.error ?? `Request failed (${response.status})`, response.status);
+  }
+  if (isMutation) {
+    markRouterCacheStale(originPath, { forceImmediate: init?.forceRefresh });
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }

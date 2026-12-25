@@ -291,6 +291,23 @@ describe("Per-key AutosaveQueue", () => {
     expect(seenKeepalive).toEqual([true, false]);
   });
 
+  it("forwards forceRefresh on teardown flushes", async () => {
+    const seen: Array<{ keepalive: boolean; forceRefresh?: boolean }> = [];
+    const queue = new AutosaveQueue<string, string>({
+      delayMs: 500,
+      merge: (_a, b) => b,
+      estimateBytes: (p) => p.length,
+      send: (_key, payload, opts) => {
+        seen.push(opts);
+        return Promise.resolve(payload);
+      },
+    });
+
+    queue.schedule("k", "draft");
+    expect(await queue.flushAll({ forceRefresh: true })).toBe(true);
+    expect(seen).toEqual([{ keepalive: false, forceRefresh: true }]);
+  });
+
   it("waits for follow-up edits made during an in-flight save before flush() resolves", async () => {
     let resolveP0!: (v: string) => void;
     let rejectP1!: (e: Error) => void;

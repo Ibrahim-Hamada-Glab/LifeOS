@@ -4,11 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H localhost",
-    "build": "next build",
+    "build": "tsx scripts/migrate.ts --remote-only && next build",
     "start": "next start -H localhost",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/migrate.ts",
     "mcp": "tsx mcp/server.ts",
     "build:mcp": "esbuild mcp/server.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=mcp/server.mjs"
   },

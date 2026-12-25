@@ -13,10 +13,20 @@ type KeySlot<P> = {
   dispatchSeq: number;
 };
 
+export type AutosaveSendOptions = {
+  keepalive: boolean;
+  forceRefresh?: boolean;
+};
+
+export type AutosaveFlushOptions = {
+  keepalive?: boolean;
+  forceRefresh?: boolean;
+};
+
 export type AutosaveQueueOptions<P, R> = {
   delayMs: number;
   merge: (earlier: P, later: P) => P;
-  send: (key: string, payload: P, options: { keepalive: boolean }) => Promise<R>;
+  send: (key: string, payload: P, options: AutosaveSendOptions) => Promise<R>;
   estimateBytes: (payload: P) => number;
   onSaved?: (key: string, result: R, payload: P) => void;
   onError?: (key: string, error: unknown, payload: P) => void;
@@ -112,7 +122,13 @@ export class AutosaveQueue<P, R> {
     this.setStatus(key, slot, "saved");
   }
 
-  private dispatchPayload(key: string, slot: KeySlot<P>, payload: P, requestKeepalive: boolean): Promise<boolean> {
+  private dispatchPayload(
+    key: string,
+    slot: KeySlot<P>,
+    payload: P,
+    requestKeepalive: boolean,
+    forceRefresh = false,
+  ): Promise<boolean> {
     const useKeepalive = requestKeepalive && this.opts.estimateBytes(payload) <= MAX_KEEPALIVE_BYTES;
 
     slot.inFlightPayload = payload;
@@ -124,7 +140,7 @@ export class AutosaveQueue<P, R> {
 
     const run = (async (): Promise<boolean> => {
       try {
-        const result = await this.opts.send(key, payload, { keepalive: useKeepalive });
+        const result = await this.opts.send(key, payload, { keepalive: useKeepalive, forceRefresh });
         if (slot.generation !== gen || slot.dispatchSeq !== seq) return true;
         this.opts.onSaved?.(key, result, payload);
         slot.inFlightPayload = null;
@@ -165,7 +181,7 @@ export class AutosaveQueue<P, R> {
    *   in-flight fields) OR re-sends an in-flight non-keepalive payload with `keepalive: true` so
    *   teardown cannot cancel an uncompleted normal fetch.
    */
-  async flush(key: string, options?: { keepalive?: boolean }): Promise<boolean> {
+  async flush(key: string, options?: AutosaveFlushOptions): Promise<boolean> {
     const slot = this.slots.get(key);
     if (!slot) return true;
 
@@ -179,10 +195,10 @@ export class AutosaveQueue<P, R> {
         const combined =
           slot.inFlightPayload !== null ? this.opts.merge(slot.inFlightPayload, slot.pending) : slot.pending;
         slot.pending = null;
-        return this.dispatchPayload(key, slot, combined, true);
+        return this.dispatchPayload(key, slot, combined, true, Boolean(options?.forceRefresh));
       }
       if (slot.inFlightPayload !== null && !slot.inFlightKeepalive) {
-        return this.dispatchPayload(key, slot, slot.inFlightPayload, true);
+        return this.dispatchPayload(key, slot, slot.inFlightPayload, true, Boolean(options?.forceRefresh));
       }
     }
 
@@ -195,7 +211,13 @@ export class AutosaveQueue<P, R> {
       if (slot.pending !== null) {
         const payload = slot.pending;
         slot.pending = null;
-        const ok = await this.dispatchPayload(key, slot, payload, Boolean(options?.keepalive));
+        const ok = await this.dispatchPayload(
+          key,
+          slot,
+          payload,
+          Boolean(options?.keepalive),
+          Boolean(options?.forceRefresh),
+        );
         if (!ok) return false;
         continue;
       }
@@ -204,7 +226,7 @@ export class AutosaveQueue<P, R> {
   }
 
   /** Flushes every key that currently has a pending payload or active request. */
-  async flushAll(options?: { keepalive?: boolean }): Promise<boolean> {
+  async flushAll(options?: AutosaveFlushOptions): Promise<boolean> {
     const keys: string[] = [];
     for (const [key, slot] of this.slots) {
       if (slot.timer) {
