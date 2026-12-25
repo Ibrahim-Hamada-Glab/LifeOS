@@ -10,6 +10,7 @@ import {
   FilePlus,
   FileText,
   FolderKanban,
+  Inbox,
   ListPlus,
   Pin,
   Plus,
@@ -379,6 +380,14 @@ export function DashboardClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openOverlay("inbox")}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
+            >
+              <Inbox className="size-4" aria-hidden="true" />
+              <span>{t("actions.quickCapture")}</span>
+            </button>
             <button
               type="button"
               onClick={() => openOverlay("note")}

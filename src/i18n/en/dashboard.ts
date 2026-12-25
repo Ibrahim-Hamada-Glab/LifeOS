@@ -21,6 +21,7 @@ export default {
     daysAgo_other: "{{count}}d ago",
   },
   actions: {
+    quickCapture: "Quick Capture",
     newNote: "New Note",
     quickTask: "Quick Task",
     openJournal: "Open Today's Journal",

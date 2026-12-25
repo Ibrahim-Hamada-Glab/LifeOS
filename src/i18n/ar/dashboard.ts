@@ -45,6 +45,7 @@ export default {
     daysAgo_other: "منذ {{count}} يوم",
   },
   actions: {
+    quickCapture: "التقاط سريع",
     newNote: "ملاحظة جديدة",
     quickTask: "مهمة سريعة",
     openJournal: "فتح يوميات اليوم",
