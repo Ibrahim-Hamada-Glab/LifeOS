@@ -34,8 +34,10 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
   });
 
   async function saveCapture() {
-    const combined = speech.interimText ? `${content} ${speech.interimText}`.trim() : content.trim();
+    const hasInterim = Boolean(speech.interimText.trim());
+    const combined = hasInterim ? `${content} ${speech.interimText}`.trim() : content.trim();
     if (!combined || saving) return;
+    const effectiveSource: "text" | "voice" = hasInterim ? "voice" : source;
     if (speech.listening) speech.stop();
 
     setSaving(true);
@@ -43,7 +45,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
     try {
       await apiFetch("/api/inbox", {
         method: "POST",
-        body: { content: combined.slice(0, MAX_INBOX_CONTENT), source },
+        body: { content: combined.slice(0, MAX_INBOX_CONTENT), source: effectiveSource },
         forceRefresh: true,
       });
       adjustInboxCount(1);
@@ -108,7 +110,11 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
             dir="auto"
             maxLength={MAX_INBOX_CONTENT}
             value={content}
-            onChange={(event) => setContent(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setContent(next);
+              if (!next.trim() && !speech.listening) setSource("text");
+            }}
             onKeyDown={handleKeyDown}
             placeholder={t("quickCapture.placeholder")}
             className="w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent"

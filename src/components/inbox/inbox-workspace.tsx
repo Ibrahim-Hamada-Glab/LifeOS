@@ -15,7 +15,7 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
-import { MAX_INBOX_CONTENT } from "@/lib/limits";
+import { DEFAULT_LIST_LIMIT, MAX_INBOX_CONTENT } from "@/lib/limits";
 import { useSpeechCapture } from "./use-speech-capture";
 
 export type InboxItemView = {
@@ -28,13 +28,23 @@ export type InboxItemView = {
 
 type InboxTab = "unprocessed" | "processed" | "all";
 
-export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[] }) {
+export function InboxWorkspace({
+  initialItems,
+  initialHasMoreProcessed = false,
+  processedPageSize = DEFAULT_LIST_LIMIT,
+}: {
+  initialItems: InboxItemView[];
+  initialHasMoreProcessed?: boolean;
+  processedPageSize?: number;
+}) {
   const { t } = useTranslation(["inbox", "common"]);
   const fmt = useFormat();
   const { notify, setInboxCount } = useShell();
   const inputId = useId();
 
   const [items, setItems] = useState<InboxItemView[]>(initialItems);
+  const [hasMoreProcessed, setHasMoreProcessed] = useState(initialHasMoreProcessed);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [tab, setTab] = useState<InboxTab>("unprocessed");
   const [draft, setDraft] = useState("");
   const [draftSource, setDraftSource] = useState<"text" | "voice">("text");
@@ -42,6 +52,7 @@ export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[]
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => setItems(initialItems), [initialItems]);
+  useEffect(() => setHasMoreProcessed(initialHasMoreProcessed), [initialHasMoreProcessed]);
 
   const unprocessedCount = useMemo(() => items.filter((item) => !item.processed).length, [items]);
   const processedCount = items.length - unprocessedCount;
@@ -67,14 +78,16 @@ export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[]
   }, [items, tab]);
 
   async function submitCapture() {
-    const combined = speech.interimText ? `${draft} ${speech.interimText}`.trim() : draft.trim();
+    const hasInterim = Boolean(speech.interimText.trim());
+    const combined = hasInterim ? `${draft} ${speech.interimText}`.trim() : draft.trim();
     if (!combined || creating) return;
+    const effectiveSource: "text" | "voice" = hasInterim ? "voice" : draftSource;
     if (speech.listening) speech.stop();
     setCreating(true);
     try {
       const created = await apiFetch<InboxItemView>("/api/inbox", {
         method: "POST",
-        body: { content: combined.slice(0, MAX_INBOX_CONTENT), source: draftSource },
+        body: { content: combined.slice(0, MAX_INBOX_CONTENT), source: effectiveSource },
       });
       setItems((prev) => [created, ...prev]);
       setDraft("");
@@ -84,6 +97,32 @@ export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[]
       notify(errorText(t, cause, t("quickCapture.saveError")));
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleLoadMoreProcessed() {
+    if (loadingMore || !hasMoreProcessed) return;
+    setLoadingMore(true);
+    try {
+      const next = await apiFetch<InboxItemView[]>(
+        `/api/inbox?${new URLSearchParams({
+          processed: "true",
+          limit: String(processedPageSize + 1),
+          offset: String(processedCount),
+        })}`,
+      );
+      const hasMore = next.length > processedPageSize;
+      const page = hasMore ? next.slice(0, processedPageSize) : next;
+      setHasMoreProcessed(hasMore);
+      setItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const additions = page.filter((item) => !seen.has(item.id));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    } catch (cause) {
+      notify(errorText(t, cause, t("notices.loadMoreError")));
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -183,7 +222,11 @@ export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[]
           dir="auto"
           maxLength={MAX_INBOX_CONTENT}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setDraft(next);
+            if (!next.trim() && !speech.listening) setDraftSource("text");
+          }}
           onKeyDown={handleDraftKeyDown}
           placeholder={t("quickCapture.placeholder")}
           className="w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm text-fg outline-none placeholder:text-muted focus:border-accent"
@@ -339,6 +382,18 @@ export function InboxWorkspace({ initialItems }: { initialItems: InboxItemView[]
               );
             })}
           </ul>
+        )}
+        {hasMoreProcessed && tab !== "unprocessed" && (
+          <div className="border-t border-line p-3 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void handleLoadMoreProcessed()}
+              className="h-9 rounded-lg border border-line bg-bg px-4 text-xs font-medium text-muted hover:border-accent hover:text-fg disabled:opacity-50"
+            >
+              {loadingMore ? t("common:labels.loading") : t("actions.loadMore")}
+            </button>
+          </div>
         )}
       </section>
     </div>

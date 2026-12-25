@@ -4,6 +4,7 @@ import { LogOut } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { clearStoredFocusSession } from "@/components/focus/focus-context";
 import { LifeOSLogo } from "@/components/logo";
 import { APP_NAME } from "@/lib/brand";
 import { ApiError, apiFetch } from "@/lib/client-api";
@@ -17,7 +18,8 @@ async function logOut(onError: (message: string) => void, errorMessage: string) 
     // An expired session is already logged out.
     if (!(error instanceof ApiError && error.status === 401)) return onError(errorMessage);
   }
-  // A full page load, so no data stays in memory.
+  // Clear client-side session cache and do a full page load, so no data stays in memory.
+  clearStoredFocusSession();
   window.location.assign("/login");
 }
 

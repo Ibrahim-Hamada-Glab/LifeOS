@@ -4,8 +4,10 @@ import { isMissingValue } from "@/db/errors";
 import { sampleContent } from "@/db/sample";
 import {
   OWNER_TENANT,
+  focusSessions,
   habitLogs,
   habits,
+  inboxItems,
   journalEntries,
   pages,
   projects,
@@ -19,7 +21,7 @@ import { GuestEndedError, GuestLimitError } from "./errors";
 import { isActiveGuest, isEndedGuest } from "./guest-lifetime";
 
 /** Children come before the tables they link to. */
-const GUEST_TABLES = [habitLogs, habits, tasks, pages, projects, tags, journalEntries, settings];
+const GUEST_TABLES = [habitLogs, habits, focusSessions, inboxItems, tasks, pages, projects, tags, journalEntries, settings];
 
 /** Deletes guests with all their rows. Rows are deleted by name, so this does not depend on foreign keys being on. */
 async function deleteGuests(which: SQL | undefined): Promise<void> {

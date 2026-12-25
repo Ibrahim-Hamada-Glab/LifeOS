@@ -15,30 +15,19 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { apiFetch } from "@/lib/client-api";
 import { playFocusChime } from "./chime";
+import {
+  computeFocusDurationMinutes,
+  FOCUS_PRESETS,
+  FOCUS_SESSION_STORAGE_KEY,
+  hydrateStoredFocusSession,
+  serializeFocusSession,
+  type ActiveFocusSession,
+  type FocusMode,
+  type FocusPreset,
+} from "./focus-state";
 import { formatFocusDuration } from "./format-duration";
 
-export type FocusPreset = "focus" | "short_break" | "long_break" | "quick_1m";
-export type FocusMode = "focus" | "break";
-
-export const FOCUS_PRESETS: Record<FocusPreset, { minutes: number; mode: FocusMode }> = {
-  focus: { minutes: 25, mode: "focus" },
-  short_break: { minutes: 5, mode: "break" },
-  long_break: { minutes: 15, mode: "break" },
-  quick_1m: { minutes: 1, mode: "focus" },
-};
-
-export type ActiveFocusSession = {
-  taskId: string | null;
-  taskTitle: string | null;
-  preset: FocusPreset;
-  mode: FocusMode;
-  totalSeconds: number;
-  remainingSeconds: number;
-  running: boolean;
-  startedAt: string | null;
-  /** Wall-clock epoch ms when the current running countdown reaches 0. */
-  endsAtMs: number | null;
-};
+export { FOCUS_PRESETS, type ActiveFocusSession, type FocusMode, type FocusPreset };
 
 export type CompletedFocusEvent = {
   taskId: string | null;
@@ -61,6 +50,7 @@ type FocusTimerContextValue = {
   session: ActiveFocusSession | null;
   saving: boolean;
   todayFocusMinutes: number;
+  syncTodayFocusMinutes: (minutes: number) => void;
   lastCompletedFocus: CompletedFocusEvent | null;
   soundEnabled: boolean;
   setSoundEnabled: (enabled: boolean) => void;
@@ -80,11 +70,16 @@ const FocusTimerContext = createContext<FocusTimerContextValue | null>(null);
 
 const SOUND_STORAGE_KEY = "lifeos.focus.sound";
 const NOTIFY_STORAGE_KEY = "lifeos.focus.notifications";
-const SESSION_STORAGE_KEY = "lifeos.focus.active";
 const TICK_MS = 250;
 
-function isValidPreset(value: unknown): value is FocusPreset {
-  return typeof value === "string" && value in FOCUS_PRESETS;
+/** Clears any cached focus timer from sessionStorage (called on logout). */
+export function clearStoredFocusSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export function useFocusTimer(): FocusTimerContextValue {
@@ -95,9 +90,12 @@ export function useFocusTimer(): FocusTimerContextValue {
 
 export function FocusProvider({
   initialTodayFocusMinutes,
+  storageScope,
   children,
 }: {
   initialTodayFocusMinutes: number;
+  /** Tenant scope key for sessionStorage isolation, or null when unauthenticated (e.g., /login). */
+  storageScope: string | null;
   children: ReactNode;
 }) {
   const { t } = useTranslation(["focus", "common"]);
@@ -115,70 +113,24 @@ export function FocusProvider({
 
   const sessionRef = useRef<ActiveFocusSession | null>(null);
   sessionRef.current = session;
+  const storageScopeRef = useRef<string | null>(storageScope);
+  storageScopeRef.current = storageScope;
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
   const notifyPrefRef = useRef(notificationsEnabled);
   notifyPrefRef.current = notificationsEnabled;
-  const completingRef = useRef(false);
+  const completingInstanceRef = useRef<number | null>(null);
+  const instanceIdRef = useRef(0);
   const seqRef = useRef(0);
-  const hydratedRef = useRef(false);
+  const hydratedScopeRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     setTodayFocusMinutes(initialTodayFocusMinutes);
   }, [initialTodayFocusMinutes]);
 
-  // Hydrate browser-only preferences and any in-progress timer snapshot after mount.
-  useEffect(() => {
-    hydratedRef.current = true;
-    try {
-      const savedSound = localStorage.getItem(SOUND_STORAGE_KEY);
-      if (savedSound === "false") setSoundEnabledState(false);
-
-      const supported = typeof Notification !== "undefined";
-      setNotificationsSupported(supported);
-      const savedNotify = localStorage.getItem(NOTIFY_STORAGE_KEY);
-      if (supported && savedNotify === "true" && Notification.permission === "granted") {
-        setNotificationsEnabled(true);
-      }
-
-      const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<ActiveFocusSession>;
-        if (isValidPreset(parsed.preset) && typeof parsed.totalSeconds === "number" && parsed.totalSeconds > 0) {
-          const presetInfo = FOCUS_PRESETS[parsed.preset];
-          const running = Boolean(parsed.running && typeof parsed.endsAtMs === "number");
-          const remainingSeconds =
-            running && typeof parsed.endsAtMs === "number"
-              ? Math.max(0, Math.ceil((parsed.endsAtMs - Date.now()) / 1000))
-              : Math.max(0, Math.min(parsed.totalSeconds, Number(parsed.remainingSeconds ?? parsed.totalSeconds)));
-          setSession({
-            taskId: typeof parsed.taskId === "string" ? parsed.taskId : null,
-            taskTitle: typeof parsed.taskTitle === "string" ? parsed.taskTitle : null,
-            preset: parsed.preset,
-            mode: presetInfo.mode,
-            totalSeconds: parsed.totalSeconds,
-            remainingSeconds,
-            running: running && remainingSeconds > 0,
-            startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : null,
-            endsAtMs: running && remainingSeconds > 0 ? (parsed.endsAtMs ?? null) : null,
-          });
-        }
-      }
-    } catch {
-      // Ignore storage access errors in restricted browsing contexts.
-    }
+  const syncTodayFocusMinutes = useCallback((minutes: number) => {
+    setTodayFocusMinutes(Math.max(0, Math.round(minutes)));
   }, []);
-
-  // Persist active session to sessionStorage so soft reloads keep the timer.
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    try {
-      if (session) sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-      else sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    } catch {
-      // Non-fatal
-    }
-  }, [session]);
 
   const setSoundEnabled = useCallback((enabled: boolean) => {
     setSoundEnabledState(enabled);
@@ -219,10 +171,12 @@ export function FocusProvider({
   }, [notificationsEnabled, notify]);
 
   const completeSession = useCallback(
-    async (early: boolean) => {
-      const current = sessionRef.current;
-      if (!current || completingRef.current) return;
-      completingRef.current = true;
+    async (early: boolean, overrideSession?: ActiveFocusSession) => {
+      if (!storageScopeRef.current) return;
+      const current = overrideSession ?? sessionRef.current;
+      if (!current || completingInstanceRef.current === current.instanceId) return;
+      const completingId = current.instanceId;
+      completingInstanceRef.current = completingId;
       setSaving(true);
 
       const now = Date.now();
@@ -230,8 +184,7 @@ export function FocusProvider({
         current.running && current.endsAtMs
           ? Math.max(0, Math.ceil((current.endsAtMs - now) / 1000))
           : current.remainingSeconds;
-      const elapsedSeconds = early ? Math.max(0, current.totalSeconds - remaining) : current.totalSeconds;
-      const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+      const durationMinutes = computeFocusDurationMinutes(current.totalSeconds, remaining, early);
       const completedAt = new Date(now).toISOString();
       const startedAt = current.startedAt ?? new Date(now - durationMinutes * 60_000).toISOString();
 
@@ -288,47 +241,117 @@ export function FocusProvider({
             : tRef.current("focus:notices.breakDone"),
         );
 
-        // Prepare the next complementary preset paused so the user can start it with one click.
-        const nextPreset: FocusPreset = current.mode === "focus" ? "short_break" : "focus";
-        const nextConfig = FOCUS_PRESETS[nextPreset];
-        setSession({
-          taskId: current.taskId,
-          taskTitle: current.taskTitle,
-          preset: nextPreset,
-          mode: nextConfig.mode,
-          totalSeconds: nextConfig.minutes * 60,
-          remainingSeconds: nextConfig.minutes * 60,
-          running: false,
-          startedAt: null,
-          endsAtMs: null,
-        });
+        // Only update the visible timer if the user did not dismiss or switch tasks while saving.
+        if (sessionRef.current?.instanceId === completingId) {
+          const nextPreset: FocusPreset = current.mode === "focus" ? "short_break" : "focus";
+          const nextConfig = FOCUS_PRESETS[nextPreset];
+          instanceIdRef.current += 1;
+          setSession({
+            instanceId: instanceIdRef.current,
+            taskId: current.taskId,
+            taskTitle: current.taskTitle,
+            preset: nextPreset,
+            mode: nextConfig.mode,
+            totalSeconds: nextConfig.minutes * 60,
+            remainingSeconds: nextConfig.minutes * 60,
+            running: false,
+            startedAt: null,
+            endsAtMs: null,
+          });
+        }
       } catch (cause) {
-        // Keep the timer paused so the user can retry saving without losing elapsed progress.
-        setSession((prev) =>
-          prev ? { ...prev, running: false, remainingSeconds: remaining, endsAtMs: null } : null,
-        );
+        if (sessionRef.current?.instanceId === completingId) {
+          setSession((prev) =>
+            prev && prev.instanceId === completingId
+              ? { ...prev, running: false, remainingSeconds: remaining, endsAtMs: null }
+              : prev,
+          );
+        }
         notify(errorText(tRef.current, cause, tRef.current("focus:notices.saveError")));
       } finally {
-        completingRef.current = false;
-        setSaving(false);
+        if (completingInstanceRef.current === completingId) {
+          completingInstanceRef.current = null;
+          setSaving(false);
+        }
       }
     },
     [notify],
   );
 
+  // Hydrate browser-only preferences once after mount.
+  useEffect(() => {
+    try {
+      const savedSound = localStorage.getItem(SOUND_STORAGE_KEY);
+      if (savedSound === "false") setSoundEnabledState(false);
+
+      const supported = typeof Notification !== "undefined";
+      setNotificationsSupported(supported);
+      const savedNotify = localStorage.getItem(NOTIFY_STORAGE_KEY);
+      if (supported && savedNotify === "true" && Notification.permission === "granted") {
+        setNotificationsEnabled(true);
+      }
+    } catch {
+      // Ignore storage access errors in restricted browsing contexts.
+    }
+  }, []);
+
+  // Hydrate tenant-scoped active timer snapshot (never on /login or across tenants).
+  useEffect(() => {
+    hydratedScopeRef.current = storageScope;
+    if (!storageScope) {
+      setSession(null);
+      return;
+    }
+
+    try {
+      const raw = sessionStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
+      instanceIdRef.current += 1;
+      const hydrated = hydrateStoredFocusSession(raw, storageScope, Date.now(), instanceIdRef.current);
+      if (hydrated.invalidOrMismatched) {
+        sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+        setSession(null);
+        return;
+      }
+      setSession(hydrated.session);
+      if (hydrated.expiredOnLoad && hydrated.session) {
+        sessionRef.current = hydrated.session;
+        void completeSession(false, hydrated.session);
+      }
+    } catch {
+      setSession(null);
+    }
+  }, [storageScope, completeSession]);
+
+  // Persist active session scoped to the active tenant so soft reloads keep the timer safely.
+  useEffect(() => {
+    if (hydratedScopeRef.current !== storageScope || !storageScope) return;
+    try {
+      if (session) sessionStorage.setItem(FOCUS_SESSION_STORAGE_KEY, serializeFocusSession(storageScope, session));
+      else sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+    } catch {
+      // Non-fatal
+    }
+  }, [session, storageScope]);
+
   // Wall-clock tick + visibility sync prevents setInterval throttling drift in background tabs.
   useEffect(() => {
-    if (!session?.running || !session.endsAtMs) return;
+    if (!storageScope || !session?.running || !session.endsAtMs) return;
 
     const syncRemaining = () => {
       const current = sessionRef.current;
       if (!current?.running || !current.endsAtMs) return;
       const nextRemaining = Math.max(0, Math.ceil((current.endsAtMs - Date.now()) / 1000));
       if (nextRemaining <= 0) {
-        setSession((prev) => (prev ? { ...prev, remainingSeconds: 0, running: false, endsAtMs: null } : null));
-        void completeSession(false);
+        setSession((prev) =>
+          prev && prev.instanceId === current.instanceId
+            ? { ...prev, remainingSeconds: 0, running: false, endsAtMs: null }
+            : prev,
+        );
+        void completeSession(false, { ...current, remainingSeconds: 0, running: false, endsAtMs: null });
       } else if (nextRemaining !== current.remainingSeconds) {
-        setSession((prev) => (prev ? { ...prev, remainingSeconds: nextRemaining } : null));
+        setSession((prev) =>
+          prev && prev.instanceId === current.instanceId ? { ...prev, remainingSeconds: nextRemaining } : prev,
+        );
       }
     };
 
@@ -343,13 +366,16 @@ export function FocusProvider({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [session?.running, session?.endsAtMs, completeSession]);
+  }, [storageScope, session?.running, session?.endsAtMs, completeSession]);
 
   const startForTask = useCallback((task: { id: string; title: string }, preset: FocusPreset = "focus") => {
+    if (!storageScopeRef.current) return;
     const config = FOCUS_PRESETS[preset];
     const totalSeconds = config.minutes * 60;
     const now = Date.now();
+    instanceIdRef.current += 1;
     setSession({
+      instanceId: instanceIdRef.current,
       taskId: task.id,
       taskTitle: task.title,
       preset,
@@ -363,10 +389,13 @@ export function FocusProvider({
   }, []);
 
   const startPreset = useCallback((preset: FocusPreset) => {
+    if (!storageScopeRef.current) return;
     const config = FOCUS_PRESETS[preset];
     const totalSeconds = config.minutes * 60;
     const now = Date.now();
+    instanceIdRef.current += 1;
     setSession((prev) => ({
+      instanceId: instanceIdRef.current,
       taskId: prev?.taskId ?? null,
       taskTitle: prev?.taskTitle ?? null,
       preset,
@@ -428,6 +457,7 @@ export function FocusProvider({
       session,
       saving,
       todayFocusMinutes,
+      syncTodayFocusMinutes,
       lastCompletedFocus,
       soundEnabled,
       setSoundEnabled,
@@ -446,6 +476,7 @@ export function FocusProvider({
       session,
       saving,
       todayFocusMinutes,
+      syncTodayFocusMinutes,
       lastCompletedFocus,
       soundEnabled,
       setSoundEnabled,

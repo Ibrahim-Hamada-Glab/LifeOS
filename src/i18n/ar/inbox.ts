@@ -32,6 +32,7 @@ export default {
     delete: "حذف",
     openTask: "فتح المهمة",
     openNote: "فتح الملاحظة",
+    loadMore: "تحميل العناصر المعالجة الأقدم",
   },
   badges: {
     processed: "معالج",
@@ -47,6 +48,7 @@ export default {
     deleted: "تم حذف العنصر من صندوق الوارد",
     convertError: "تعذّر تحويل العنصر.",
     deleteError: "تعذّر حذف العنصر.",
+    loadMoreError: "تعذّر تحميل العناصر الأقدم.",
   },
   unprocessedCount_zero: "لا توجد عناصر غير معالجة",
   unprocessedCount_one: "عنصر واحد غير معالج",

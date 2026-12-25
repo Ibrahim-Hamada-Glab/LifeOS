@@ -54,7 +54,7 @@ export function TaskEditModal({
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [projectId, setProjectId] = useState(task.projectId ?? "");
   const [recurrenceRule, setRecurrenceRule] = useState<TaskRecurrenceRule>(task.recurrenceRule);
-  const [recurrenceInterval, setRecurrenceInterval] = useState<number>(task.recurrenceInterval || 1);
+  const [recurrenceIntervalDraft, setRecurrenceIntervalDraft] = useState<string>(String(task.recurrenceInterval || 1));
   const [tags, setTags] = useState<string[]>(task.tags);
   const [tagDraft, setTagDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -110,6 +110,10 @@ export function TaskEditModal({
     const finalTags = pendingTag ? [...new Set([...tags, pendingTag])] : tags;
     if (pendingTag) void onEnsureTag(pendingTag);
     try {
+      const parsedInterval = Number.parseInt(recurrenceIntervalDraft, 10);
+      const clampedInterval = Number.isFinite(parsedInterval)
+        ? Math.min(MAX_RECURRENCE_INTERVAL, Math.max(1, parsedInterval))
+        : 1;
       await onSave(task.id, {
         title: trimmed,
         description,
@@ -118,7 +122,7 @@ export function TaskEditModal({
         dueDate: dueDate || null,
         projectId: projectId || null,
         recurrenceRule,
-        recurrenceInterval: recurrenceRule === "none" ? 1 : Math.min(MAX_RECURRENCE_INTERVAL, Math.max(1, recurrenceInterval)),
+        recurrenceInterval: recurrenceRule === "none" ? 1 : clampedInterval,
         tags: finalTags,
       });
       onClose();
@@ -268,7 +272,7 @@ export function TaskEditModal({
               onChange={(event) => {
                 const next = event.target.value as TaskRecurrenceRule;
                 setRecurrenceRule(next);
-                if (next === "none") setRecurrenceInterval(1);
+                if (next === "none") setRecurrenceIntervalDraft("1");
               }}
               className={FIELD}
             >
@@ -289,12 +293,17 @@ export function TaskEditModal({
                 id={intervalId}
                 name="recurrenceInterval"
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={MAX_RECURRENCE_INTERVAL}
-                value={recurrenceInterval}
-                onChange={(event) => {
-                  const parsed = Number.parseInt(event.target.value, 10);
-                  setRecurrenceInterval(Number.isFinite(parsed) && parsed >= 1 ? parsed : 1);
+                value={recurrenceIntervalDraft}
+                onChange={(event) => setRecurrenceIntervalDraft(event.target.value)}
+                onBlur={() => {
+                  const parsed = Number.parseInt(recurrenceIntervalDraft, 10);
+                  const normalized = Number.isFinite(parsed)
+                    ? Math.min(MAX_RECURRENCE_INTERVAL, Math.max(1, parsed))
+                    : 1;
+                  setRecurrenceIntervalDraft(String(normalized));
                 }}
                 className={FIELD}
               />

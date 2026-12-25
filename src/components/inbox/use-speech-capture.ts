@@ -5,21 +5,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type SpeechLang = "en-US" | "ar-SA";
 export type SpeechErrorKind = "denied" | "error" | null;
 
-type SpeechRecognitionResultItem = {
+export type SpeechRecognitionResultItem = {
   isFinal: boolean;
   0: { transcript: string };
 };
 
-type SpeechRecognitionEventLike = {
+export type SpeechRecognitionEventLike = {
   resultIndex: number;
   results: ArrayLike<SpeechRecognitionResultItem>;
 };
 
-type SpeechRecognitionErrorEventLike = {
+export type SpeechRecognitionErrorEventLike = {
   error: string;
 };
 
-type SpeechRecognitionLike = {
+export type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
@@ -31,7 +31,116 @@ type SpeechRecognitionLike = {
   abort: () => void;
 };
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+export type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+export type SpeechControllerCallbacks = {
+  onListeningChange: (listening: boolean) => void;
+  onInterimChange: (text: string) => void;
+  onFinalTranscript: (chunk: string) => void;
+  onErrorChange: (error: SpeechErrorKind) => void;
+};
+
+function detachAndAbort(recognition: SpeechRecognitionLike | null): void {
+  if (!recognition) return;
+  recognition.onresult = null;
+  recognition.onerror = null;
+  recognition.onend = null;
+  try {
+    recognition.abort();
+  } catch {
+    // Ignore if already stopped or aborted
+  }
+}
+
+/**
+ * Pure controller encapsulating SpeechRecognition lifecycle.
+ * Detaches event handlers on stop/restart and guards every callback against stale instances.
+ */
+export function createSpeechController(
+  getCtor: () => SpeechRecognitionCtor | null,
+  callbacks: SpeechControllerCallbacks,
+) {
+  let active: SpeechRecognitionLike | null = null;
+
+  function stop(): void {
+    const prev = active;
+    active = null;
+    detachAndAbort(prev);
+    callbacks.onListeningChange(false);
+    callbacks.onInterimChange("");
+  }
+
+  function start(lang: SpeechLang): boolean {
+    const Ctor = getCtor();
+    if (!Ctor) return false;
+
+    const prev = active;
+    active = null;
+    detachAndAbort(prev);
+
+    callbacks.onErrorChange(null);
+    callbacks.onInterimChange("");
+
+    const recognition = new Ctor();
+    recognition.lang = lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onresult = (event) => {
+      if (active !== recognition) return;
+      let finalChunk = "";
+      let interimChunk = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const text = result[0]?.transcript ?? "";
+        if (result.isFinal) finalChunk += text;
+        else interimChunk += text;
+      }
+      callbacks.onInterimChange(interimChunk.trim());
+      if (finalChunk.trim()) {
+        callbacks.onFinalTranscript(finalChunk.trim());
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (active !== recognition) return;
+      if (event.error === "aborted") return;
+      active = null;
+      detachAndAbort(recognition);
+      callbacks.onListeningChange(false);
+      callbacks.onInterimChange("");
+      callbacks.onErrorChange(
+        event.error === "not-allowed" || event.error === "service-not-allowed" ? "denied" : "error",
+      );
+    };
+
+    recognition.onend = () => {
+      if (active !== recognition) return;
+      active = null;
+      callbacks.onListeningChange(false);
+      callbacks.onInterimChange("");
+    };
+
+    active = recognition;
+    try {
+      recognition.start();
+      callbacks.onListeningChange(true);
+      return true;
+    } catch {
+      if (active === recognition) active = null;
+      detachAndAbort(recognition);
+      callbacks.onListeningChange(false);
+      callbacks.onErrorChange("error");
+      return false;
+    }
+  }
+
+  return {
+    start,
+    stop,
+    isActive: () => active !== null,
+  };
+}
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
@@ -55,9 +164,18 @@ export function useSpeechCapture({
   const [interimText, setInterimText] = useState("");
   const [errorKind, setErrorKind] = useState<SpeechErrorKind>(null);
 
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+
+  const controllerRef = useRef<ReturnType<typeof createSpeechController> | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createSpeechController(getSpeechRecognitionCtor, {
+      onListeningChange: setListening,
+      onInterimChange: setInterimText,
+      onFinalTranscript: (chunk) => onTranscriptRef.current(chunk),
+      onErrorChange: setErrorKind,
+    });
+  }
 
   useEffect(() => {
     setSupported(Boolean(getSpeechRecognitionCtor()));
@@ -67,87 +185,19 @@ export function useSpeechCapture({
     setSpeechLang(defaultLang);
   }, [defaultLang]);
 
-  const stop = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Ignore if already stopped
-    }
-    recognitionRef.current = null;
-    setListening(false);
-    setInterimText("");
+  useEffect(() => {
+    const controller = controllerRef.current;
+    return () => {
+      controller?.stop();
+    };
   }, []);
 
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.abort();
-      } catch {
-        // Ignore cleanup errors
-      }
-      recognitionRef.current = null;
-    };
+  const stop = useCallback(() => {
+    controllerRef.current?.stop();
   }, []);
 
   const start = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) return;
-    setErrorKind(null);
-    setInterimText("");
-
-    try {
-      recognitionRef.current?.abort();
-    } catch {
-      // Ignore
-    }
-
-    const recognition = new Ctor();
-    recognition.lang = speechLang;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-
-    recognition.onresult = (event) => {
-      let finalChunk = "";
-      let interimChunk = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        const text = result[0]?.transcript ?? "";
-        if (result.isFinal) finalChunk += text;
-        else interimChunk += text;
-      }
-      setInterimText(interimChunk.trim());
-      if (finalChunk.trim()) {
-        onTranscriptRef.current(finalChunk.trim());
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (event.error === "aborted") return;
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setErrorKind("denied");
-      } else {
-        setErrorKind("error");
-      }
-      setListening(false);
-      setInterimText("");
-      recognitionRef.current = null;
-    };
-
-    recognition.onend = () => {
-      setListening(false);
-      setInterimText("");
-      recognitionRef.current = null;
-    };
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-      setListening(true);
-    } catch {
-      recognitionRef.current = null;
-      setListening(false);
-      setErrorKind("error");
-    }
+    controllerRef.current?.start(speechLang);
   }, [speechLang]);
 
   const toggle = useCallback(() => {

@@ -32,6 +32,7 @@ export default {
     delete: "Delete",
     openTask: "Open task",
     openNote: "Open note",
+    loadMore: "Load older processed items",
   },
   badges: {
     processed: "Processed",
@@ -47,6 +48,7 @@ export default {
     deleted: "Inbox item deleted",
     convertError: "Could not convert inbox item.",
     deleteError: "Could not delete inbox item.",
+    loadMoreError: "Could not load older inbox items.",
   },
   unprocessedCount_one: "{{count}} unprocessed item",
   unprocessedCount_other: "{{count}} unprocessed items",

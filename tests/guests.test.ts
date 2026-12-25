@@ -273,6 +273,27 @@ describe("limits", () => {
     });
   });
 
+  it("rolls back all patched task fields when spawning a recurring copy hits the guest row limit", async () => {
+    await asGuest(async () => {
+      const recurring = await createTask({
+        title: "Original title",
+        dueDate: "2026-06-01",
+        recurrenceRule: "daily",
+      });
+      for (let used = (await listTasks()).length; used < MAX_GUEST_ROWS; used++) {
+        await createTask({ title: `Filler ${used}` });
+      }
+      await expect(
+        updateTask(recurring.id, { title: "Mutated title", dueDate: "2026-06-10", status: "done" }),
+      ).rejects.toThrow("Guest users can add up to");
+      expect(await getTask(recurring.id)).toMatchObject({
+        title: "Original title",
+        dueDate: "2026-06-01",
+        status: "todo",
+      });
+    });
+  });
+
   it("still lets a guest at the limit change existing journal entries and habit logs", async () => {
     await asGuest(async () => {
       for (let day = (await listJournalEntries()).length; day < MAX_GUEST_ROWS; day++) {
@@ -318,6 +339,16 @@ describe("limits", () => {
 
 describe("removal", () => {
   it("survives a refresh, then ends and is deleted after the tab stays closed", async () => {
+    await asGuest(async () => {
+      const task = (await listTasks())[0];
+      await createInboxItem({ content: "guest capture", source: "text" });
+      await createFocusSession({
+        taskId: task.id,
+        durationMinutes: 15,
+        mode: "focus",
+        startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+      });
+    });
     await markGuestClosed(guest);
     expect(await asGuest(listTasks)).not.toEqual([]);
     await keepGuest(guest);
@@ -331,6 +362,7 @@ describe("removal", () => {
     await purgeEndedGuests();
     expect((await rowsOf(guest)).flat()).toEqual([]);
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(ownerRows);
+    expect((await (await getDb()).$client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   });
 
   it("deletes a guest that went silent", async () => {

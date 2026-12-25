@@ -14,15 +14,9 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useFocusTimer, type FocusPreset } from "./focus-context";
+import { formatClock } from "./focus-state";
 
 const PRESET_ORDER: FocusPreset[] = ["focus", "short_break", "long_break", "quick_1m"];
-
-function formatClock(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds);
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
 
 export function FloatingMiniTimer() {
   const { t } = useTranslation("focus");

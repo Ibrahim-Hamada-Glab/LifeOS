@@ -81,6 +81,72 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
   await assertLinked(scope, projects, patch.projectId);
 
   const now = new Date().toISOString();
+
+  if (patch.status === "done") {
+    // Atomically claim the non-done -> done transition so concurrent completion requests cannot double-spawn.
+    const transitioned = await db
+      .update(tasks)
+      .set({ ...patch, updatedAt: now })
+      .where(and(own(tasks), eq(tasks.id, id), ne(tasks.status, "done")))
+      .returning()
+      .get();
+
+    if (transitioned) {
+      if (transitioned.recurrenceRule !== "none") {
+        const nextDueDate = nextRecurrenceDate(
+          transitioned.recurrenceRule,
+          transitioned.recurrenceInterval,
+          transitioned.dueDate,
+        );
+        const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
+        try {
+          const nextOccurrence = await insertOwn(scope, tasks, (tenantId) =>
+            db
+              .insert(tasks)
+              .values({
+                tenantId,
+                title: transitioned.title,
+                description: transitioned.description,
+                status: "todo",
+                priority: transitioned.priority,
+                dueDate: nextDueDate,
+                tags: transitioned.tags,
+                projectId: transitioned.projectId,
+                order: nextOrder,
+                recurrenceRule: transitioned.recurrenceRule,
+                recurrenceInterval: transitioned.recurrenceInterval,
+                totalFocusMinutes: 0,
+              })
+              .returning()
+              .get(),
+          );
+          return { ...transitioned, nextOccurrence };
+        } catch (error) {
+          // Restore the entire pre-patch task row if spawning the next copy fails (e.g., guest row limit).
+          await db
+            .update(tasks)
+            .set({
+              title: existing.title,
+              description: existing.description,
+              status: existing.status,
+              priority: existing.priority,
+              dueDate: existing.dueDate,
+              tags: existing.tags,
+              projectId: existing.projectId,
+              order: existing.order,
+              recurrenceRule: existing.recurrenceRule,
+              recurrenceInterval: existing.recurrenceInterval,
+              updatedAt: existing.updatedAt,
+            })
+            .where(and(own(tasks), eq(tasks.id, id)))
+            .run();
+          throw error;
+        }
+      }
+      return transitioned;
+    }
+  }
+
   const updated = found(
     await db
       .update(tasks)
@@ -90,43 +156,6 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
       .get(),
     "Task",
   );
-
-  if (existing.status !== "done" && patch.status === "done" && updated.recurrenceRule !== "none") {
-    const nextDueDate = nextRecurrenceDate(updated.recurrenceRule, updated.recurrenceInterval, updated.dueDate);
-    const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
-    try {
-      const nextOccurrence = await insertOwn(scope, tasks, (tenantId) =>
-        db
-          .insert(tasks)
-          .values({
-            tenantId,
-            title: updated.title,
-            description: updated.description,
-            status: "todo",
-            priority: updated.priority,
-            dueDate: nextDueDate,
-            tags: updated.tags,
-            projectId: updated.projectId,
-            order: nextOrder,
-            recurrenceRule: updated.recurrenceRule,
-            recurrenceInterval: updated.recurrenceInterval,
-            totalFocusMinutes: 0,
-          })
-          .returning()
-          .get(),
-      );
-      return { ...updated, nextOccurrence };
-    } catch (error) {
-      // Revert the completion if spawning the next copy fails (e.g., guest row limit).
-      await db
-        .update(tasks)
-        .set({ status: existing.status, updatedAt: existing.updatedAt })
-        .where(and(own(tasks), eq(tasks.id, id)))
-        .run();
-      throw error;
-    }
-  }
-
   return updated;
 }
 

@@ -94,12 +94,15 @@ export function TasksWorkspace({
 
   // Edit modal state
   const [editingTaskId, setEditingTaskId] = useState<string | null>(initialEditId);
+  const seenFocusSeqRef = useRef(lastCompletedFocus?.seq ?? 0);
 
   useEffect(() => setTasks(initialTasks), [initialTasks]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setAllTags(initialTags), [initialTags]);
   useEffect(() => {
-    if (!lastCompletedFocus?.taskId) return;
+    if (!lastCompletedFocus || lastCompletedFocus.seq <= seenFocusSeqRef.current) return;
+    seenFocusSeqRef.current = lastCompletedFocus.seq;
+    if (!lastCompletedFocus.taskId) return;
     setTasks((prev) =>
       prev.map((task) =>
         task.id === lastCompletedFocus.taskId

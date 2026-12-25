@@ -50,7 +50,9 @@ const TOP_TASKS_LIMIT = 5;
 export async function createFocusSession(input: z.infer<typeof createFocusSessionSchema>): Promise<CreatedFocusSession> {
   const scope = await getScope();
   await assertLinked(scope, tasks, input.taskId);
-  const completedAt = input.completedAt ?? new Date().toISOString();
+  // Normalize timestamps to fixed-width UTC ISO-8601 (3 ms digits) for exact lexicographical range queries.
+  const startedAt = new Date(input.startedAt).toISOString();
+  const completedAt = input.completedAt ? new Date(input.completedAt).toISOString() : new Date().toISOString();
 
   const session = await insertOwn(scope, focusSessions, (tenantId) =>
     scope.db
@@ -60,7 +62,7 @@ export async function createFocusSession(input: z.infer<typeof createFocusSessio
         taskId: input.taskId ?? null,
         durationMinutes: input.durationMinutes,
         mode: input.mode,
-        startedAt: input.startedAt,
+        startedAt,
         completedAt,
       })
       .returning()

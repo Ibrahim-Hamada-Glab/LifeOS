@@ -51,6 +51,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       throw error;
     });
   }
+  const focusStorageScope =
+    activeTenantId === null ? null : activeTenantId === OWNER_TENANT ? "owner" : `guest:${activeTenantId}`;
   const resources = await loadResources(settings.language);
   return (
     <html
@@ -66,7 +68,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             isGuest={tenantId !== OWNER_TENANT}
             initialInboxCount={initialInboxCount}
           >
-            <FocusProvider initialTodayFocusMinutes={initialTodayFocusMinutes}>
+            <FocusProvider initialTodayFocusMinutes={initialTodayFocusMinutes} storageScope={focusStorageScope}>
               <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
             </FocusProvider>
           </ShellProvider>

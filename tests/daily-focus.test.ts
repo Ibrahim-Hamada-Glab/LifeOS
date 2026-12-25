@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as getFocusRoute, POST as postFocusRoute } from "@/app/api/focus/route";
 import { GET as getFocusStatsRoute } from "@/app/api/focus/stats/route";
 import { POST as convertInboxRoute } from "@/app/api/inbox/[id]/convert/route";
@@ -9,7 +9,7 @@ import { DELETE as deleteInboxRoute, PATCH as patchInboxRoute } from "@/app/api/
 import { GET as getInboxRoute, POST as postInboxRoute } from "@/app/api/inbox/route";
 import { PATCH as patchTaskRoute } from "@/app/api/tasks/[id]/route";
 import { getDb } from "@/db/client";
-import { addDays, todayLocal } from "@/lib/date";
+import { dayStartsAt } from "@/lib/date";
 import { MAX_TITLE } from "@/lib/limits";
 import { matchShortcut } from "@/lib/shortcuts";
 import { InvalidInputError } from "@/services/errors";
@@ -29,6 +29,7 @@ import { createTask, deleteTask, getTask, listTasks, updateTask, updateTaskSchem
 
 const folder = mkdtempSync(path.join(tmpdir(), "lifeos-phase6-"));
 const emptyContext = { params: Promise.resolve({}) };
+const FIXED_DATE = "2026-06-15";
 
 function jsonRequest(url: string, method: string, body?: unknown) {
   return new Request(url, {
@@ -99,13 +100,35 @@ describe("recurring tasks", () => {
     const completedMonthly = await updateTask(monthly.id, { status: "done" });
     expect(completedMonthly.nextOccurrence?.dueDate).toBe("2026-02-28");
 
-    const undated = await createTask({
-      title: "Water plants",
-      dueDate: null,
+    // Deterministic fake clock for undated recurring task fallback to todayLocal()
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+      const undated = await createTask({
+        title: "Water plants",
+        dueDate: null,
+        recurrenceRule: "daily",
+      });
+      const completedUndated = await updateTask(undated.id, { status: "done" });
+      expect(completedUndated.nextOccurrence?.dueDate).toBe("2026-06-16");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("spawns exactly one occurrence under concurrent completion requests", async () => {
+    const task = await createTask({
+      title: "Concurrent recurring",
+      dueDate: "2026-07-01",
       recurrenceRule: "daily",
     });
-    const completedUndated = await updateTask(undated.id, { status: "done" });
-    expect(completedUndated.nextOccurrence?.dueDate).toBe(addDays(todayLocal(), 1));
+    const [first, second] = await Promise.all([
+      updateTask(task.id, { status: "done" }),
+      updateTask(task.id, { status: "done" }),
+    ]);
+    const spawned = [first.nextOccurrence, second.nextOccurrence].filter(Boolean);
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]?.dueDate).toBe("2026-07-02");
   });
 
   it("returns nextOccurrence over PATCH /api/tasks/:id and rejects direct totalFocusMinutes writes", async () => {
@@ -136,13 +159,13 @@ describe("recurring tasks", () => {
 });
 
 describe("focus sessions", () => {
-  it("increments task totalFocusMinutes and today's stats for focus mode, but not for break mode", async () => {
+  it("increments task totalFocusMinutes and daily stats for focus mode, but not for break mode", async () => {
     const task = await createTask({ title: "Deep work" });
-    const now = new Date();
-    const start1 = new Date(now.getTime() - 25 * 60_000).toISOString();
-    const end1 = now.toISOString();
+    const noonMs = dayStartsAt(FIXED_DATE) + 12 * 3600_000;
+    const start1 = new Date(noonMs - 25 * 60_000).toISOString();
+    const end1 = new Date(noonMs).toISOString();
 
-    const beforeToday = await getTodayFocusMinutes();
+    const beforeDay = await getTodayFocusMinutes(FIXED_DATE);
     const saved1 = await createFocusSession({
       taskId: task.id,
       durationMinutes: 25,
@@ -152,7 +175,7 @@ describe("focus sessions", () => {
     });
     expect(saved1.taskTotalFocusMinutes).toBe(25);
     expect((await getTask(task.id)).totalFocusMinutes).toBe(25);
-    expect(await getTodayFocusMinutes()).toBe(beforeToday + 25);
+    expect(await getTodayFocusMinutes(FIXED_DATE)).toBe(beforeDay + 25);
 
     // Finish-early 1-minute session via HTTP route
     const res = await postFocusRoute(
@@ -160,7 +183,7 @@ describe("focus sessions", () => {
         taskId: task.id,
         durationMinutes: 1,
         mode: "focus",
-        startedAt: new Date(now.getTime() - 60_000).toISOString(),
+        startedAt: new Date(noonMs - 60_000).toISOString(),
         completedAt: end1,
       }),
       emptyContext,
@@ -175,30 +198,60 @@ describe("focus sessions", () => {
       taskId: task.id,
       durationMinutes: 5,
       mode: "break",
-      startedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
+      startedAt: new Date(noonMs - 5 * 60_000).toISOString(),
       completedAt: end1,
     });
     expect(breakSession.taskTotalFocusMinutes).toBeNull();
     expect((await getTask(task.id)).totalFocusMinutes).toBe(26);
-    expect(await getTodayFocusMinutes()).toBe(beforeToday + 26);
+    expect(await getTodayFocusMinutes(FIXED_DATE)).toBe(beforeDay + 26);
 
-    // GET /api/focus and GET /api/focus/stats
+    // GET /api/focus and GET /api/focus/stats with explicit deterministic date
     const listRes = await getFocusRoute(new Request(`http://localhost/api/focus?taskId=${task.id}`), emptyContext);
     expect(listRes.status).toBe(200);
     expect(await listRes.json()).toHaveLength(3);
 
-    const statsRes = await getFocusStatsRoute(new Request("http://localhost/api/focus/stats"), emptyContext);
+    const statsRes = await getFocusStatsRoute(
+      new Request(`http://localhost/api/focus/stats?date=${FIXED_DATE}`),
+      emptyContext,
+    );
     expect(statsRes.status).toBe(200);
     const stats = await statsRes.json();
-    expect(stats.todayMinutes).toBe(beforeToday + 26);
+    expect(stats.todayMinutes).toBe(beforeDay + 26);
     expect(stats.topTasks[0]).toMatchObject({ taskId: task.id, title: "Deep work", minutes: 26 });
 
     // Deleting the linked task preserves focus history via ON DELETE SET NULL
     await deleteTask(task.id);
-    expect(await getTodayFocusMinutes()).toBe(beforeToday + 26);
-    const sessions = await listFocusSessions({ mode: "focus" });
+    expect(await getTodayFocusMinutes(FIXED_DATE)).toBe(beforeDay + 26);
+    const sessions = await listFocusSessions({ mode: "focus", date: FIXED_DATE });
     expect(sessions.some((s) => s.id === saved1.id && s.taskId === null)).toBe(true);
-    expect((await getFocusStats()).todayMinutes).toBe(beforeToday + 26);
+    expect((await getFocusStats(FIXED_DATE)).todayMinutes).toBe(beforeDay + 26);
+  });
+
+  it("normalizes omitted-millisecond and microsecond ISO timestamps so range queries stay exact", async () => {
+    const boundaryDate = "2026-08-01";
+    const startMs = dayStartsAt(boundaryDate);
+    // Format exact start-of-day without milliseconds and with 6 fractional digits
+    const exactStartIso = new Date(startMs).toISOString();
+    const withoutMs = exactStartIso.replace(/\.\d{3}Z$/, "Z");
+    const withMicros = exactStartIso.replace(/Z$/, "000Z");
+
+    const s1 = await createFocusSession({
+      durationMinutes: 10,
+      mode: "focus",
+      startedAt: withoutMs,
+      completedAt: withMicros,
+    });
+    const s2 = await createFocusSession({
+      durationMinutes: 5,
+      mode: "focus",
+      startedAt: withoutMs,
+      completedAt: withoutMs,
+    });
+
+    expect(s1.startedAt).toBe(exactStartIso);
+    expect(s1.completedAt).toBe(exactStartIso);
+    expect(s2.completedAt).toBe(exactStartIso);
+    expect(await getTodayFocusMinutes(boundaryDate)).toBe(15);
   });
 
   it("rejects sessions whose completedAt precedes startedAt", async () => {
@@ -222,7 +275,7 @@ describe("quick capture inbox", () => {
     expect(deriveInboxTitle(long)).toHaveLength(MAX_TITLE);
   });
 
-  it("supports CRUD, voice source, convertToTask, convertToNote, and double-convert protection", async () => {
+  it("supports CRUD, voice source, convertToTask, convertToNote, paging, and double-convert protection", async () => {
     const createRes = await postInboxRoute(
       jsonRequest("http://localhost/api/inbox", "POST", {
         content: "Buy coffee beans\nMedium roast from local roaster",
@@ -282,6 +335,13 @@ describe("quick capture inbox", () => {
       parentId: parentNote.id,
     });
     expect((await getPage(converted.note.id)).parentId).toBe(parentNote.id);
+
+    // Paging processed items
+    const page1 = await listInboxItems({ processed: true, limit: 1, offset: 0 });
+    const page2 = await listInboxItems({ processed: true, limit: 1, offset: 1 });
+    expect(page1).toHaveLength(1);
+    expect(page2).toHaveLength(1);
+    expect(page1[0].id).not.toBe(page2[0].id);
 
     // PATCH and DELETE via HTTP routes
     const extra = await createInboxItem({ content: "Draft thought", source: "text" });

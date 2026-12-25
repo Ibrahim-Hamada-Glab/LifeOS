@@ -124,7 +124,7 @@ export function DashboardClient({
   const { t } = useTranslation(["dashboard", "tasks", "focus", "common"]);
   const fmt = useFormat();
   const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
-  const { todayFocusMinutes, lastCompletedFocus } = useFocusTimer();
+  const { syncTodayFocusMinutes, lastCompletedFocus } = useFocusTimer();
   const router = useRouter();
   const quickTaskId = useId();
   const quickPriorityId = useId();
@@ -146,7 +146,13 @@ export function DashboardClient({
   const [quickRepeat, setQuickRepeat] = useState<TaskRecurrenceRule>("none");
   const [addingTask, setAddingTask] = useState(false);
 
-  const displayedFocusMinutes = Math.max(initialTodayFocusMinutes, todayFocusMinutes);
+  const [displayedFocusMinutes, setDisplayedFocusMinutes] = useState(initialTodayFocusMinutes);
+  const seenFocusSeqRef = useRef(lastCompletedFocus?.seq ?? 0);
+
+  useEffect(() => {
+    setDisplayedFocusMinutes(initialTodayFocusMinutes);
+    syncTodayFocusMinutes(initialTodayFocusMinutes);
+  }, [initialTodayFocusMinutes, today, syncTodayFocusMinutes]);
 
   useEffect(() => setTasks(initialTasks), [initialTasks]);
   useEffect(() => setHabits(initialHabits), [initialHabits]);
@@ -154,7 +160,10 @@ export function DashboardClient({
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setNotes(initialNotes), [initialNotes]);
   useEffect(() => {
-    if (!lastCompletedFocus?.taskId) return;
+    if (!lastCompletedFocus || lastCompletedFocus.seq <= seenFocusSeqRef.current) return;
+    seenFocusSeqRef.current = lastCompletedFocus.seq;
+    setDisplayedFocusMinutes((mins) => mins + lastCompletedFocus.addedMinutes);
+    if (!lastCompletedFocus.taskId) return;
     setTasks((list) =>
       list.map((task) =>
         task.id === lastCompletedFocus.taskId
