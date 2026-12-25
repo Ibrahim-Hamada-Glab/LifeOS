@@ -679,6 +679,19 @@ describe("text written elsewhere", () => {
     expect(rolledBack).toEqual([["icon", "ai"]]);
   });
 
+  it("shows a metadata edit still on its way when its note is opened again", async () => {
+    const old = { icon: null, isFavorite: false, projectId: null, parentId: null, tags: ["a"] };
+    let finish = () => {};
+    const updater = new MetadataUpdater<void>({ send: () => new Promise<void>((resolve) => (finish = resolve)) });
+    updater.syncCommitted("n", old);
+    const update = updater.update("n", "tags", ["a", "x"], old.tags);
+    expect(updater.overlayPending("n", old)).toEqual({ ...old, tags: ["a", "x"] });
+    await Promise.resolve();
+    finish();
+    await update;
+    expect(updater.overlayPending("n", old)).toEqual(old);
+  });
+
   it("finds cached journal entries that the server has a newer version of", () => {
     const cache = new Map([
       ["2026-01-01", { updatedAt: "1" }],

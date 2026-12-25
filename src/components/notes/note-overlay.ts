@@ -74,6 +74,8 @@ type FieldState<V> = {
   seq: number;
   inFlight: number;
   committed: V;
+  /** The newest edit, which is on its way to the server while inFlight is above zero. */
+  latest: V;
 };
 
 type NoteMetaSlot = {
@@ -128,7 +130,7 @@ export class MetadataUpdater<R> {
     for (const key of METADATA_FIELDS) {
       const existing = slot.fields[key];
       if (!existing) {
-        slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key] } as never;
+        slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key], latest: values[key] } as never;
       } else if (existing.inFlight === 0) {
         existing.committed = values[key] as never;
       }
@@ -147,11 +149,18 @@ export class MetadataUpdater<R> {
       const isSame = state !== undefined && JSON.stringify(state.committed) === JSON.stringify(values[key]);
       if (isSame) return;
       if (state) state.committed = values[key];
-      else slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key] } as never;
+      else slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key], latest: values[key] } as never;
       if (!state?.inFlight) changed[key] = values[key];
     };
     METADATA_FIELDS.forEach((key) => take(key));
     return changed;
+  }
+
+  /** Overlays metadata edits still on their way onto a loaded server note, which may be older than them. */
+  overlayPending<T extends NoteMetadataFields>(pageId: string, full: T): T {
+    const fields = this.slots.get(pageId)?.fields ?? {};
+    const pending = METADATA_FIELDS.filter((key) => (fields[key]?.inFlight ?? 0) > 0);
+    return { ...full, ...Object.fromEntries(pending.map((key) => [key, fields[key]?.latest])) };
   }
 
   /** Cancels tracking for a deleted note so any in-flight response/error is ignored. */
@@ -172,12 +181,13 @@ export class MetadataUpdater<R> {
     const slot = this.getSlot(pageId);
     let fieldState = slot.fields[field] as FieldState<NoteMetadataFields[K]> | undefined;
     if (!fieldState) {
-      fieldState = { seq: 0, inFlight: 0, committed: baselineValue };
+      fieldState = { seq: 0, inFlight: 0, committed: baselineValue, latest: nextValue };
       slot.fields[field] = fieldState as never;
     }
 
     const mySeq = (fieldState.seq += 1);
     fieldState.inFlight += 1;
+    fieldState.latest = nextValue;
     const myGen = slot.generation;
 
     const run = slot.chain.then(async (): Promise<boolean> => {

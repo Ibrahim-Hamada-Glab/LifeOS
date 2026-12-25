@@ -161,7 +161,10 @@ export function NotesWorkspace({
     if (!changed) return;
     if (changed.title !== undefined) setTitle(changed.title);
     if (changed.content !== undefined) openNote.show(markdownToBlocks(changed.content));
-    showMetadata(metadataRef.current?.takeServerValues(server.id, server) ?? {});
+    const metadata = metadataRef.current?.takeServerValues(server.id, server) ?? {};
+    showMetadata(metadata);
+    const title = changed.title === undefined ? {} : { title: changed.title };
+    setPages((prev) => prev.map((item) => (item.id === server.id ? { ...item, ...metadata, ...title } : item)));
     shownUpdatedAtRef.current = server.updatedAt;
   });
   const [imageInserter] = useState(
@@ -266,7 +269,8 @@ export function NotesWorkspace({
   }
 
   const applyLoadedNote = useCallback((full: FullNote) => {
-    const merged = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    const withText = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    const merged = metadataRef.current?.overlayPending(full.id, withText) ?? withText;
     metadataRef.current?.syncCommitted(full.id, {
       icon: full.icon,
       isFavorite: full.isFavorite,
