@@ -437,7 +437,7 @@ describe("AI settings and env key host scoping", () => {
       validateProviderReady({ provider: "anthropic", model: "claude-sonnet-4-20250514", apiKey: "", baseUrl: "" }),
     ).toMatch(/Anthropic API key is missing/);
     expect(
-      validateProviderReady({ provider: "google", model: "gemini-2.5-flash", apiKey: "", baseUrl: "" }),
+      validateProviderReady({ provider: "google", model: "gemini-3.5-flash-lite", apiKey: "", baseUrl: "" }),
     ).toMatch(/Gemini API key is missing/);
     expect(
       validateProviderReady({
