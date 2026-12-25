@@ -8,10 +8,10 @@ import {
   createChatSession,
   deriveSessionTitle,
   getChatSession,
-  listChatMessages,
+  listRecentChatMessages,
   renameChatSession,
 } from "./_lib/sessions";
-import { getAiSettings } from "./_lib/settings";
+import { getAiSettings, validateProviderReady } from "./_lib/settings";
 import { CHAT_TOOLS, getChatTool, runChatTool } from "./_lib/tools";
 import type { ChatMessageDTO, ChatStreamEvent, StoredToolCall } from "./_lib/types";
 
@@ -20,21 +20,30 @@ export const dynamic = "force-dynamic";
 const MAX_HISTORY_MESSAGES = 30;
 const MAX_TOOL_ROUNDS = 8;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
+const MAX_USER_MESSAGE_CHARS = 16_000;
+const MAX_PATHNAME_CHARS = 300;
+const TOOL_LIMIT_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit for this turn. Send a follow-up message to continue.)*`;
 
 const chatRequestSchema = z.strictObject({
   sessionId: idSchema.nullable().optional(),
-  message: z.string().trim().min(1, "Enter a message").max(16_000),
+  message: z.string().trim().min(1, "Enter a message").max(MAX_USER_MESSAGE_CHARS),
   context: z
     .object({
       noteId: idSchema.nullable().optional(),
       projectId: idSchema.nullable().optional(),
-      pathname: z.string().max(300).nullable().optional(),
+      pathname: z.string().max(MAX_PATHNAME_CHARS).nullable().optional(),
     })
     .optional(),
 });
 
 function formatSse(event: ChatStreamEvent): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function sqliteErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if ("code" in error && typeof error.code === "string") return error.code;
+  return sqliteErrorCode(error.cause);
 }
 
 function serializeToolOutput(executed: StoredToolCall): string {
@@ -48,20 +57,52 @@ function serializeToolOutput(executed: StoredToolCall): string {
 }
 
 function historyToProviderMessages(history: ChatMessageDTO[]): ProviderTurnMessage[] {
-  const recent = history.slice(-MAX_HISTORY_MESSAGES);
   const turns: ProviderTurnMessage[] = [];
-  for (const msg of recent) {
+  for (const msg of history) {
     if (msg.role === "user") {
-      turns.push({ role: "user", text: msg.content });
+      const trimmed = msg.content.trim();
+      if (trimmed) turns.push({ role: "user", text: trimmed });
     } else if (msg.role === "assistant") {
       const toolSummary =
         msg.toolCalls && msg.toolCalls.length > 0
           ? `\n\n[Workspace actions performed: ${msg.toolCalls.map((t) => t.summary).join("; ")}]`
           : "";
-      turns.push({ role: "assistant", text: `${msg.content}${toolSummary}`.trim() });
+      const combined = `${msg.content}${toolSummary}`.trim();
+      // Skip empty assistant rows so providers like Anthropic never reject empty text blocks.
+      if (combined) turns.push({ role: "assistant", text: combined });
     }
   }
+  // Ensure the history window begins on a user turn (some providers reject leading assistant turns).
+  while (turns.length > 0 && turns[0].role !== "user") {
+    turns.shift();
+  }
   return turns;
+}
+
+/** Saves an assistant turn only if non-empty; returns `{ saved, sessionDeleted }` without re-throwing FK errors. */
+function trySaveAssistantTurn(
+  sessionId: string,
+  content: string,
+  toolCalls: StoredToolCall[],
+): { message: ChatMessageDTO | null; sessionDeleted: boolean } {
+  const trimmed = content.trim();
+  if (!trimmed && toolCalls.length === 0) {
+    return { message: null, sessionDeleted: false };
+  }
+  try {
+    const message = appendChatMessage({
+      sessionId,
+      role: "assistant",
+      content: trimmed,
+      toolCalls,
+    });
+    return { message, sessionDeleted: false };
+  } catch (error) {
+    if (sqliteErrorCode(error) === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+      return { message: null, sessionDeleted: true };
+    }
+    throw error;
+  }
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -80,6 +121,13 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "The body is not valid JSON" }, { status: 400 });
   }
 
+  // Validate active provider readiness BEFORE creating a session or saving a user message.
+  const config = getAiSettings();
+  const configError = validateProviderReady(config);
+  if (configError) {
+    return Response.json({ error: configError }, { status: 400 });
+  }
+
   let session;
   let created = false;
   let priorMessages: ChatMessageDTO[] = [];
@@ -87,7 +135,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     if (parsedBody.sessionId) {
       session = getChatSession(parsedBody.sessionId);
-      priorMessages = listChatMessages(session.id);
+      priorMessages = listRecentChatMessages(session.id, MAX_HISTORY_MESSAGES);
       if (priorMessages.length === 0 && session.title === "New chat") {
         session = renameChatSession(session.id, deriveSessionTitle(parsedBody.message));
       }
@@ -103,14 +151,12 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Could not open chat session" }, { status: 500 });
   }
 
-  // Persist user message immediately so the thread is saved even if the stream is interrupted.
   appendChatMessage({
     sessionId: session.id,
     role: "user",
     content: parsedBody.message,
   });
 
-  const config = getAiSettings();
   const systemPrompt = buildSystemPrompt(parsedBody.context);
   const turnMessages: ProviderTurnMessage[] = [
     ...historyToProviderMessages(priorMessages),
@@ -140,32 +186,40 @@ export async function POST(request: Request): Promise<Response> {
       let accumulatedText = "";
       const allToolCalls: StoredToolCall[] = [];
       let mutated = false;
+      let hitToolLimit = false;
+
+      const emitTextChunk = (chunk: string) => {
+        if (!chunk) return;
+        accumulatedText += chunk;
+        send({ type: "text", delta: chunk });
+      };
+
+      const streamTurnWithSeparator = async (tools: typeof CHAT_TOOLS | readonly []) => {
+        const hadTextBeforeRound = accumulatedText.length > 0;
+        let emittedSeparator = false;
+
+        return streamProviderTurn({
+          config,
+          systemPrompt,
+          messages: turnMessages,
+          tools,
+          signal: request.signal,
+          onTextDelta: (delta) => {
+            if (!delta) return;
+            if (hadTextBeforeRound && !emittedSeparator && !accumulatedText.endsWith("\n")) {
+              emitTextChunk("\n\n");
+              emittedSeparator = true;
+            }
+            emitTextChunk(delta);
+          },
+        });
+      };
 
       try {
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           if (request.signal.aborted) break;
 
-          const hadTextBeforeRound = accumulatedText.length > 0;
-          let emittedSeparator = false;
-
-          const result = await streamProviderTurn({
-            config,
-            systemPrompt,
-            messages: turnMessages,
-            tools: CHAT_TOOLS,
-            signal: request.signal,
-            onTextDelta: (delta) => {
-              if (!delta) return;
-              if (hadTextBeforeRound && !emittedSeparator && !accumulatedText.endsWith("\n")) {
-                const sep = "\n\n";
-                accumulatedText += sep;
-                send({ type: "text", delta: sep });
-                emittedSeparator = true;
-              }
-              accumulatedText += delta;
-              send({ type: "text", delta });
-            },
-          });
+          const result = await streamTurnWithSeparator(CHAT_TOOLS);
 
           if (result.toolCalls.length === 0) {
             break;
@@ -191,7 +245,19 @@ export async function POST(request: Request): Promise<Response> {
               kind: def?.kind ?? "read",
             });
 
-            const executed = runChatTool(tc.id, tc.name, tc.args);
+            // Never execute a tool when its JSON arguments failed to parse or were truncated.
+            const executed: StoredToolCall = tc.parseError
+              ? {
+                  id: tc.id,
+                  name: tc.name,
+                  args: tc.args,
+                  ok: false,
+                  kind: def?.kind ?? "read",
+                  summary: `${tc.name}: invalid tool arguments`,
+                  error: tc.parseError,
+                }
+              : runChatTool(tc.id, tc.name, tc.args);
+
             allToolCalls.push(executed);
             if (executed.ok && executed.kind === "write") {
               mutated = true;
@@ -207,48 +273,48 @@ export async function POST(request: Request): Promise<Response> {
           }
 
           turnMessages.push({ role: "tool_results", results: roundToolResults });
+
+          if (round === MAX_TOOL_ROUNDS - 1) {
+            hitToolLimit = true;
+          }
+        }
+
+        // If the final round still executed tools, run one text-only wrap-up turn and surface the limit clearly.
+        if (hitToolLimit && !request.signal.aborted) {
+          await streamTurnWithSeparator([]);
+          const prefix = accumulatedText.trim() ? "\n\n" : "";
+          emitTextChunk(`${prefix}${TOOL_LIMIT_NOTICE}`);
         }
 
         const finalContent =
           accumulatedText.trim() ||
-          (allToolCalls.length > 0
-            ? allToolCalls.map((t) => `• ${t.summary}`).join("\n")
-            : "");
+          (allToolCalls.length > 0 ? allToolCalls.map((t) => `• ${t.summary}`).join("\n") : "");
 
-        const savedMessage = appendChatMessage({
-          sessionId: activeSession.id,
-          role: "assistant",
-          content: finalContent,
-          toolCalls: allToolCalls,
-        });
+        const { message: savedMessage, sessionDeleted } = trySaveAssistantTurn(
+          activeSession.id,
+          finalContent,
+          allToolCalls,
+        );
 
-        send({
-          type: "done",
-          sessionId: activeSession.id,
-          messageId: savedMessage.id,
-          title: activeSession.title,
-          mutated,
-        });
-      } catch (error) {
-        if (request.signal.aborted) {
-          if (accumulatedText.trim() || allToolCalls.length > 0) {
-            appendChatMessage({
-              sessionId: activeSession.id,
-              role: "assistant",
-              content: accumulatedText.trim(),
-              toolCalls: allToolCalls,
-            });
-          }
+        if (sessionDeleted) {
+          send({ type: "error", message: "This chat session was deleted before the reply finished." });
         } else {
-          if (accumulatedText.trim() || allToolCalls.length > 0) {
-            appendChatMessage({
-              sessionId: activeSession.id,
-              role: "assistant",
-              content: accumulatedText.trim(),
-              toolCalls: allToolCalls,
-            });
-          }
-          const message = error instanceof Error ? error.message : "Chat request failed";
+          send({
+            type: "done",
+            sessionId: activeSession.id,
+            messageId: savedMessage?.id ?? null,
+            title: activeSession.title,
+            mutated,
+          });
+        }
+      } catch (error) {
+        const { sessionDeleted } = trySaveAssistantTurn(activeSession.id, accumulatedText, allToolCalls);
+        if (!request.signal.aborted) {
+          const message = sessionDeleted
+            ? "This chat session was deleted before the reply finished."
+            : error instanceof Error
+              ? error.message
+              : "Chat request failed";
           send({ type: "error", message });
         }
       } finally {

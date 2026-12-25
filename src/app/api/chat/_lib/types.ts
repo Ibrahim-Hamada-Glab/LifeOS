@@ -1,5 +1,18 @@
 export const AI_PROVIDERS = ["anthropic", "google", "openai"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
+export const MAX_SESSION_TITLE = 80;
+
+/** True when empty or a valid http:// / https:// URL. */
+export function isHttpUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 export type AiProviderDefaults = {
   id: AiProvider;
@@ -112,5 +125,5 @@ export type ChatStreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown>; label: string; kind: "read" | "write" }
   | { type: "tool_result"; toolCall: StoredToolCall }
-  | { type: "done"; sessionId: string; messageId: string; title: string; mutated: boolean }
+  | { type: "done"; sessionId: string; messageId: string | null; title: string; mutated: boolean }
   | { type: "error"; message: string };

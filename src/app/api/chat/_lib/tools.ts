@@ -1,5 +1,7 @@
+import { and, desc, eq, getTableColumns } from "drizzle-orm";
 import { z } from "zod";
-import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES } from "@/db/schema";
+import { getDb } from "@/db/client";
+import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, pages, projects } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { getHabit, habitLogSchema, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
@@ -10,6 +12,10 @@ import { search } from "@/services/search";
 import { createTask, createTaskSchema, listTasks, taskFilterSchema, updateTask, updateTaskSchema } from "@/services/tasks";
 import { dateSchema, idSchema } from "@/services/validation";
 import type { StoredToolCall } from "./types";
+
+const MAX_RECENT_JOURNAL_ENTRIES = 7;
+const DEFAULT_HABIT_LOOKBACK_DAYS = 6;
+const { content: _pageContent, ...pageSummaryColumns } = getTableColumns(pages);
 
 export type JsonSchema = {
   type: "object" | "string" | "boolean" | "integer" | "number" | "array";
@@ -39,7 +45,7 @@ function stringArg(args: Record<string, unknown>, key: string): string {
 }
 
 /** Normalizes LLM-produced tool arguments: drops undefined keys and turns empty strings into null for nullable fields. */
-function normalizeArgs(
+export function normalizeArgs(
   args: Record<string, unknown>,
   nullableFields: readonly string[] = [],
   allowedKeys?: readonly string[],
@@ -59,6 +65,31 @@ function normalizeArgs(
     }
   }
   return out;
+}
+
+function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean }) {
+  if (!filter.projectId && !filter.favoritesOnly) return listPages();
+  return getDb()
+    .select(pageSummaryColumns)
+    .from(pages)
+    .where(
+      and(
+        filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
+        filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
+      ),
+    )
+    .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+    .all();
+}
+
+function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
+  if (!status) return listProjects();
+  return getDb()
+    .select()
+    .from(projects)
+    .where(eq(projects.status, status))
+    .orderBy(desc(projects.createdAt))
+    .all();
 }
 
 /** All read and write workspace tools backed by `src/services/`. */
@@ -98,8 +129,8 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         if (!(err instanceof NotFoundError)) throw err;
       }
 
-      const activeProjects = listProjects().filter((p) => p.status === "active");
-      const pinnedNotes = listPages().filter((p) => p.isFavorite);
+      const activeProjects = queryProjectsFiltered("active");
+      const pinnedNotes = queryPagesFiltered({ favoritesOnly: true });
 
       return {
         summary: `Loaded today's summary (${plural(dueToday.length, "task")} due today, ${plural(overdue.length, "overdue")})`,
@@ -162,9 +193,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         })
         .parse(args);
 
-      let notes = listPages();
-      if (filter.projectId) notes = notes.filter((n) => n.projectId === filter.projectId);
-      if (filter.favoritesOnly) notes = notes.filter((n) => n.isFavorite);
+      let notes = queryPagesFiltered({ projectId: filter.projectId, favoritesOnly: filter.favoritesOnly });
       if (filter.tag) {
         const needle = filter.tag.toLowerCase();
         notes = notes.filter((n) => n.tags.some((t) => t.toLowerCase() === needle));
@@ -233,8 +262,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
     pendingLabel: () => "Listing projects…",
     execute: (args) => {
       const { status } = z.object({ status: z.enum(PROJECT_STATUSES).optional() }).parse(args);
-      let items = listProjects();
-      if (status) items = items.filter((p) => p.status === status);
+      const items = queryProjectsFiltered(status);
       return {
         summary: `Listed ${plural(items.length, "project")}`,
         result: items,
@@ -262,15 +290,20 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         .parse(args);
 
       const endDate = to ?? todayLocal();
-      const startDate = from ?? addDays(endDate, -6);
+      const startDate = from ?? addDays(endDate, -DEFAULT_HABIT_LOOKBACK_DAYS);
       const allHabits = listHabits();
       const logs = listHabitLogs({ from: startDate, to: endDate });
 
+      const logsByHabit = new Map<string, Array<{ date: string; completed: boolean }>>();
+      for (const log of logs) {
+        const list = logsByHabit.get(log.habitId) ?? [];
+        list.push({ date: log.date, completed: log.completed });
+        logsByHabit.set(log.habitId, list);
+      }
+
       const result = allHabits.map((habit) => ({
         ...habit,
-        logs: logs
-          .filter((l) => l.habitId === habit.id)
-          .map((l) => ({ date: l.date, completed: l.completed })),
+        logs: logsByHabit.get(habit.id) ?? [],
       }));
 
       return {
@@ -325,10 +358,12 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       }
 
       const today = todayLocal();
-      const recent = listJournalEntries().slice(0, 7);
+      const recent = listJournalEntries().slice(0, MAX_RECENT_JOURNAL_ENTRIES);
       const todayEntry = recent.find((e) => e.date === today) ?? null;
       return {
-        summary: todayEntry ? `Read today's journal (${today})` : `Loaded ${plural(recent.length, "recent journal entry", "recent journal entries")}`,
+        summary: todayEntry
+          ? `Read today's journal (${today})`
+          : `Loaded ${plural(recent.length, "recent journal entry", "recent journal entries")}`,
         result: { today, todayEntry, recentEntries: recent },
       };
     },

@@ -2,9 +2,10 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions } from "@/db/schema";
 import { found } from "@/services/errors";
-import type { ChatMessageDTO, ChatSessionDTO, StoredToolCall } from "./types";
+import { MAX_SESSION_TITLE, type ChatMessageDTO, type ChatSessionDTO, type StoredToolCall } from "./types";
 
-const MAX_SESSION_TITLE = 80;
+export { MAX_SESSION_TITLE };
+export const DEFAULT_SESSION_LIST_LIMIT = 200;
 
 export function deriveSessionTitle(message: string): string {
   const singleLine = message.replace(/\s+/g, " ").trim();
@@ -13,11 +14,12 @@ export function deriveSessionTitle(message: string): string {
   return `${singleLine.slice(0, MAX_SESSION_TITLE - 1).trimEnd()}…`;
 }
 
-export function listChatSessions(): ChatSessionDTO[] {
+export function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT): ChatSessionDTO[] {
   return getDb()
     .select()
     .from(chatSessions)
     .orderBy(desc(chatSessions.updatedAt), desc(chatSessions.createdAt))
+    .limit(limit)
     .all();
 }
 
@@ -30,6 +32,17 @@ function normalizeToolCalls(raw: unknown[] | null): StoredToolCall[] | null {
   return raw as StoredToolCall[];
 }
 
+function mapMessageRow(row: typeof chatMessages.$inferSelect): ChatMessageDTO {
+  return {
+    id: row.id,
+    sessionId: row.sessionId,
+    role: row.role,
+    content: row.content,
+    toolCalls: normalizeToolCalls(row.toolCalls),
+    createdAt: row.createdAt,
+  };
+}
+
 export function listChatMessages(sessionId: string): ChatMessageDTO[] {
   const rows = getDb()
     .select()
@@ -38,14 +51,20 @@ export function listChatMessages(sessionId: string): ChatMessageDTO[] {
     .orderBy(asc(chatMessages.createdAt), sql`rowid ASC`)
     .all();
 
-  return rows.map((row) => ({
-    id: row.id,
-    sessionId: row.sessionId,
-    role: row.role,
-    content: row.content,
-    toolCalls: normalizeToolCalls(row.toolCalls),
-    createdAt: row.createdAt,
-  }));
+  return rows.map(mapMessageRow);
+}
+
+/** Fetches only the most recent `limit` messages for LLM context, returned in chronological order. */
+export function listRecentChatMessages(sessionId: string, limit: number): ChatMessageDTO[] {
+  const rows = getDb()
+    .select()
+    .from(chatMessages)
+    .where(eq(chatMessages.sessionId, sessionId))
+    .orderBy(desc(chatMessages.createdAt), sql`rowid DESC`)
+    .limit(limit)
+    .all();
+
+  return rows.reverse().map(mapMessageRow);
 }
 
 export function getChatSessionWithMessages(id: string): {
@@ -106,12 +125,5 @@ export function appendChatMessage(input: {
     { behavior: "immediate" },
   );
 
-  return {
-    id: row.id,
-    sessionId: row.sessionId,
-    role: row.role,
-    content: row.content,
-    toolCalls: normalizeToolCalls(row.toolCalls),
-    createdAt: row.createdAt,
-  };
+  return mapMessageRow(row);
 }

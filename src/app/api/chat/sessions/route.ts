@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { handle, readBody } from "@/lib/api";
-import { createChatSession, listChatSessions } from "../_lib/sessions";
+import { MAX_SESSION_TITLE, createChatSession, listChatSessions } from "../_lib/sessions";
 
 const createSessionSchema = z.strictObject({
-  title: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(MAX_SESSION_TITLE).optional(),
 });
 
 export const GET = handle(() => listChatSessions());

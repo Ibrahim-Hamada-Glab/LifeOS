@@ -1,10 +1,15 @@
+import { iterateSseFrames } from "./sse";
 import type { ChatToolDefinition, JsonSchema } from "./tools";
 import type { AiSettingsRecord } from "./types";
+
+const ANTHROPIC_MAX_TOKENS = 4096;
+const MAX_ERROR_SNIPPET_CHARS = 240;
 
 export type ProviderToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  parseError?: string;
 };
 
 export type ProviderTurnMessage =
@@ -19,6 +24,7 @@ export type ProviderStreamResult = {
   text: string;
   toolCalls: ProviderToolCall[];
   rawGeminiParts?: unknown[];
+  truncatedByMaxTokens?: boolean;
 };
 
 export type StreamProviderOptions = {
@@ -34,16 +40,32 @@ function stripTrailingSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
-function safeParseArgs(raw: string): Record<string, unknown> {
+/** Parses serialized tool JSON arguments without swallowing truncation or syntax errors. */
+export function parseToolArgs(
+  raw: string,
+  truncatedByLimit = false,
+): { args: Record<string, unknown>; parseError?: string } {
   const trimmed = raw.trim();
-  if (!trimmed) return {};
+  if (!trimmed) {
+    if (truncatedByLimit) {
+      return { args: {}, parseError: "Tool arguments were truncated because the model reached its output token limit." };
+    }
+    return { args: {} };
+  }
+
   try {
     const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { args: parsed as Record<string, unknown> };
+    }
+    return { args: {}, parseError: "Tool arguments must be a JSON object." };
   } catch {
-    return {};
+    return {
+      args: {},
+      parseError: truncatedByLimit
+        ? "Tool arguments were truncated because the model reached its output token limit."
+        : "Tool arguments were not valid JSON.",
+    };
   }
 }
 
@@ -62,67 +84,12 @@ async function readErrorText(response: Response, providerLabel: string): Promise
   } catch {
     // Plain text error body
   }
-  const snippet = raw.trim().slice(0, 240);
+  const snippet = raw.trim().slice(0, MAX_ERROR_SNIPPET_CHARS);
   return snippet ? `${providerLabel} (${response.status}): ${snippet}` : `${providerLabel} request failed (${response.status})`;
 }
 
-/** Parses an SSE stream yielding each parsed `data:` payload string and optional `event:` name. */
-async function* iterateSse(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<{ event: string; data: string }> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let currentEvent = "";
-  let dataLines: string[] = [];
-
-  const flush = () => {
-    if (dataLines.length === 0) return null;
-    const item = { event: currentEvent || "message", data: dataLines.join("\n") };
-    currentEvent = "";
-    dataLines = [];
-    return item;
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let newlineIndex = buffer.indexOf("\n");
-      while (newlineIndex !== -1) {
-        const line = buffer.slice(0, newlineIndex).replace(/\r$/, "");
-        buffer = buffer.slice(newlineIndex + 1);
-
-        if (line === "") {
-          const item = flush();
-          if (item) yield item;
-        } else if (line.startsWith("event:")) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trimStart());
-        }
-        newlineIndex = buffer.indexOf("\n");
-      }
-    }
-
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-      for (const rawLine of buffer.split(/\r?\n/)) {
-        if (rawLine.startsWith("event:")) currentEvent = rawLine.slice(6).trim();
-        else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trimStart());
-      }
-    }
-    const last = flush();
-    if (last) yield last;
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 /** Converts our JSON schema into standard OpenAI / Anthropic JSON Schema (using type arrays for nullable). */
-function toStandardJsonSchema(schema: JsonSchema): Record<string, unknown> {
+export function toStandardJsonSchema(schema: JsonSchema): Record<string, unknown> {
   const out: Record<string, unknown> = {
     type: schema.nullable ? [schema.type, "null"] : schema.type,
   };
@@ -139,7 +106,7 @@ function toStandardJsonSchema(schema: JsonSchema): Record<string, unknown> {
 }
 
 /** Converts our JSON schema into Gemini's OpenAPI 3.0 subset (uses nullable: true, never type arrays). */
-function toGeminiSchema(schema: JsonSchema): Record<string, unknown> {
+export function toGeminiSchema(schema: JsonSchema): Record<string, unknown> {
   const out: Record<string, unknown> = {
     type: schema.type.toUpperCase(),
   };
@@ -147,13 +114,27 @@ function toGeminiSchema(schema: JsonSchema): Record<string, unknown> {
   if (schema.description) out.description = schema.description;
   if (schema.enum) out.enum = [...schema.enum];
   if (schema.items) out.items = toGeminiSchema(schema.items);
-  if (schema.properties) {
+  if (schema.properties && Object.keys(schema.properties).length > 0) {
     out.properties = Object.fromEntries(
       Object.entries(schema.properties).map(([k, v]) => [k, toGeminiSchema(v)]),
     );
   }
   if (schema.required && schema.required.length > 0) out.required = schema.required;
   return out;
+}
+
+/** Builds a Gemini functionDeclaration, omitting `parameters` for parameterless tools so Gemini accepts it. */
+export function toGeminiFunctionDeclaration(tool: ChatToolDefinition): Record<string, unknown> {
+  const declaration: Record<string, unknown> = {
+    name: tool.name,
+    description: tool.description,
+  };
+  const hasProperties =
+    tool.parameters.properties !== undefined && Object.keys(tool.parameters.properties).length > 0;
+  if (hasProperties) {
+    declaration.parameters = toGeminiSchema(tool.parameters);
+  }
+  return declaration;
 }
 
 // ── 1. Anthropic (Claude) ─────────────────────────────────────────────────
@@ -171,12 +152,14 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
       ? `${base}/messages`
       : `${base}/v1/messages`;
 
-  const anthropicMessages = messages.map((msg) => {
+  const anthropicMessages: Array<{ role: string; content: unknown }> = [];
+  for (const msg of messages) {
     if (msg.role === "user") {
-      return { role: "user", content: msg.text };
+      if (msg.text) anthropicMessages.push({ role: "user", content: msg.text });
+      continue;
     }
     if (msg.role === "tool_results") {
-      return {
+      anthropicMessages.push({
         role: "user",
         content: msg.results.map((r) => ({
           type: "tool_result",
@@ -184,15 +167,35 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
           content: r.content,
           is_error: r.isError || undefined,
         })),
-      };
+      });
+      continue;
     }
+
     const blocks: Record<string, unknown>[] = [];
     if (msg.text) blocks.push({ type: "text", text: msg.text });
     for (const tc of msg.toolCalls ?? []) {
       blocks.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.args });
     }
-    return { role: "assistant", content: blocks.length > 0 ? blocks : [{ type: "text", text: "" }] };
-  });
+    // Never send empty text blocks to Anthropic (it rejects them with HTTP 400).
+    if (blocks.length > 0) {
+      anthropicMessages.push({ role: "assistant", content: blocks });
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    model: config.model,
+    max_tokens: ANTHROPIC_MAX_TOKENS,
+    stream: true,
+    system: systemPrompt,
+    messages: anthropicMessages,
+  };
+  if (tools.length > 0) {
+    body.tools = tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      input_schema: toStandardJsonSchema(tool.parameters),
+    }));
+  }
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -202,18 +205,7 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
       "x-api-key": config.apiKey,
       "anthropic-version": "2023-06-01",
     },
-    body: JSON.stringify({
-      model: config.model,
-      max_tokens: 4096,
-      stream: true,
-      system: systemPrompt,
-      messages: anthropicMessages,
-      tools: tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: toStandardJsonSchema(tool.parameters),
-      })),
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok || !response.body) {
@@ -221,10 +213,11 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
   }
 
   let text = "";
+  let truncatedByMaxTokens = false;
   const pendingTools = new Map<number, { id: string; name: string; rawArgs: string }>();
-  const toolCalls: ProviderToolCall[] = [];
+  const completedRawTools: Array<{ id: string; name: string; rawArgs: string }> = [];
 
-  for await (const frame of iterateSse(response.body)) {
+  for await (const frame of iterateSseFrames(response.body)) {
     if (!frame.data || frame.data === "[DONE]") continue;
     let payload: Record<string, unknown>;
     try {
@@ -238,9 +231,14 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
       const err = payload.error as { message?: string } | undefined;
       throw new Error(`Anthropic: ${err?.message ?? "Stream error"}`);
     }
-    if (type === "content_block_start") {
+    if (type === "message_delta") {
+      const delta = payload.delta as { stop_reason?: string } | undefined;
+      if (delta?.stop_reason === "max_tokens") {
+        truncatedByMaxTokens = true;
+      }
+    } else if (type === "content_block_start") {
       const index = Number(payload.index);
-      const block = payload.content_block as { type?: string; id?: string; name?: string; input?: unknown } | undefined;
+      const block = payload.content_block as { type?: string; id?: string; name?: string } | undefined;
       if (block?.type === "tool_use" && block.name) {
         pendingTools.set(index, {
           id: block.id || crypto.randomUUID(),
@@ -262,22 +260,22 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
       const index = Number(payload.index);
       const entry = pendingTools.get(index);
       if (entry) {
-        toolCalls.push({
-          id: entry.id,
-          name: entry.name,
-          args: safeParseArgs(entry.rawArgs),
-        });
+        completedRawTools.push(entry);
         pendingTools.delete(index);
       }
     }
   }
 
-  // Flush any remaining tool block if stream ended without content_block_stop
   for (const entry of pendingTools.values()) {
-    toolCalls.push({ id: entry.id, name: entry.name, args: safeParseArgs(entry.rawArgs) });
+    completedRawTools.push(entry);
   }
 
-  return { text, toolCalls };
+  const toolCalls: ProviderToolCall[] = completedRawTools.map((entry) => {
+    const { args, parseError } = parseToolArgs(entry.rawArgs, truncatedByMaxTokens);
+    return { id: entry.id, name: entry.name, args, parseError };
+  });
+
+  return { text, toolCalls, truncatedByMaxTokens };
 }
 
 // ── 2. Google (Gemini) ────────────────────────────────────────────────────
@@ -292,12 +290,14 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
   const modelName = config.model.replace(/^models\//, "");
   const endpoint = `${base}/v1beta/models/${encodeURIComponent(modelName)}:streamGenerateContent?alt=sse`;
 
-  const contents = messages.map((msg) => {
+  const contents: Array<{ role: string; parts: unknown[] }> = [];
+  for (const msg of messages) {
     if (msg.role === "user") {
-      return { role: "user", parts: [{ text: msg.text }] };
+      if (msg.text) contents.push({ role: "user", parts: [{ text: msg.text }] });
+      continue;
     }
     if (msg.role === "tool_results") {
-      return {
+      contents.push({
         role: "user",
         parts: msg.results.map((r) => {
           let responseObj: Record<string, unknown>;
@@ -317,11 +317,13 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
             },
           };
         }),
-      };
+      });
+      continue;
     }
 
     if (msg.rawGeminiParts && msg.rawGeminiParts.length > 0) {
-      return { role: "model", parts: msg.rawGeminiParts };
+      contents.push({ role: "model", parts: msg.rawGeminiParts });
+      continue;
     }
 
     const parts: Record<string, unknown>[] = [];
@@ -329,8 +331,18 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
     for (const tc of msg.toolCalls ?? []) {
       parts.push({ functionCall: { name: tc.name, args: tc.args } });
     }
-    return { role: "model", parts: parts.length > 0 ? parts : [{ text: "" }] };
-  });
+    if (parts.length > 0) {
+      contents.push({ role: "model", parts });
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+  };
+  if (tools.length > 0) {
+    body.tools = [{ functionDeclarations: tools.map(toGeminiFunctionDeclaration) }];
+  }
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -339,19 +351,7 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
       "Content-Type": "application/json",
       "x-goog-api-key": config.apiKey,
     },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      tools: [
-        {
-          functionDeclarations: tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: toGeminiSchema(tool.parameters),
-          })),
-        },
-      ],
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok || !response.body) {
@@ -359,13 +359,15 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
   }
 
   let text = "";
+  let truncatedByMaxTokens = false;
   const toolCalls: ProviderToolCall[] = [];
   const rawGeminiParts: unknown[] = [];
 
-  for await (const frame of iterateSse(response.body)) {
+  for await (const frame of iterateSseFrames(response.body)) {
     if (!frame.data || frame.data === "[DONE]") continue;
     let payload: {
       candidates?: Array<{
+        finishReason?: string;
         content?: {
           parts?: Array<{
             text?: string;
@@ -387,7 +389,12 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
       throw new Error(`Gemini: ${payload.error.message}`);
     }
 
-    const parts = payload.candidates?.[0]?.content?.parts ?? [];
+    const candidate = payload.candidates?.[0];
+    if (candidate?.finishReason === "MAX_TOKENS") {
+      truncatedByMaxTokens = true;
+    }
+
+    const parts = candidate?.content?.parts ?? [];
     for (const part of parts) {
       rawGeminiParts.push(part);
       if (typeof part.text === "string" && part.text && !part.thought) {
@@ -407,7 +414,7 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
     }
   }
 
-  return { text, toolCalls, rawGeminiParts };
+  return { text, toolCalls, rawGeminiParts, truncatedByMaxTokens };
 }
 
 // ── 3. OpenAI-Compatible / Local Ollama ───────────────────────────────────
@@ -421,6 +428,17 @@ function resolveOpenAiEndpoint(baseUrl: string): string {
   return `${clean}/chat/completions`;
 }
 
+function isCompleteJsonObject(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
 async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<ProviderStreamResult> {
   const { config, systemPrompt, messages, tools, onTextDelta, signal } = options;
   const endpoint = resolveOpenAiEndpoint(config.baseUrl);
@@ -428,13 +446,15 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
   const openAiMessages: Record<string, unknown>[] = [{ role: "system", content: systemPrompt }];
   for (const msg of messages) {
     if (msg.role === "user") {
-      openAiMessages.push({ role: "user", content: msg.text });
+      if (msg.text) openAiMessages.push({ role: "user", content: msg.text });
     } else if (msg.role === "assistant") {
+      const hasTools = Boolean(msg.toolCalls && msg.toolCalls.length > 0);
+      if (!msg.text && !hasTools) continue;
       const entry: Record<string, unknown> = {
         role: "assistant",
-        content: msg.text || (msg.toolCalls && msg.toolCalls.length > 0 ? null : ""),
+        content: msg.text || (hasTools ? null : ""),
       };
-      if (msg.toolCalls && msg.toolCalls.length > 0) {
+      if (hasTools && msg.toolCalls) {
         entry.tool_calls = msg.toolCalls.map((tc) => ({
           id: tc.id,
           type: "function",
@@ -459,25 +479,29 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
 
+  const body: Record<string, unknown> = {
+    model: config.model,
+    stream: true,
+    messages: openAiMessages,
+  };
+  if (tools.length > 0) {
+    body.tools = tools.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: toStandardJsonSchema(tool.parameters),
+      },
+    }));
+  }
+
   let response: Response;
   try {
     response = await fetch(endpoint, {
       method: "POST",
       signal,
       headers,
-      body: JSON.stringify({
-        model: config.model,
-        stream: true,
-        messages: openAiMessages,
-        tools: tools.map((tool) => ({
-          type: "function",
-          function: {
-            name: tool.name,
-            description: tool.description,
-            parameters: toStandardJsonSchema(tool.parameters),
-          },
-        })),
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -494,33 +518,44 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
   if (contentType.includes("application/json")) {
     const json = (await response.json()) as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
         };
       }>;
     };
-    const msg = json.choices?.[0]?.message;
+    const choice = json.choices?.[0];
+    const truncatedByMaxTokens = choice?.finish_reason === "length";
+    const msg = choice?.message;
     const text = msg?.content ?? "";
     if (text) onTextDelta(text);
     const toolCalls: ProviderToolCall[] = (msg?.tool_calls ?? [])
       .filter((tc) => tc.function?.name)
-      .map((tc) => ({
-        id: tc.id || crypto.randomUUID(),
-        name: tc.function!.name!,
-        args: safeParseArgs(tc.function!.arguments ?? "{}"),
-      }));
-    return { text, toolCalls };
+      .map((tc) => {
+        const { args, parseError } = parseToolArgs(tc.function!.arguments ?? "", truncatedByMaxTokens);
+        return {
+          id: tc.id || crypto.randomUUID(),
+          name: tc.function!.name!,
+          args,
+          parseError,
+        };
+      });
+    return { text, toolCalls, truncatedByMaxTokens };
   }
 
   let text = "";
+  let truncatedByMaxTokens = false;
   const toolAccumulator = new Map<number, { id: string; name: string; rawArgs: string }>();
+  const indexById = new Map<string, number>();
+  let nextImplicitSlot = 0;
 
-  for await (const frame of iterateSse(response.body)) {
+  for await (const frame of iterateSseFrames(response.body)) {
     if (!frame.data || frame.data === "[DONE]") continue;
     let payload: {
       error?: { message?: string };
       choices?: Array<{
+        finish_reason?: string | null;
         delta?: {
           content?: string | null;
           tool_calls?: Array<{
@@ -541,7 +576,12 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
       throw new Error(`OpenAI / Ollama: ${payload.error.message}`);
     }
 
-    const delta = payload.choices?.[0]?.delta;
+    const choice = payload.choices?.[0];
+    if (choice?.finish_reason === "length") {
+      truncatedByMaxTokens = true;
+    }
+
+    const delta = choice?.delta;
     if (!delta) continue;
 
     if (typeof delta.content === "string" && delta.content) {
@@ -551,13 +591,33 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
 
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
-        const idx = tc.index ?? 0;
+        let idx: number;
+        if (typeof tc.index === "number") {
+          idx = tc.index;
+          if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
+        } else if (tc.id && indexById.has(tc.id)) {
+          idx = indexById.get(tc.id)!;
+        } else if (tc.id) {
+          idx = nextImplicitSlot++;
+        } else {
+          // Server omitted both index and id: start a new slot if a fresh name arrives after a complete call
+          const lastSlot = nextImplicitSlot - 1;
+          const lastEntry = lastSlot >= 0 ? toolAccumulator.get(lastSlot) : undefined;
+          const shouldStartNew =
+            !lastEntry ||
+            Boolean(tc.function?.name && lastEntry.name && (!lastEntry.rawArgs || isCompleteJsonObject(lastEntry.rawArgs)));
+          idx = shouldStartNew ? nextImplicitSlot++ : lastSlot;
+        }
+
         const current = toolAccumulator.get(idx) ?? {
           id: tc.id || crypto.randomUUID(),
           name: "",
           rawArgs: "",
         };
-        if (tc.id) current.id = tc.id;
+        if (tc.id) {
+          current.id = tc.id;
+          indexById.set(tc.id, idx);
+        }
         if (tc.function?.name) current.name += tc.function.name;
         if (tc.function?.arguments) current.rawArgs += tc.function.arguments;
         toolAccumulator.set(idx, current);
@@ -568,13 +628,12 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
   const toolCalls: ProviderToolCall[] = [...toolAccumulator.entries()]
     .sort(([a], [b]) => a - b)
     .filter(([, entry]) => entry.name)
-    .map(([, entry]) => ({
-      id: entry.id,
-      name: entry.name,
-      args: safeParseArgs(entry.rawArgs),
-    }));
+    .map(([, entry]) => {
+      const { args, parseError } = parseToolArgs(entry.rawArgs, truncatedByMaxTokens);
+      return { id: entry.id, name: entry.name, args, parseError };
+    });
 
-  return { text, toolCalls };
+  return { text, toolCalls, truncatedByMaxTokens };
 }
 
 export async function streamProviderTurn(options: StreamProviderOptions): Promise<ProviderStreamResult> {

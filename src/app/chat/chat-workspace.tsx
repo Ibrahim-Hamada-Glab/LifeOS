@@ -13,9 +13,14 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
+import { MAX_SESSION_TITLE, type ChatContext, type ChatSessionDTO } from "@/app/api/chat/_lib/types";
 import { ChatSlideOver } from "@/components/chat/ChatSlideOver";
-import { deleteChatSession, fetchChatSessions, renameChatSession } from "@/components/chat/chat-client";
+import {
+  deleteChatSession,
+  fetchChatSessions,
+  renameChatSession,
+  upsertSessionList,
+} from "@/components/chat/chat-client";
 import { ChatThreadView } from "@/components/chat/chat-thread-view";
 import { Modal } from "@/components/modal";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
@@ -57,7 +62,6 @@ export function ChatWorkspace({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sidebarError, setSidebarError] = useState("");
 
-  // Sync active session ID into URL query parameter so browser reload keeps the exact thread open
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -69,12 +73,16 @@ export function ChatWorkspace({
     window.history.replaceState(null, "", url.toString());
   }, [activeSessionId]);
 
-  // Refresh threads when slide-over closes in case a thread was created there
   useEffect(() => {
     if (!slideOverOpen) {
       fetchChatSessions()
-        .then(setSessions)
-        .catch(() => {});
+        .then((loaded) => {
+          setSessions(loaded);
+          setSidebarError("");
+        })
+        .catch((cause) => {
+          setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+        });
     }
   }, [slideOverOpen]);
 
@@ -90,19 +98,8 @@ export function ChatWorkspace({
   );
 
   const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
-    setActiveSessionId(sessionId);
-    setSessions((prev) => {
-      const now = new Date().toISOString();
-      const existing = prev.find((s) => s.id === sessionId);
-      if (existing) {
-        const updated = { ...existing, title, updatedAt: now };
-        return [updated, ...prev.filter((s) => s.id !== sessionId)];
-      }
-      if (created || !existing) {
-        return [{ id: sessionId, title, createdAt: now, updatedAt: now }, ...prev];
-      }
-      return prev;
-    });
+    if (created) setActiveSessionId(sessionId);
+    setSessions((prev) => upsertSessionList(prev, sessionId, title));
   }, []);
 
   function startNewChat() {
@@ -226,7 +223,7 @@ export function ChatWorkspace({
                         id={`rename-${session.id}`}
                         type="text"
                         autoFocus
-                        maxLength={80}
+                        maxLength={MAX_SESSION_TITLE}
                         dir="auto"
                         value={editingTitle}
                         onChange={(event) => setEditingTitle(event.target.value)}
@@ -339,12 +336,10 @@ export function ChatWorkspace({
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-5.5rem)] min-h-[28rem] max-w-6xl overflow-hidden rounded-xl border border-line bg-bg shadow-xs sm:h-[calc(100dvh-7.5rem)]">
-      {/* Desktop persistent threads sidebar */}
       <aside aria-label="Chat history" className="hidden w-64 shrink-0 border-e border-line lg:block">
         {sidebarContent}
       </aside>
 
-      {/* Mobile threads modal */}
       {mobileThreadsOpen && (
         <Modal
           label="Chat threads"
@@ -355,7 +350,6 @@ export function ChatWorkspace({
         </Modal>
       )}
 
-      {/* Active chat column */}
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -403,7 +397,6 @@ export function ChatWorkspace({
         />
       </section>
 
-      {/* AI Settings modal (reuses standalone <AiSettingsTab />) */}
       {settingsOpen && (
         <Modal
           label="AI Assistant Settings"
@@ -424,7 +417,6 @@ export function ChatWorkspace({
         </Modal>
       )}
 
-      {/* Standalone slide-over preview, also responds to Ctrl/Cmd + J */}
       <ChatSlideOver
         open={slideOverOpen}
         onOpenChange={setSlideOverOpen}

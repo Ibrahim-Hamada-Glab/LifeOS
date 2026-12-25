@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   AI_PROVIDERS,
   AI_PROVIDER_DEFAULTS,
+  isHttpUrl,
   type AiProvider,
   type PublicAiSettings,
 } from "@/app/api/chat/_lib/types";
@@ -28,17 +29,6 @@ export type AiSettingsTabProps = {
   /** Optional callback fired after settings are saved successfully. */
   onSaved?: (settings: PublicAiSettings) => void;
 };
-
-function isValidHttpUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSettingsTabProps) {
   const idPrefix = useId();
@@ -112,7 +102,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
     if (provider === "openai" && !value.trim()) {
       return "Enter a Base URL (for example, http://localhost:11434/v1).";
     }
-    if (value.trim() && !isValidHttpUrl(value)) {
+    if (value.trim() && !isHttpUrl(value)) {
       return "Base URL must be a valid http:// or https:// address.";
     }
     return "";
@@ -299,7 +289,6 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
       )}
 
       <div className="space-y-4">
-        {/* Model */}
         <div className="space-y-1.5">
           <label htmlFor={modelId} className="block text-sm font-medium text-fg">
             Model name <span aria-hidden="true" className="text-red-500">*</span>
@@ -354,7 +343,6 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
           </div>
         </div>
 
-        {/* Base URL (always visible for OpenAI/Ollama, optional override for Anthropic/Google) */}
         <div className="space-y-1.5">
           <label htmlFor={baseUrlId} className="block text-sm font-medium text-fg">
             Base URL{" "}
@@ -398,7 +386,6 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
           )}
         </div>
 
-        {/* API Key */}
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={apiKeyId} className="text-sm font-medium text-fg">

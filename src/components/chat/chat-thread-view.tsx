@@ -44,6 +44,8 @@ import { MarkdownContent } from "./markdown-content";
 import { PendingToolBadge, ToolCallBadge, type PendingToolCall } from "./tool-call-badge";
 import "./chat.css";
 
+const AUTO_SCROLL_THRESHOLD_PX = 80;
+
 const DEFAULT_PROMPTS = [
   "What needs my attention today?",
   "List my active projects and tasks",
@@ -115,8 +117,10 @@ export function ChatThreadView({
   const [error, setError] = useState("");
 
   const [aiSettings, setAiSettings] = useState<PublicAiSettings | null>(null);
+  const [settingsLoadError, setSettingsLoadError] = useState("");
   const [notes, setNotes] = useState<NoteOption[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [contextLoadError, setContextLoadError] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [manualContext, setManualContext] = useState<ChatContext>({});
 
@@ -139,53 +143,69 @@ export function ChatThreadView({
     [manualContext, externalContext, pathname],
   );
 
-  // Sync manual context overrides when external context changes
   useEffect(() => {
     if (externalContext?.noteId || externalContext?.projectId) {
       setManualContext({});
     }
   }, [externalContext?.noteId, externalContext?.projectId]);
 
-  // Load AI settings + workspace context options
+  const reloadWorkspaceContextOptions = useCallback(async () => {
+    try {
+      const data = await fetchWorkspaceContextOptions();
+      setNotes(data.notes);
+      setProjects(data.projects);
+      setContextLoadError("");
+    } catch (cause) {
+      setContextLoadError(cause instanceof Error ? cause.message : "Could not load notes and projects.");
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetchAiSettings()
       .then((data) => {
-        if (active) setAiSettings(data);
+        if (!active) return;
+        setAiSettings(data);
+        setSettingsLoadError("");
       })
-      .catch(() => {});
+      .catch((cause) => {
+        if (!active) return;
+        setSettingsLoadError(cause instanceof Error ? cause.message : "Could not load AI provider settings.");
+      });
 
-    fetchWorkspaceContextOptions()
-      .then((data) => {
-        if (active) {
-          setNotes(data.notes);
-          setProjects(data.projects);
-        }
-      })
-      .catch(() => {});
+    void reloadWorkspaceContextOptions();
 
     const onSettingsChanged = (event: Event) => {
       const detail = (event as CustomEvent<PublicAiSettings>).detail;
-      if (detail) setAiSettings(detail);
+      if (detail) {
+        setAiSettings(detail);
+        setSettingsLoadError("");
+      }
     };
     window.addEventListener(AI_SETTINGS_CHANGED_EVENT, onSettingsChanged);
     return () => {
       active = false;
       window.removeEventListener(AI_SETTINGS_CHANGED_EVENT, onSettingsChanged);
     };
-  }, []);
+  }, [reloadWorkspaceContextOptions]);
 
-  // Load thread messages whenever sessionId changes
+  // Load thread messages whenever sessionId changes; abort any in-flight stream from another thread.
   useEffect(() => {
+    if (sessionId && skipNextFetchForSessionRef.current === sessionId) {
+      skipNextFetchForSessionRef.current = null;
+      return;
+    }
+
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+      setStreaming(false);
+    }
+
     if (!sessionId) {
       setMessages([]);
       setError("");
       setLoadingThread(false);
-      return;
-    }
-
-    if (skipNextFetchForSessionRef.current === sessionId) {
-      skipNextFetchForSessionRef.current = null;
       return;
     }
 
@@ -211,21 +231,18 @@ export function ChatThreadView({
     };
   }, [sessionId]);
 
-  // Auto-focus composer if requested
   useEffect(() => {
     if (autoFocusInput) {
       textareaRef.current?.focus();
     }
   }, [autoFocusInput]);
 
-  // Abort active stream on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
 
-  // Auto-scroll when messages update and user hasn't scrolled up
   useEffect(() => {
     if (stickToBottomRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
@@ -236,7 +253,7 @@ export function ChatThreadView({
     const el = scrollContainerRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickToBottomRef.current = distanceFromBottom < 80;
+    stickToBottomRef.current = distanceFromBottom < AUTO_SCROLL_THRESHOLD_PX;
   }
 
   const activeNoteLabel = useMemo(() => {
@@ -268,7 +285,18 @@ export function ChatThreadView({
     abortRef.current = null;
     setStreaming(false);
     setMessages((prev) =>
-      prev.map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [] } : m)),
+      prev
+        .map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [] } : m))
+        .filter((m) => !(m.role === "assistant" && !m.content && m.toolCalls.length === 0)),
+    );
+  }, []);
+
+  const failAssistantMessage = useCallback((assistantMsgId: string, message: string) => {
+    setError(message);
+    setMessages((prev) =>
+      prev
+        .map((m) => (m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m))
+        .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
     );
   }, []);
 
@@ -295,8 +323,6 @@ export function ChatThreadView({
       abortRef.current = controller;
       setStreaming(true);
 
-      let resolvedSessionId = sessionId;
-
       try {
         await streamChatMessage({
           sessionId,
@@ -304,8 +330,9 @@ export function ChatThreadView({
           context: effectiveContext,
           signal: controller.signal,
           onEvent: (event) => {
+            if (controller.signal.aborted) return;
+
             if (event.type === "session") {
-              resolvedSessionId = event.sessionId;
               if (event.sessionId !== sessionId) {
                 skipNextFetchForSessionRef.current = event.sessionId;
               }
@@ -350,60 +377,46 @@ export function ChatThreadView({
               );
             } else if (event.type === "done") {
               setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, id: event.messageId, streaming: false, pendingTools: [] }
-                    : m,
-                ),
+                prev
+                  .map((m) =>
+                    m.id === assistantMsgId
+                      ? { ...m, id: event.messageId ?? m.id, streaming: false, pendingTools: [] }
+                      : m,
+                  )
+                  .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
               );
               onSessionChange?.(event.sessionId, event.title, false);
               if (event.mutated) {
                 router.refresh();
-                // Refresh context picker options in case a new note was created
-                fetchWorkspaceContextOptions()
-                  .then((data) => {
-                    setNotes(data.notes);
-                    setProjects(data.projects);
-                  })
-                  .catch(() => {});
+                void reloadWorkspaceContextOptions();
               }
             } else if (event.type === "error") {
-              setError(event.message);
-              setMessages((prev) =>
-                prev
-                  .map((m) => (m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m))
-                  .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
-              );
+              failAssistantMessage(assistantMsgId, event.message);
             }
           },
         });
       } catch (cause) {
         if (!controller.signal.aborted) {
           const message = cause instanceof Error ? cause.message : "Something went wrong sending your message.";
-          setError(message);
-          setMessages((prev) =>
-            prev
-              .map((m) => (m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m))
-              .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
-          );
+          failAssistantMessage(assistantMsgId, message);
         }
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
-        }
-        setStreaming(false);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m,
-          ),
-        );
-        // Ensure sidebar order refreshes even if created session stayed active
-        if (resolvedSessionId) {
+          setStreaming(false);
+          setMessages((prev) =>
+            prev
+              .map((m) =>
+                m.id === assistantMsgId ? { ...m, streaming: false, pendingTools: [] } : m,
+              )
+              .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
+          );
+          // Return keyboard focus to the composer after streaming finishes.
           textareaRef.current?.focus();
         }
       }
     },
-    [effectiveContext, onSessionChange, router, sessionId, streaming],
+    [effectiveContext, failAssistantMessage, onSessionChange, reloadWorkspaceContextOptions, router, sessionId, streaming],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -432,13 +445,14 @@ export function ChatThreadView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Provider warning banner when API key is missing */}
-      {providerNeedsKey && (
+      {(providerNeedsKey || settingsLoadError) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
           <span className="flex items-center gap-2">
             <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
             <span>
-              Add your {AI_PROVIDER_DEFAULTS[aiSettings.provider].shortLabel} API key or switch to Local Ollama to start chatting.
+              {settingsLoadError
+                ? settingsLoadError
+                : `Add your ${AI_PROVIDER_DEFAULTS[aiSettings!.provider].shortLabel} API key or switch to Local Ollama to start chatting.`}
             </span>
           </span>
           {onOpenSettings && (
@@ -454,7 +468,6 @@ export function ChatThreadView({
         </div>
       )}
 
-      {/* Messages scroll area */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -562,7 +575,6 @@ export function ChatThreadView({
         )}
       </div>
 
-      {/* Error banner */}
       {error && (
         <div
           role="alert"
@@ -596,10 +608,8 @@ export function ChatThreadView({
         </div>
       )}
 
-      {/* Composer footer */}
       <div className={`shrink-0 border-t border-line bg-surface ${compact ? "p-3" : "px-4 py-3 sm:px-6"}`}>
         <div className={`mx-auto space-y-2 ${compact ? "max-w-full" : "max-w-3xl"}`}>
-          {/* Active context badges + picker */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -663,52 +673,58 @@ export function ChatThreadView({
           {pickerOpen && (
             <div
               id={contextPickerId}
-              className="grid gap-2 rounded-xl border border-line bg-bg p-2.5 sm:grid-cols-2"
+              className="space-y-2 rounded-xl border border-line bg-bg p-2.5"
             >
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted">Active note</span>
-                <select
-                  value={effectiveContext.noteId ?? ""}
-                  onChange={(event) => {
-                    const id = event.target.value || null;
-                    const match = notes.find((n) => n.id === id);
-                    setManualContext((c) => ({ ...c, noteId: id, noteTitle: match?.title ?? null }));
-                  }}
-                  className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
-                >
-                  <option value="">None</option>
-                  {notes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.icon ? `${n.icon} ` : ""}
-                      {n.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {contextLoadError && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {contextLoadError}
+                </p>
+              )}
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted">Active note</span>
+                  <select
+                    value={effectiveContext.noteId ?? ""}
+                    onChange={(event) => {
+                      const id = event.target.value || null;
+                      const match = notes.find((n) => n.id === id);
+                      setManualContext((c) => ({ ...c, noteId: id, noteTitle: match?.title ?? null }));
+                    }}
+                    className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
+                  >
+                    <option value="">None</option>
+                    {notes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.icon ? `${n.icon} ` : ""}
+                        {n.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted">Active project</span>
-                <select
-                  value={effectiveContext.projectId ?? ""}
-                  onChange={(event) => {
-                    const id = event.target.value || null;
-                    const match = projects.find((p) => p.id === id);
-                    setManualContext((c) => ({ ...c, projectId: id, projectTitle: match?.title ?? null }));
-                  }}
-                  className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
-                >
-                  <option value="">None</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title} ({p.status})
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-muted">Active project</span>
+                  <select
+                    value={effectiveContext.projectId ?? ""}
+                    onChange={(event) => {
+                      const id = event.target.value || null;
+                      const match = projects.find((p) => p.id === id);
+                      setManualContext((c) => ({ ...c, projectId: id, projectTitle: match?.title ?? null }));
+                    }}
+                    className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
+                  >
+                    <option value="">None</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} ({p.status})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </div>
           )}
 
-          {/* Message form */}
           <form
             ref={formRef}
             onSubmit={handleFormSubmit}

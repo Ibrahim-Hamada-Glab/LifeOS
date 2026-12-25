@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { handle, readBody } from "@/lib/api";
-import { deleteChatSession, getChatSessionWithMessages, renameChatSession } from "../../_lib/sessions";
+import { MAX_SESSION_TITLE, deleteChatSession, getChatSessionWithMessages, renameChatSession } from "../../_lib/sessions";
 
 type Params = { id: string };
 
 const renameSessionSchema = z.strictObject({
-  title: z.string().trim().min(1).max(80),
+  title: z.string().trim().min(1).max(MAX_SESSION_TITLE),
 });
 
 export const GET = handle<Params>((_, { id }) => getChatSessionWithMessages(id));

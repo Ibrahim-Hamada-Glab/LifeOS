@@ -5,6 +5,7 @@ import { settings } from "@/db/schema";
 import {
   AI_PROVIDERS,
   AI_PROVIDER_DEFAULTS,
+  isHttpUrl,
   type AiProvider,
   type AiSettingsRecord,
   type PublicAiSettings,
@@ -13,6 +14,12 @@ import {
 
 const SETTING_KEYS = ["aiProvider", "aiModel", "aiApiKey", "aiBaseUrl", "aiProviderConfigs"] as const;
 
+const OFFICIAL_PROVIDER_HOSTS: Record<AiProvider, string> = {
+  anthropic: "api.anthropic.com",
+  google: "generativelanguage.googleapis.com",
+  openai: "api.openai.com",
+};
+
 type ProviderConfigEntry = {
   model?: string;
   baseUrl?: string;
@@ -20,16 +27,6 @@ type ProviderConfigEntry = {
 };
 
 type ProviderConfigMap = Partial<Record<AiProvider, ProviderConfigEntry>>;
-
-function isHttpUrl(value: string): boolean {
-  if (!value) return true;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 export const updateAiSettingsSchema = z
   .strictObject({
@@ -53,10 +50,39 @@ export function maskApiKey(key: string): string {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
-function getEnvApiKey(provider: AiProvider): string {
+/** True only when baseUrl points to the provider's official host (so env keys never leak to custom URLs). */
+export function isOfficialProviderBaseUrl(provider: AiProvider, baseUrl: string): boolean {
+  const target = baseUrl.trim() || AI_PROVIDER_DEFAULTS[provider].defaultBaseUrl;
+  try {
+    const parsed = new URL(target);
+    return parsed.hostname.toLowerCase() === OFFICIAL_PROVIDER_HOSTS[provider];
+  } catch {
+    return false;
+  }
+}
+
+function getScopedEnvApiKey(provider: AiProvider, baseUrl: string): string {
+  if (!isOfficialProviderBaseUrl(provider, baseUrl)) return "";
   if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY?.trim() ?? "";
   if (provider === "google") return (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim() ?? "";
   return process.env.OPENAI_API_KEY?.trim() ?? "";
+}
+
+/** Checks that the active provider configuration is ready before persisting a user turn. */
+export function validateProviderReady(config: AiSettingsRecord): string | null {
+  if (!config.model.trim()) {
+    return "No AI model is configured. Choose a model in AI Settings.";
+  }
+  if (config.provider === "anthropic" && !config.apiKey) {
+    return "Anthropic API key is missing. Add your API key in AI Settings.";
+  }
+  if (config.provider === "google" && !config.apiKey) {
+    return "Google Gemini API key is missing. Add your API key in AI Settings.";
+  }
+  if (config.provider === "openai" && isOfficialProviderBaseUrl("openai", config.baseUrl) && !config.apiKey) {
+    return "OpenAI API key is missing. Add your API key or switch Base URL to local Ollama in AI Settings.";
+  }
+  return null;
 }
 
 function parseJsonSafe(raw: string): unknown {
@@ -124,7 +150,7 @@ export function getAiSettings(): AiSettingsRecord {
     provider,
     model,
     baseUrl,
-    apiKey: savedKey || getEnvApiKey(provider),
+    apiKey: savedKey || getScopedEnvApiKey(provider, baseUrl),
   };
 }
 
@@ -152,7 +178,7 @@ export function getPublicAiSettings(): PublicAiSettings {
       (isActive && typeof raw.aiApiKey === "string" ? raw.aiApiKey.trim() : undefined) ??
       stored?.apiKey?.trim() ??
       "";
-    const envKey = getEnvApiKey(provider);
+    const envKey = getScopedEnvApiKey(provider, baseUrl);
 
     providerConfigs[provider] = {
       model,

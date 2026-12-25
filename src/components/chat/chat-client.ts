@@ -1,3 +1,4 @@
+import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
 import type {
   ChatContext,
   ChatMessageDTO,
@@ -21,6 +22,20 @@ export type ProjectOption = {
   color: string;
 };
 
+/** Inserts or promotes a chat session to the top of the list with an updated timestamp. */
+export function upsertSessionList(
+  sessions: ChatSessionDTO[],
+  sessionId: string,
+  title: string,
+  now = new Date().toISOString(),
+): ChatSessionDTO[] {
+  const existing = sessions.find((s) => s.id === sessionId);
+  const entry: ChatSessionDTO = existing
+    ? { ...existing, title, updatedAt: now }
+    : { id: sessionId, title, createdAt: now, updatedAt: now };
+  return [entry, ...sessions.filter((s) => s.id !== sessionId)];
+}
+
 export function fetchChatSessions(): Promise<ChatSessionDTO[]> {
   return apiFetch<ChatSessionDTO[]>("/api/chat/sessions");
 }
@@ -30,13 +45,6 @@ export function fetchChatSessionDetail(id: string): Promise<{
   messages: ChatMessageDTO[];
 }> {
   return apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`);
-}
-
-export function createChatSession(title?: string): Promise<ChatSessionDTO> {
-  return apiFetch<ChatSessionDTO>("/api/chat/sessions", {
-    method: "POST",
-    body: title ? { title } : {},
-  });
 }
 
 export function renameChatSession(id: string, title: string): Promise<ChatSessionDTO> {
@@ -63,8 +71,8 @@ export async function fetchWorkspaceContextOptions(): Promise<{
   projects: ProjectOption[];
 }> {
   const [notes, projects] = await Promise.all([
-    apiFetch<NoteOption[]>("/api/pages").catch(() => []),
-    apiFetch<ProjectOption[]>("/api/projects").catch(() => []),
+    apiFetch<NoteOption[]>("/api/pages"),
+    apiFetch<ProjectOption[]>("/api/projects"),
   ]);
   return { notes, projects };
 }
@@ -105,51 +113,14 @@ export async function streamChatMessage(params: {
     throw new Error("The server returned an empty stream.");
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let dataLines: string[] = [];
-
-  const dispatchFrame = () => {
-    if (dataLines.length === 0) return;
-    const raw = dataLines.join("\n").trim();
-    dataLines = [];
-    if (!raw || raw === "[DONE]") return;
+  for await (const frame of iterateSseFrames(response.body)) {
+    const raw = frame.data.trim();
+    if (!raw || raw === "[DONE]") continue;
     try {
       const event = JSON.parse(raw) as ChatStreamEvent;
       params.onEvent(event);
     } catch {
-      // Ignore malformed SSE comments or non-JSON keepalives
+      // Ignore non-JSON SSE keepalives
     }
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let idx = buffer.indexOf("\n");
-      while (idx !== -1) {
-        const line = buffer.slice(0, idx).replace(/\r$/, "");
-        buffer = buffer.slice(idx + 1);
-        if (line === "") {
-          dispatchFrame();
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trimStart());
-        }
-        idx = buffer.indexOf("\n");
-      }
-    }
-
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-      for (const line of buffer.split(/\r?\n/)) {
-        if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
-      }
-    }
-    dispatchFrame();
-  } finally {
-    reader.releaseLock();
   }
 }

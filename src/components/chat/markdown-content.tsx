@@ -3,9 +3,12 @@
 import { Check, Copy } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
-function isSafeHref(href: string): boolean {
+const COPY_FEEDBACK_MS = 1800;
+
+/** Allows only single-slash app-relative paths or http(s) URLs; rejects protocol-relative `//host` and `javascript:`. */
+export function isSafeHref(href: string): boolean {
   const trimmed = href.trim();
-  if (trimmed.startsWith("/")) return true;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
@@ -32,7 +35,7 @@ function renderInline(text: string): ReactNode[] {
         <code
           key={key++}
           dir="ltr"
-          className="rounded bg-bg/80 px-1.5 py-0.5 font-mono text-[0.85em] text-accent-fg border border-line/60"
+          className="rounded border border-line/60 bg-bg/80 px-1.5 py-0.5 font-mono text-[0.85em] text-accent-fg"
         >
           {token.slice(1, -1)}
         </code>,
@@ -61,7 +64,7 @@ function renderInline(text: string): ReactNode[] {
             href={href}
             target={external ? "_blank" : undefined}
             rel={external ? "noopener noreferrer" : undefined}
-            className="underline decoration-accent/60 underline-offset-2 text-accent-fg hover:decoration-accent"
+            className="text-accent-fg underline decoration-accent/60 underline-offset-2 hover:decoration-accent"
           >
             {label}
           </a>,
@@ -88,7 +91,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
     } catch {
       // Clipboard blocked in insecure context
     }
@@ -135,7 +138,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Fenced code block
     const fence = line.match(/^```([\w-]*)\s*$/);
     if (fence) {
       const language = fence[1] ?? "";
@@ -150,7 +152,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Headings
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
       blocks.push({ type: "heading", level: heading[1].length, content: heading[2].trim() });
@@ -158,7 +159,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Unordered list
     if (/^\s*[-*•]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
@@ -169,7 +169,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Ordered list
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
@@ -180,7 +179,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Blockquote
     if (/^\s*>\s?/.test(line)) {
       const quoteLines: string[] = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
@@ -191,7 +189,6 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Paragraph
     const paraLines: string[] = [line];
     i++;
     while (
