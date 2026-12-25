@@ -8,9 +8,12 @@
     "start": "next start -H localhost",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "mcp": "tsx mcp/server.ts",
+    "build:mcp": "esbuild mcp/server.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=mcp/server.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.96.0",
@@ -26,7 +29,9 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
