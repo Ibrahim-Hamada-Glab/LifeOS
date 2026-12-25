@@ -1,5 +1,4 @@
 import { handle, readQuery } from "@/lib/api";
-import { listJournalEntries } from "@/services/journal";
-import { dateRangeSchema } from "@/services/validation";
+import { journalFilterSchema, listJournalEntries } from "@/services/journal";
 
-export const GET = handle((request) => listJournalEntries(readQuery(request, dateRangeSchema)));
+export const GET = handle((request) => listJournalEntries(readQuery(request, journalFilterSchema)));

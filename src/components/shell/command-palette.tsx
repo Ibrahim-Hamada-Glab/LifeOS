@@ -4,12 +4,14 @@ import { FilePlus, Keyboard, ListPlus, Moon, PilcrowLeft, Search, type LucideIco
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { Modal } from "@/components/modal";
-import { apiFetch } from "@/lib/client-api";
+import { ApiError, apiFetch } from "@/lib/client-api";
+import { MAX_SEARCH } from "@/lib/limits";
 import { NAV_ITEMS } from "@/lib/nav";
 import type { SearchResult } from "@/services/search";
 import { useShell } from "./shell-context";
 
 const SEARCH_DELAY_MS = 150;
+const OUTAGE = "Search is not responding. Check that LifeOS is still running.";
 
 const RESULT_SECTIONS: Record<SearchResult["type"], { label: string; href: string }> = {
   page: { label: "Note", href: "/notes" },
@@ -25,21 +27,25 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { settings, saveSettings, openOverlay } = useShell();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [search, setSearch] = useState<{ text: string; results: SearchResult[]; error?: string }>({
+    text: "",
+    results: [],
+  });
   const [active, setActive] = useState(0);
   const text = query.trim();
+  // Results belong to one query. While a new search runs, the old ones must not be selectable.
+  const pending = search.text !== text;
+  const results = pending ? [] : search.results;
+  const error = pending ? undefined : search.error;
 
   useEffect(() => {
     let stale = false;
     const timer = setTimeout(async () => {
       try {
         const found = text ? await apiFetch<SearchResult[]>(`/api/search?${new URLSearchParams({ q: text })}`) : [];
-        if (stale) return;
-        setResults(found);
-        setFailed(false);
-      } catch {
-        if (!stale) setFailed(true);
+        if (!stale) setSearch({ text, results: found });
+      } catch (cause) {
+        if (!stale) setSearch({ text, results: [], error: cause instanceof ApiError ? cause.message : OUTAGE });
       }
     }, SEARCH_DELAY_MS);
     return () => {
@@ -121,6 +127,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           aria-activedescendant={items.length > 0 ? `palette-${activeIndex}` : undefined}
           placeholder="Search or run a command"
           dir="auto"
+          maxLength={MAX_SEARCH}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -150,10 +157,12 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      {items.length === 0 && !failed && <p className="px-5 pb-5 text-sm text-muted">Nothing matches “{text}”.</p>}
-      {failed && (
+      {items.length === 0 && !error && (
+        <p className="px-5 pb-5 text-sm text-muted">{pending ? "Searching…" : `Nothing matches “${text}”.`}</p>
+      )}
+      {error && (
         <p role="alert" className="px-5 pb-4 text-sm text-muted">
-          Search is not responding. Check that LifeOS is still running.
+          {error}
         </p>
       )}
     </Modal>

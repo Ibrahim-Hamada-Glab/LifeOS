@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { pages } from "@/db/schema";
 import { found, InvalidInputError } from "./errors";
-import { iconSchema, idSchema, patchOf, tagsSchema, titleSchema } from "./validation";
+import { iconSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
 export const createPageSchema = z.strictObject({
   title: titleSchema,
@@ -16,11 +16,21 @@ export const createPageSchema = z.strictObject({
 });
 export const updatePageSchema = patchOf(createPageSchema);
 
+export const pageFilterSchema = pagingSchema.extend({ isFavorite: z.stringbool().optional() });
+
 const { content: _content, ...summaryColumns } = getTableColumns(pages);
 
 /** Lists pages without their content, favorites first. */
-export function listPages() {
-  return getDb().select(summaryColumns).from(pages).orderBy(desc(pages.isFavorite), desc(pages.updatedAt)).all();
+export function listPages(filter: z.infer<typeof pageFilterSchema> = {}) {
+  const { limit, offset } = pageOf(filter);
+  return getDb()
+    .select(summaryColumns)
+    .from(pages)
+    .where(filter.isFavorite === undefined ? undefined : eq(pages.isFavorite, filter.isFavorite))
+    .orderBy(desc(pages.isFavorite), desc(pages.updatedAt), desc(pages.id))
+    .limit(limit)
+    .offset(offset)
+    .all();
 }
 
 export function getPage(id: string) {

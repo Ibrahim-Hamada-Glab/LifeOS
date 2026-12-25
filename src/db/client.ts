@@ -6,12 +6,29 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import * as schema from "./schema";
 import { seedOnce } from "./seed";
 
-export type Db = BetterSQLite3Database<typeof schema>;
+export type Db = BetterSQLite3Database<typeof schema> & { $client: Database.Database };
 
 const BUSY_TIMEOUT_MS = 5000;
 
 // Cached on globalThis so dev hot reloads reuse one connection.
 const cache = globalThis as typeof globalThis & { __lifeosDb?: Db };
+
+/**
+ * Applies pending migrations with foreign keys off. Drizzle rebuilds a table by dropping the old
+ * one, which would otherwise cascade to its child rows. The pragma is ignored inside a
+ * transaction, so it has to be set out here.
+ */
+export function applyMigrations(db: Db, migrationsFolder: string) {
+  const sqlite = db.$client;
+  sqlite.pragma("foreign_keys = OFF");
+  migrate(db, { migrationsFolder });
+  const broken = sqlite.pragma("foreign_key_check") as { table: string }[];
+  if (broken.length > 0) {
+    const tables = [...new Set(broken.map((row) => row.table))].join(", ");
+    throw new Error(`Database has broken links after migrating, in: ${tables}`);
+  }
+  sqlite.pragma("foreign_keys = ON");
+}
 
 function openDb(): Db {
   const file = process.env.LIFEOS_DB_PATH ?? path.join(process.cwd(), "data", "lifeos.db");
@@ -21,9 +38,8 @@ function openDb(): Db {
   try {
     // WAL lets the web app and the MCP server read and write at the same time.
     sqlite.pragma("journal_mode = WAL");
-    sqlite.pragma("foreign_keys = ON");
     const db = drizzle(sqlite, { schema });
-    migrate(db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
+    applyMigrations(db, path.join(process.cwd(), "drizzle"));
     seedOnce(db);
     return db;
   } catch (error) {

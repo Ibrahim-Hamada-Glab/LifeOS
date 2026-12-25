@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { PROJECT_STATUSES, projects } from "@/db/schema";
 import { found } from "./errors";
-import { colorSchema, dateSchema, patchOf, titleSchema } from "./validation";
+import { colorSchema, dateSchema, pageOf, pagingSchema, patchOf, titleSchema } from "./validation";
 
 export const createProjectSchema = z.strictObject({
   title: titleSchema,
@@ -14,8 +14,18 @@ export const createProjectSchema = z.strictObject({
 });
 export const updateProjectSchema = patchOf(createProjectSchema);
 
-export function listProjects() {
-  return getDb().select().from(projects).orderBy(desc(projects.createdAt)).all();
+export const projectFilterSchema = pagingSchema.extend({ status: z.enum(PROJECT_STATUSES).optional() });
+
+export function listProjects(filter: z.infer<typeof projectFilterSchema> = {}) {
+  const { limit, offset } = pageOf(filter);
+  return getDb()
+    .select()
+    .from(projects)
+    .where(filter.status ? eq(projects.status, filter.status) : undefined)
+    .orderBy(desc(projects.createdAt), desc(projects.id))
+    .limit(limit)
+    .offset(offset)
+    .all();
 }
 
 export function getProject(id: string) {

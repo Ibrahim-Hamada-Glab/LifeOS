@@ -3,15 +3,16 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { pages, tags, tasks } from "@/db/schema";
 import { found } from "./errors";
-import { colorSchema, patchOf, tagNameSchema } from "./validation";
+import { colorSchema, pageOf, patchOf, tagNameSchema, type Paging } from "./validation";
 
 export const createTagSchema = z.strictObject({ name: tagNameSchema, color: colorSchema.optional() });
 export const updateTagSchema = patchOf(createTagSchema);
 
 const TAGGED_TABLES = [pages, tasks] as const;
 
-export function listTags() {
-  return getDb().select().from(tags).orderBy(asc(tags.name)).all();
+export function listTags(paging: Paging = {}) {
+  const { limit, offset } = pageOf(paging);
+  return getDb().select().from(tags).orderBy(asc(tags.name)).limit(limit).offset(offset).all();
 }
 
 export function createTag(input: z.infer<typeof createTagSchema>) {

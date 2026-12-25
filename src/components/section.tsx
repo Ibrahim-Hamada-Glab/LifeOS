@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
 
 export function PageHeader({ title, description }: { title: string; description: string }) {
   return (
@@ -33,19 +34,26 @@ export function ItemList({ items, empty }: { items: ListItem[]; empty: string })
     );
   }
   return (
-    <ul className="divide-y divide-line">
-      {items.map(({ id, title, icon, color, detail }) => (
-        <li key={id} className="flex items-center gap-3 px-1 py-2.5 text-sm">
-          {icon && <span aria-hidden="true">{icon}</span>}
-          {color && !icon && (
-            <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-          )}
-          <span className="truncate" dir="auto">
-            {title}
-          </span>
-          {detail && <span className="ms-auto shrink-0 text-xs text-muted">{detail}</span>}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="divide-y divide-line">
+        {items.map(({ id, title, icon, color, detail }) => (
+          <li key={id} className="flex items-center gap-3 px-1 py-2.5 text-sm">
+            {icon && <span aria-hidden="true">{icon}</span>}
+            {color && !icon && (
+              <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+            )}
+            <span className="truncate" dir="auto">
+              {title}
+            </span>
+            {detail && <span className="ms-auto shrink-0 text-xs text-muted">{detail}</span>}
+          </li>
+        ))}
+      </ul>
+      {items.length >= DEFAULT_LIST_LIMIT && (
+        <p className="px-1 pt-3 text-xs text-muted">
+          <bdi>Showing the first {DEFAULT_LIST_LIMIT}. Use search to find the rest.</bdi>
+        </p>
+      )}
+    </>
   );
 }

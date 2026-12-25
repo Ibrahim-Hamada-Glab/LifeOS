@@ -2,21 +2,28 @@ import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { journalEntries } from "@/db/schema";
+import { MAX_MOOD } from "@/lib/limits";
 import { found } from "./errors";
-import { patchOf, type DateRange } from "./validation";
-
-const MAX_MOOD = 32;
+import { dateSchema, pageOf, pagingSchema, patchOf } from "./validation";
 
 export const saveJournalSchema = patchOf(
   z.strictObject({ content: z.string(), mood: z.string().trim().min(1).max(MAX_MOOD).nullable() }),
 );
 
-export function listJournalEntries({ from, to }: DateRange = {}) {
+export const journalFilterSchema = pagingSchema.extend({
+  from: dateSchema.optional(),
+  to: dateSchema.optional(),
+});
+
+export function listJournalEntries({ from, to, ...paging }: z.infer<typeof journalFilterSchema> = {}) {
+  const { limit, offset } = pageOf(paging);
   return getDb()
     .select()
     .from(journalEntries)
     .where(and(from ? gte(journalEntries.date, from) : undefined, to ? lte(journalEntries.date, to) : undefined))
     .orderBy(desc(journalEntries.date))
+    .limit(limit)
+    .offset(offset)
     .all();
 }
 
