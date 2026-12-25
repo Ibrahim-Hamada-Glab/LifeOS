@@ -271,7 +271,8 @@ export function TasksWorkspace({
     setTasks(nextTasks);
 
     try {
-      const results = await Promise.all(
+      // Wait for every save, so a re-sync after a failure never reads tasks that are still being reordered
+      const results = await Promise.allSettled(
         patches.map((p) =>
           apiFetch<TaskItem>(`/api/tasks/${p.id}`, {
             method: "PATCH",
@@ -279,7 +280,9 @@ export function TasksWorkspace({
           }),
         ),
       );
-      const savedById = new Map(results.map((r) => [r.id, r]));
+      const saved = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      if (saved.length < results.length) throw new Error("Some tasks were not saved");
+      const savedById = new Map(saved.map((task) => [task.id, task]));
       setTasks((prev) => prev.map((t) => savedById.get(t.id) ?? t));
     } catch {
       // For a single-card patch revert that card; for multi-card rebalance re-sync authoritative state from SQLite

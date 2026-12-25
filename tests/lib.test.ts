@@ -76,7 +76,7 @@ describe("apiFetch", () => {
 
 describe("fetchAll", () => {
   it("reads past the largest page and keeps the filter", async () => {
-    const rows = Array.from({ length: MAX_LIST_LIMIT + 1 }, (_, index) => index);
+    const rows = Array.from({ length: MAX_LIST_LIMIT + 1 }, (_, index) => ({ id: String(index) }));
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       urls.push(url);
@@ -87,5 +87,13 @@ describe("fetchAll", () => {
     await expect(fetchAll("/api/tasks", { dueFrom: "2026-01-01" })).resolves.toEqual(rows);
     expect(urls).toHaveLength(2);
     expect(urls.every((url) => url.includes("dueFrom=2026-01-01"))).toBe(true);
+  });
+
+  it("returns a row that moved to a later page once, with its newest values", async () => {
+    const first = Array.from({ length: MAX_LIST_LIMIT }, (_, index) => ({ id: String(index), order: index }));
+    const moved = { id: "0", order: 9999 };
+    const pages = [first, [moved]];
+    vi.stubGlobal("fetch", async () => Response.json(pages.shift()));
+    await expect(fetchAll("/api/tasks")).resolves.toEqual([...first.slice(1), moved]);
   });
 });
