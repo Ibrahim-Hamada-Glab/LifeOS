@@ -706,7 +706,7 @@ export function NotesWorkspace({
                 aria-live="polite"
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
                   saveStatus === "error"
-                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                     : "bg-bg text-muted"
                 }`}
               >
@@ -740,7 +740,7 @@ export function NotesWorkspace({
                 aria-label={isFavorite ? "Unpin note" : "Pin note to dashboard"}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                   isFavorite
-                    ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
                     : "border-line bg-bg text-muted hover:text-fg"
                 }`}
               >

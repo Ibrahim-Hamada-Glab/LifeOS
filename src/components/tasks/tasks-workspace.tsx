@@ -458,7 +458,7 @@ export function TasksWorkspace({
                 dateScope === scope.id
                   ? "border-accent bg-indigo-500/15 text-accent-fg"
                   : scope.id === "overdue" && scope.count > 0
-                    ? "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300"
                     : "border-line bg-bg text-muted hover:text-fg"
               }`}
             >
@@ -666,7 +666,7 @@ export function TasksWorkspace({
                         <span
                           className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
                             overdue
-                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                              ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                               : task.dueDate === today
                                 ? "bg-indigo-500/15 text-accent-fg"
                                 : "bg-bg text-muted"

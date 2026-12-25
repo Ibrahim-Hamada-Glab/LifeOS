@@ -42,12 +42,12 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
 export const PRIORITY_META: Record<TaskPriority, { label: string; badgeClass: string; dotClass: string }> = {
   high: {
     label: "High",
-    badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+    badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
     dotClass: "bg-rose-500",
   },
   medium: {
     label: "Medium",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
     dotClass: "bg-amber-500",
   },
   low: {

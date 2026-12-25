@@ -72,11 +72,11 @@ const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medi
 const PRIORITY_STYLES: Record<DashboardTask["priority"], { label: string; className: string }> = {
   high: {
     label: "High",
-    className: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+    className: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
   },
   medium: {
     label: "Medium",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
   },
   low: {
     label: "Low",
@@ -440,7 +440,7 @@ export function DashboardClient({
                             {priorityMeta.label}
                           </span>
                           {overdue && task.dueDate && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-700 dark:text-rose-300">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />
                               <span>Overdue · {formatShortDate(task.dueDate)}</span>
                             </span>
@@ -601,7 +601,7 @@ export function DashboardClient({
                         <span
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                             stats.current > 0
-                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                               : "bg-surface text-muted"
                           }`}
                         >
@@ -667,7 +667,7 @@ export function DashboardClient({
                         {project.targetDate && (
                           <span
                             className={`shrink-0 text-xs ${
-                              pastTarget ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted"
+                              pastTarget ? "font-medium text-rose-700 dark:text-rose-400" : "text-muted"
                             }`}
                           >
                             Target {formatShortDate(project.targetDate)}
