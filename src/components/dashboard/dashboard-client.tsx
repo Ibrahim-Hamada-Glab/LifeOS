@@ -9,11 +9,11 @@ import {
   Circle,
   FilePlus,
   FileText,
-  Flame,
   FolderKanban,
   ListPlus,
   Pin,
   Plus,
+  Repeat,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
@@ -80,12 +80,6 @@ type DashboardProps = {
 };
 
 const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
-
-const PRIORITY_STYLES: Record<DashboardTask["priority"], string> = {
-  high: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
-  medium: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  low: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-};
 
 export function DashboardClient({
   today,
@@ -193,8 +187,6 @@ export function DashboardClient({
       return a.order - b.order;
     });
   }, [tasks, today]);
-
-  const doneTodayCount = useMemo(() => todayTasks.filter((task) => task.status === "done").length, [todayTasks]);
 
   // Single O(logs) pass for all habits
   const habitStats = useMemo(() => {
@@ -339,22 +331,11 @@ export function DashboardClient({
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Header & Quick Actions */}
-      <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 sm:p-6">
+      <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:px-5">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
             <p className="text-xs font-medium tracking-wide text-muted uppercase">{formatLongDate(today)}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{t(`greeting.${greeting}`)}</h1>
-            <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
-                <CheckCircle2 className="size-3.5 text-accent-fg" aria-hidden="true" />
-                {/* bdi keeps the numbers in order in a right-to-left layout. */}
-                <bdi>{t("tasksDoneCount", { done: doneTodayCount, count: todayTasks.length })}</bdi>
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
-                <Flame className="size-3.5 text-amber-500" aria-hidden="true" />
-                <bdi>{t("habitsDoneCount", { done: habitsDoneCount, count: habits.length })}</bdi>
-              </span>
-            </div>
+            <h1 className="mt-0.5 text-xl font-semibold tracking-tight sm:text-2xl">{t(`greeting.${greeting}`)}</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -402,6 +383,7 @@ export function DashboardClient({
               <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
               <h2 className="text-base font-semibold">{t("tasksCard.title")}</h2>
               <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
+                {/* bdi keeps the number first in a right-to-left layout. */}
                 <bdi>{t("tasksLeft", { count: todayTasks.filter((task) => task.status !== "done").length })}</bdi>
               </span>
             </div>
@@ -414,96 +396,8 @@ export function DashboardClient({
             </Link>
           </div>
 
-          <div className="flex-1">
-            {todayTasks.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
-                <p className="text-sm text-muted">{t("tasksCard.empty")}</p>
-              </div>
-            ) : (
-              <ul className="space-y-1.5">
-                {todayTasks.map((task) => {
-                  const done = task.status === "done";
-                  const overdue = !done && task.dueDate !== null && task.dueDate < today;
-                  const project = task.projectId ? projectMap.get(task.projectId) : undefined;
-
-                  return (
-                    <li
-                      key={task.id}
-                      className={`group flex items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors ${
-                        overdue
-                          ? "border-rose-500/35 bg-rose-500/[0.06] dark:bg-rose-500/10"
-                          : "border-transparent bg-bg/60 hover:border-line"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void toggleTaskDone(task)}
-                        aria-label={
-                          done
-                            ? t("tasksCard.markIncomplete", { title: task.title })
-                            : t("tasksCard.markComplete", { title: task.title })
-                        }
-                        aria-pressed={done}
-                        className={`${CHECKBOX_HIT_AREA} mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg`}
-                      >
-                        {done ? (
-                          <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                        ) : (
-                          <Circle className="size-5" aria-hidden="true" />
-                        )}
-                      </button>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            href={`/tasks?id=${task.id}`}
-                            className={`truncate text-sm font-medium hover:text-accent-fg ${
-                              done ? "text-muted line-through" : "text-fg"
-                            }`}
-                            dir="auto"
-                          >
-                            {task.title}
-                          </Link>
-                        </div>
-
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className={`rounded-md border px-1.5 py-0.5 font-medium ${PRIORITY_STYLES[task.priority]}`}>
-                            {t(`common:priority.${task.priority}`)}
-                          </span>
-                          {task.status === "in_progress" && (
-                            <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg">
-                              {t("common:status.in_progress")}
-                            </span>
-                          )}
-                          {overdue && task.dueDate && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
-                              <AlertCircle className="size-3" aria-hidden="true" />
-                              <span>{t("tasksCard.overdueDate", { date: fmt.shortDate(task.dueDate) })}</span>
-                            </span>
-                          )}
-                          {project && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-muted">
-                              <span
-                                className="size-2 shrink-0 rounded-full"
-                                style={{ backgroundColor: project.color }}
-                                aria-hidden="true"
-                              />
-                              <span className="max-w-[120px] truncate" dir="auto">
-                                {project.title}
-                              </span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-
           {/* Inline Quick-Add Task */}
-          <form onSubmit={handleQuickAddTask} className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <form onSubmit={handleQuickAddTask} className="mb-4 flex flex-wrap items-center gap-2">
             <label htmlFor={quickTaskId} className="sr-only">
               {t("tasksCard.quickAddLabel")}
             </label>
@@ -544,13 +438,99 @@ export function DashboardClient({
               </button>
             </div>
           </form>
+
+          <div className="flex-1">
+            {todayTasks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
+                <p className="text-sm text-muted">{t("tasksCard.empty")}</p>
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {todayTasks.map((task) => {
+                  const done = task.status === "done";
+                  const overdue = !done && task.dueDate !== null && task.dueDate < today;
+                  const project = task.projectId ? projectMap.get(task.projectId) : undefined;
+
+                  return (
+                    <li
+                      key={task.id}
+                      className="group flex items-start gap-3 rounded-xl border border-transparent bg-bg/60 px-3 py-2.5 transition-colors hover:border-line"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void toggleTaskDone(task)}
+                        aria-label={
+                          done
+                            ? t("tasksCard.markIncomplete", { title: task.title })
+                            : t("tasksCard.markComplete", { title: task.title })
+                        }
+                        aria-pressed={done}
+                        className={`${CHECKBOX_HIT_AREA} mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg`}
+                      >
+                        {done ? (
+                          <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Circle className="size-5" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/tasks?id=${task.id}`}
+                            className={`truncate text-sm font-medium hover:text-accent-fg ${
+                              done ? "text-muted line-through" : "text-fg"
+                            }`}
+                            dir="auto"
+                          >
+                            {task.title}
+                          </Link>
+                        </div>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs empty:hidden">
+                          {task.priority === "high" && (
+                            <span className="rounded-md border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
+                              {t("tasksCard.highPriority")}
+                            </span>
+                          )}
+                          {task.status === "in_progress" && (
+                            <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg">
+                              {t("common:status.in_progress")}
+                            </span>
+                          )}
+                          {overdue && task.dueDate && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
+                              <AlertCircle className="size-3" aria-hidden="true" />
+                              <span>{t("tasksCard.overdueDate", { date: fmt.shortDate(task.dueDate) })}</span>
+                            </span>
+                          )}
+                          {project && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-muted">
+                              <span
+                                className="size-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: project.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="max-w-[120px] truncate" dir="auto">
+                                {project.title}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </section>
 
         {/* Card 2 — Daily Habits */}
         <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Flame className="size-4 text-amber-500" aria-hidden="true" />
+              <Repeat className="size-4 text-accent-fg" aria-hidden="true" />
               <h2 className="text-base font-semibold">{t("habitsCard.title")}</h2>
             </div>
             <Link
@@ -563,27 +543,29 @@ export function DashboardClient({
           </div>
 
           {/* Daily Progress Bar */}
-          <div className="mb-4 rounded-xl bg-bg p-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-medium text-muted">{t("habitsCard.progressLabel")}</span>
-              <span dir="ltr" className="font-semibold text-fg">
-                {habitsDoneCount} / {habits.length} ({habitPct}%)
-              </span>
-            </div>
-            <div
-              role="progressbar"
-              aria-label={t("habitsCard.progressAria")}
-              aria-valuenow={habitPct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              className="h-2 w-full overflow-hidden rounded-full bg-line"
-            >
+          {habitStats.length > 0 && (
+            <div className="mb-4 rounded-xl bg-bg p-3">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-medium text-muted">{t("habitsCard.progressLabel")}</span>
+                <span dir="ltr" className="font-semibold text-fg">
+                  {habitsDoneCount} / {habits.length} ({habitPct}%)
+                </span>
+              </div>
               <div
-                className="h-full rounded-full bg-accent transition-[width] duration-300"
-                style={{ width: `${habitPct}%` }}
-              />
+                role="progressbar"
+                aria-label={t("habitsCard.progressAria")}
+                aria-valuenow={habitPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-2 w-full overflow-hidden rounded-full bg-line"
+              >
+                <div
+                  className="h-full rounded-full bg-accent transition-[width] duration-300"
+                  style={{ width: `${habitPct}%` }}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="flex-1">
             {habitStats.length === 0 ? (
@@ -628,13 +610,14 @@ export function DashboardClient({
                             {habit.icon}
                           </span>
                         )}
-                        <span
-                          className={`min-w-0 flex-1 truncate text-sm font-medium ${
-                            checked ? "text-muted line-through" : "text-fg"
-                          }`}
-                          dir="auto"
-                        >
-                          {habit.title}
+                        {/* The title is only as wide as its text, so an Arabic title stays beside its icon. */}
+                        <span className="flex min-w-0 flex-1">
+                          <span
+                            className={`truncate text-sm font-medium ${checked ? "text-muted line-through" : "text-fg"}`}
+                            dir="auto"
+                          >
+                            {habit.title}
+                          </span>
                         </span>
                         <span
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -643,7 +626,7 @@ export function DashboardClient({
                               : "bg-surface text-muted"
                           }`}
                         >
-                          <span aria-hidden="true">🔥</span>
+                          {stats.current > 0 && <span aria-hidden="true">🔥</span>}
                           <bdi>{t("streakDays", { count: stats.current })}</bdi>
                         </span>
                       </button>
@@ -783,8 +766,10 @@ export function DashboardClient({
                       {note.icon || <FileText className="size-4 text-muted" />}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-fg" dir="auto">
-                        {note.title}
+                      <p className="flex">
+                        <span className="truncate text-sm font-medium text-fg" dir="auto">
+                          {note.title}
+                        </span>
                       </p>
                       {note.tags.length > 0 && (
                         <div className="mt-0.5 flex flex-wrap gap-1">

@@ -1,0 +1,3 @@
+# Vendored skill: keep exact bytes, CRLF breaks its shell launcher
+.claude/skills/impeccable/** -text
+.claude/agents/impeccable-*.md -text
