@@ -25,7 +25,14 @@ import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
 import { BlockEditor } from "./block-editor";
 import { blocksToMarkdown, markdownToBlocks, type EditorBlock } from "./blocks";
-import { overlayUnsavedNote, type NoteAutosavePatch } from "./note-overlay";
+import {
+  applyMetadataSummaryPatch,
+  MetadataUpdater,
+  overlayUnsavedNote,
+  type NoteAutosavePatch,
+  type NoteMetadataField,
+  type NoteMetadataFields,
+} from "./note-overlay";
 import { NotesTree, type NoteSummary } from "./notes-tree";
 
 export type FullNote = NoteSummary & {
@@ -121,18 +128,16 @@ export function NotesWorkspace({
       send: (pageId, body, opts) =>
         apiRequest<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body, keepalive: opts.keepalive }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
-      onSaved: (pageId, updated) => {
+      onSaved: (pageId, updated, payload) => {
+        // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
+        // so content autosaves never overwrite optimistic metadata changes.
+        const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
         setPages((prev) =>
           prev.map((item) =>
             item.id === pageId
               ? {
                   ...item,
-                  title: updated.title,
-                  icon: updated.icon,
-                  parentId: updated.parentId,
-                  projectId: updated.projectId,
-                  tags: updated.tags,
-                  isFavorite: updated.isFavorite,
+                  title: payload.title !== undefined && queuedTitle === undefined ? updated.title : item.title,
                   updatedAt: updated.updatedAt,
                 }
               : item,
@@ -150,8 +155,65 @@ export function NotesWorkspace({
     });
   }
 
+  // Serialized per-note metadata updater with field-level sequence tracking and server-confirmed rollback
+  const metadataRef = useRef<MetadataUpdater<FullNote> | null>(null);
+  if (!metadataRef.current) {
+    metadataRef.current = new MetadataUpdater<FullNote>({
+      send: (pageId, patch) => apiFetch<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body: patch }),
+      onSuccess: (pageId, field, value, updated) => {
+        // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
+        setPages((prev) =>
+          prev.map((item) =>
+            item.id === pageId ? applyMetadataSummaryPatch(item, field, value, updated.updatedAt) : item,
+          ),
+        );
+      },
+      onRollback: (pageId, field, committedValue, cause) => {
+        setPages((prev) =>
+          prev.map((item) => (item.id === pageId ? { ...item, [field]: committedValue } : item)),
+        );
+        if (activePageIdRef.current === pageId) {
+          switch (field) {
+            case "icon":
+              setIcon(committedValue as string | null);
+              break;
+            case "isFavorite":
+              setIsFavorite(committedValue as boolean);
+              break;
+            case "projectId":
+              setProjectId(committedValue as string | null);
+              break;
+            case "parentId":
+              setParentId(committedValue as string | null);
+              break;
+            case "tags":
+              setPageTags(committedValue as string[]);
+              break;
+          }
+        }
+        notifyRef.current(cause instanceof Error ? cause.message : "Could not update note.");
+      },
+    });
+    if (initialSelected) {
+      metadataRef.current.syncCommitted(initialSelected.id, {
+        icon: initialSelected.icon,
+        isFavorite: initialSelected.isFavorite,
+        projectId: initialSelected.projectId,
+        parentId: initialSelected.parentId,
+        tags: initialSelected.tags,
+      });
+    }
+  }
+
   const applyLoadedNote = useCallback((full: FullNote) => {
     const merged = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    metadataRef.current?.syncCommitted(full.id, {
+      icon: full.icon,
+      isFavorite: full.isFavorite,
+      projectId: full.projectId,
+      parentId: full.parentId,
+      tags: full.tags,
+    });
     activePageIdRef.current = merged.id;
     setSelectedId(merged.id);
     setTitle(merged.title);
@@ -184,36 +246,16 @@ export function NotesWorkspace({
     return queueRef.current.flush(id);
   }, []);
 
-  /**
-   * Sends discrete metadata updates outside the content autosave queue, rolling back the field on
-   * failure so a rejected 4xx metadata change never poisons later content saves or masks status.
-   */
-  const updateMetadata = useCallback(
-    async (pageId: string, body: Record<string, unknown>, rollback: () => void) => {
-      try {
-        const updated = await apiFetch<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body });
-        setPages((prev) =>
-          prev.map((item) =>
-            item.id === pageId
-              ? {
-                  ...item,
-                  title: updated.title,
-                  icon: updated.icon,
-                  parentId: updated.parentId,
-                  projectId: updated.projectId,
-                  tags: updated.tags,
-                  isFavorite: updated.isFavorite,
-                  updatedAt: updated.updatedAt,
-                }
-              : item,
-          ),
-        );
-      } catch (cause) {
-        rollback();
-        notify(cause instanceof Error ? cause.message : "Could not update note.");
-      }
+  const commitMetadataField = useCallback(
+    <K extends NoteMetadataField>(
+      pageId: string,
+      field: K,
+      nextValue: NoteMetadataFields[K],
+      baselineValue: NoteMetadataFields[K],
+    ) => {
+      void metadataRef.current?.update(pageId, field, nextValue, baselineValue);
     },
-    [notify],
+    [],
   );
 
   // Flush with normal fetch on tab hide / unmount (updating status/retry cleanly), and keepalive only on pagehide
@@ -309,6 +351,13 @@ export function NotesWorkspace({
       if (seq !== selectionSeqRef.current) return;
 
       setLoadingPage(false);
+      metadataRef.current?.syncCommitted(created.id, {
+        icon: created.icon,
+        isFavorite: created.isFavorite,
+        projectId: created.projectId,
+        parentId: created.parentId,
+        tags: created.tags,
+      });
       setSelectedId(created.id);
       activePageIdRef.current = created.id;
       setTitle(created.title);
@@ -335,6 +384,7 @@ export function NotesWorkspace({
       const deletedId = deleteTarget.id;
       const fallbackParent = deleteTarget.parentId;
       queueRef.current?.discard(deletedId);
+      metadataRef.current?.discard(deletedId);
 
       const remaining = pages
         .filter((p) => p.id !== deletedId)
@@ -391,10 +441,7 @@ export function NotesWorkspace({
     const prevIcon = icon;
     setIcon(nextIcon);
     setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, icon: nextIcon } : p)));
-    void updateMetadata(pageId, { icon: nextIcon }, () => {
-      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, icon: prevIcon } : p)));
-      if (activePageIdRef.current === pageId) setIcon(prevIcon);
-    });
+    commitMetadataField(pageId, "icon", nextIcon, prevIcon);
   }
 
   function handleToggleFavorite() {
@@ -404,10 +451,7 @@ export function NotesWorkspace({
     const next = !prevFav;
     setIsFavorite(next);
     setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, isFavorite: next } : p)));
-    void updateMetadata(pageId, { isFavorite: next }, () => {
-      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, isFavorite: prevFav } : p)));
-      if (activePageIdRef.current === pageId) setIsFavorite(prevFav);
-    });
+    commitMetadataField(pageId, "isFavorite", next, prevFav);
   }
 
   function handleProjectChange(nextProjectId: string) {
@@ -416,9 +460,8 @@ export function NotesWorkspace({
     const prevProject = projectId;
     const value = nextProjectId || null;
     setProjectId(value);
-    void updateMetadata(pageId, { projectId: value }, () => {
-      if (activePageIdRef.current === pageId) setProjectId(prevProject);
-    });
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, projectId: value } : p)));
+    commitMetadataField(pageId, "projectId", value, prevProject);
   }
 
   function handleParentChange(nextParentId: string) {
@@ -428,10 +471,7 @@ export function NotesWorkspace({
     const value = nextParentId || null;
     setParentId(value);
     setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, parentId: value } : p)));
-    void updateMetadata(pageId, { parentId: value }, () => {
-      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, parentId: prevParent } : p)));
-      if (activePageIdRef.current === pageId) setParentId(prevParent);
-    });
+    commitMetadataField(pageId, "parentId", value, prevParent);
   }
 
   async function addTagToPage(raw: string) {
@@ -443,14 +483,12 @@ export function NotesWorkspace({
       setTagDraft("");
       return;
     }
-    const nextTags = [...pageTags, name];
+    const prevTags = pageTags;
+    const nextTags = [...prevTags, name];
     setPageTags(nextTags);
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, tags: nextTags } : p)));
     setTagDraft("");
-    void updateMetadata(pageId, { tags: nextTags }, () => {
-      if (activePageIdRef.current === pageId) {
-        setPageTags((curr) => curr.filter((t) => t !== name));
-      }
-    });
+    commitMetadataField(pageId, "tags", nextTags, prevTags);
 
     if (!allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
       try {
@@ -467,13 +505,11 @@ export function NotesWorkspace({
   function removeTagFromPage(name: string) {
     if (!selectedId) return;
     const pageId = selectedId;
-    const nextTags = pageTags.filter((t) => t !== name);
+    const prevTags = pageTags;
+    const nextTags = prevTags.filter((t) => t !== name);
     setPageTags(nextTags);
-    void updateMetadata(pageId, { tags: nextTags }, () => {
-      if (activePageIdRef.current === pageId) {
-        setPageTags((curr) => (curr.includes(name) ? curr : [...curr, name]));
-      }
-    });
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, tags: nextTags } : p)));
+    commitMetadataField(pageId, "tags", nextTags, prevTags);
   }
 
   function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {

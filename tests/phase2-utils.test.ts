@@ -16,7 +16,7 @@ import {
   detectMarkdownShortcut,
   markdownToBlocks,
 } from "@/components/notes/blocks";
-import { overlayUnsavedNote } from "@/components/notes/note-overlay";
+import { applyMetadataSummaryPatch, MetadataUpdater, overlayUnsavedNote } from "@/components/notes/note-overlay";
 import { ORDER_STEP, reorderKanbanColumn } from "@/components/tasks/kanban-order";
 
 describe("Notes Markdown block round-trip", () => {
@@ -459,5 +459,106 @@ describe("Unsaved overlay and journal URL sync helpers", () => {
     // Missing or invalid date parameter
     expect(resolveJournalDateSync(true, null, "2026-12-20")).toBeNull();
     expect(resolveJournalDateSync(true, "not-a-date", "2026-12-20")).toBeNull();
+  });
+});
+
+describe("Serialized MetadataUpdater and summary patching", () => {
+  it("executes overlapping metadata updates strictly in FIFO order", async () => {
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+
+    const updater = new MetadataUpdater<{ ok: true }>({
+      send: async (_pageId, patch) => {
+        const label = JSON.stringify(patch);
+        order.push(`start:${label}`);
+        if (order.length === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        order.push(`end:${label}`);
+        return { ok: true };
+      },
+    });
+
+    const p1 = updater.update("p1", "tags", ["a"], []);
+    const p2 = updater.update("p1", "tags", ["a", "b"], ["a"]);
+
+    // Wait a microtask: second request must NOT start while first is still running
+    await Promise.resolve();
+    expect(order).toEqual(['start:{"tags":["a"]}']);
+
+    releaseFirst();
+    expect(await Promise.all([p1, p2])).toEqual([true, true]);
+    expect(order).toEqual([
+      'start:{"tags":["a"]}',
+      'end:{"tags":["a"]}',
+      'start:{"tags":["a","b"]}',
+      'end:{"tags":["a","b"]}',
+    ]);
+  });
+
+  it("never rolls back a newer superseded edit on earlier failure, and reverts double failures to server baseline", async () => {
+    const rollbacks: Array<{ field: string; committed: unknown }> = [];
+    let attempt = 0;
+
+    const updater = new MetadataUpdater<{ ok: true }>({
+      send: async (_pageId, patch) => {
+        attempt += 1;
+        // First case: B fails, C succeeds
+        if (attempt === 1) throw new Error("B failed");
+        if (attempt === 2) return { ok: true };
+        // Second case: both D and E fail
+        throw new Error(`failed ${JSON.stringify(patch)}`);
+      },
+      onRollback: (_pageId, field, committed) => {
+        rollbacks.push({ field, committed });
+      },
+    });
+
+    // Server starts at icon "A". User quickly clicks B then C. B fails, C succeeds -> NO rollback!
+    const rB = updater.update("p1", "icon", "B", "A");
+    const rC = updater.update("p1", "icon", "C", "B");
+    expect(await Promise.all([rB, rC])).toEqual([false, true]);
+    expect(rollbacks).toEqual([]);
+
+    // Server is now confirmed at "C". User clicks D then E; both fail -> single rollback to true baseline "C", never "D"
+    const rD = updater.update("p1", "icon", "D", "C");
+    const rE = updater.update("p1", "icon", "E", "D");
+    expect(await Promise.all([rD, rE])).toEqual([false, false]);
+    expect(rollbacks).toEqual([{ field: "icon", committed: "C" }]);
+  });
+
+  it("ignores responses and errors after discard() for a deleted note", async () => {
+    const onRollback = vi.fn();
+    let rejectPatch!: (e: Error) => void;
+    const updater = new MetadataUpdater<{ ok: true }>({
+      send: () => new Promise((_, reject) => { rejectPatch = reject; }),
+      onRollback,
+    });
+    const req = updater.update("p1", "isFavorite", true, false);
+    // Let the queued FIFO step enter send() so it is actively in flight
+    await Promise.resolve();
+    updater.discard("p1");
+    rejectPatch(new Error("404"));
+    expect(await req).toBe(false);
+    expect(onRollback).not.toHaveBeenCalled();
+  });
+
+  it("patches only the updated metadata field in sidebar summary, preserving an edited title", () => {
+    const summary = {
+      id: "p1",
+      title: "Locally typed newer title",
+      icon: "📝",
+      isFavorite: false,
+      projectId: null,
+      parentId: null,
+      tags: ["work"],
+      updatedAt: "2026-12-25T10:00:00Z",
+    };
+    const next = applyMetadataSummaryPatch(summary, "isFavorite", true, "2026-12-25T10:01:00Z");
+    expect(next.title).toBe("Locally typed newer title");
+    expect(next.isFavorite).toBe(true);
+    expect(next.updatedAt).toBe("2026-12-25T10:01:00Z");
   });
 });
