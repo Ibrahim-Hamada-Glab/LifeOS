@@ -14,7 +14,7 @@ const KINDS = {
 };
 
 export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: () => void }) {
-  const { notify } = useShell();
+  const { notify, quickTaskDueDate } = useShell();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const { heading, action, path, done } = KINDS[kind];
@@ -49,7 +49,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm">
               <span className="text-muted">Due date</span>
-              <input name="dueDate" type="date" className={FIELD} />
+              <input name="dueDate" type="date" defaultValue={quickTaskDueDate} className={FIELD} />
             </label>
             <label className="space-y-1.5 text-sm">
               <span className="text-muted">Priority</span>
@@ -62,7 +62,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
           </div>
         )}
         {error && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
             {error}
           </p>
         )}

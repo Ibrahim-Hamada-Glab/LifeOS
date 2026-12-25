@@ -296,7 +296,7 @@ export function DailyJournal({
               aria-live="polite"
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
                 saveState === "error"
-                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                   : "bg-bg text-muted"
               }`}
             >

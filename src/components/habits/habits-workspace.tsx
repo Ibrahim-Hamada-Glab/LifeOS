@@ -522,7 +522,7 @@ export function HabitsWorkspace({
                             <span
                               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                                 stats.current > 0
-                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                                   : "bg-bg text-muted"
                               }`}
                             >
