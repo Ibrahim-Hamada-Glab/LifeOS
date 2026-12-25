@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { isDateRangeCovered, mergeDateRanges } from "@/components/calendar/date-ranges";
-import { extractJournalPreview, parseGuidedJournal, serializeGuidedJournal } from "@/components/habits/journal-markdown";
+import {
+  extractJournalPreview,
+  overlayUnsavedJournal,
+  parseGuidedJournal,
+  resolveJournalDateSync,
+  serializeGuidedJournal,
+} from "@/components/habits/journal-markdown";
 import { computeAllHabitStreaks, computeHabitStreaks } from "@/components/habits/streak";
 import { AutosaveQueue, MAX_KEEPALIVE_BYTES, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import {
@@ -10,6 +16,7 @@ import {
   detectMarkdownShortcut,
   markdownToBlocks,
 } from "@/components/notes/blocks";
+import { overlayUnsavedNote } from "@/components/notes/note-overlay";
 import { ORDER_STEP, reorderKanbanColumn } from "@/components/tasks/kanban-order";
 
 describe("Notes Markdown block round-trip", () => {
@@ -353,6 +360,36 @@ describe("Per-key AutosaveQueue", () => {
     expect(queue.getUnsaved("n1")).toBeNull();
   });
 
+  it("re-dispatches an already-in-flight non-keepalive payload with keepalive on pagehide when pending is empty", async () => {
+    const dispatches: Array<{ payload: string; keepalive: boolean }> = [];
+    let resolveFirst!: (v: string) => void;
+
+    const queue = new AutosaveQueue<string, string>({
+      delayMs: 500,
+      merge: (_a, b) => b,
+      estimateBytes: (p) => p.length,
+      send: (_key, payload, opts) => {
+        dispatches.push({ payload, keepalive: opts.keepalive });
+        if (dispatches.length === 1) {
+          return new Promise((resolve) => { resolveFirst = resolve; });
+        }
+        return Promise.resolve(payload);
+      },
+    });
+
+    queue.schedule("n2", "latest body");
+    void queue.flush("n2"); // non-keepalive fetch now in flight, pending is null
+    expect(dispatches).toEqual([{ payload: "latest body", keepalive: false }]);
+
+    // pagehide fires while normal fetch is still in flight -> re-sends with keepalive: true
+    expect(await queue.flushAll({ keepalive: true })).toBe(true);
+    expect(dispatches).toEqual([
+      { payload: "latest body", keepalive: false },
+      { payload: "latest body", keepalive: true },
+    ]);
+    resolveFirst("latest body");
+  });
+
   it("discards pending and in-flight saves cleanly when an item is deleted", async () => {
     let rejectInFlight!: (e: Error) => void;
     const onError = vi.fn();
@@ -377,5 +414,50 @@ describe("Per-key AutosaveQueue", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(queue.getUnsaved("deleted-note")).toBeNull();
     expect(queue.getStatus("deleted-note")).toBe("saved");
+  });
+});
+
+describe("Unsaved overlay and journal URL sync helpers", () => {
+  it("overlays queued unsaved note edits without mutating server metadata", () => {
+    const serverNote = { id: "p1", title: "Old title", content: "Old body", isFavorite: true };
+    expect(overlayUnsavedNote(serverNote, null)).toBe(serverNote);
+    expect(overlayUnsavedNote(serverNote, { content: "Unsaved body" })).toEqual({
+      id: "p1",
+      title: "Old title",
+      content: "Unsaved body",
+      isFavorite: true,
+    });
+    expect(overlayUnsavedNote(serverNote, { title: "New title", content: "New body" })).toEqual({
+      id: "p1",
+      title: "New title",
+      content: "New body",
+      isFavorite: true,
+    });
+  });
+
+  it("overlays queued unsaved journal payload over cached or missing entries", () => {
+    expect(overlayUnsavedJournal(null, null)).toEqual({ content: "", mood: null });
+    expect(overlayUnsavedJournal({ content: "Server", mood: "🙂 Good" }, null)).toEqual({
+      content: "Server",
+      mood: "🙂 Good",
+    });
+    expect(
+      overlayUnsavedJournal({ content: "Server", mood: "🙂 Good" }, { content: "Unsaved", mood: "😊 Great" }),
+    ).toEqual({
+      content: "Unsaved",
+      mood: "😊 Great",
+    });
+  });
+
+  it("syncs journal date from URL only when the Journal tab is active and the date changed", () => {
+    // Active Journal tab navigating from Dec 20 back to Today (Dec 25)
+    expect(resolveJournalDateSync(true, "2026-12-25", "2026-12-20")).toBe("2026-12-25");
+    // Already viewing target date
+    expect(resolveJournalDateSync(true, "2026-12-25", "2026-12-25")).toBeNull();
+    // Hidden Journal tab (Habits tab active) must NOT switch or rewrite URL
+    expect(resolveJournalDateSync(false, "2026-12-25", "2026-12-20")).toBeNull();
+    // Missing or invalid date parameter
+    expect(resolveJournalDateSync(true, null, "2026-12-20")).toBeNull();
+    expect(resolveJournalDateSync(true, "not-a-date", "2026-12-20")).toBeNull();
   });
 });

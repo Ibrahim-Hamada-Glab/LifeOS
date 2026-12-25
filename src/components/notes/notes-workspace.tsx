@@ -25,6 +25,7 @@ import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
 import { BlockEditor } from "./block-editor";
 import { blocksToMarkdown, markdownToBlocks, type EditorBlock } from "./blocks";
+import { overlayUnsavedNote, type NoteAutosavePatch } from "./note-overlay";
 import { NotesTree, type NoteSummary } from "./notes-tree";
 
 export type FullNote = NoteSummary & {
@@ -111,10 +112,10 @@ export function NotesWorkspace({
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
-  // Per-note autosave queue isolating pending, in-flight, and failed payloads by note ID
-  const queueRef = useRef<AutosaveQueue<Record<string, unknown>, FullNote> | null>(null);
+  // Per-note autosave queue exclusively for title/content so rejected 4xx metadata changes never block text saves
+  const queueRef = useRef<AutosaveQueue<NoteAutosavePatch, FullNote> | null>(null);
   if (!queueRef.current) {
-    queueRef.current = new AutosaveQueue<Record<string, unknown>, FullNote>({
+    queueRef.current = new AutosaveQueue<NoteAutosavePatch, FullNote>({
       delayMs: 450,
       merge: (earlier, later) => ({ ...earlier, ...later }),
       send: (pageId, body, opts) =>
@@ -150,26 +151,17 @@ export function NotesWorkspace({
   }
 
   const applyLoadedNote = useCallback((full: FullNote) => {
-    // Overlay any unsaved/failed queued edits for this note so returning to it never shows stale server text
-    const unsaved = queueRef.current?.getUnsaved(full.id);
-    const nextTitle = typeof unsaved?.title === "string" ? unsaved.title : full.title;
-    const nextIcon = unsaved && "icon" in unsaved ? (unsaved.icon as string | null) : full.icon;
-    const nextFav = typeof unsaved?.isFavorite === "boolean" ? unsaved.isFavorite : full.isFavorite;
-    const nextProject = unsaved && "projectId" in unsaved ? (unsaved.projectId as string | null) : full.projectId;
-    const nextParent = unsaved && "parentId" in unsaved ? (unsaved.parentId as string | null) : full.parentId;
-    const nextTags = Array.isArray(unsaved?.tags) ? (unsaved.tags as string[]) : full.tags;
-    const nextContent = typeof unsaved?.content === "string" ? unsaved.content : full.content;
-
-    activePageIdRef.current = full.id;
-    setSelectedId(full.id);
-    setTitle(nextTitle);
-    setIcon(nextIcon);
-    setIsFavorite(nextFav);
-    setProjectId(nextProject);
-    setParentId(nextParent);
-    setPageTags(nextTags);
-    setBlocks(markdownToBlocks(nextContent));
-    setSaveStatus(queueRef.current?.getStatus(full.id) ?? "saved");
+    const merged = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    activePageIdRef.current = merged.id;
+    setSelectedId(merged.id);
+    setTitle(merged.title);
+    setIcon(merged.icon);
+    setIsFavorite(merged.isFavorite);
+    setProjectId(merged.projectId);
+    setParentId(merged.parentId);
+    setPageTags(merged.tags);
+    setBlocks(markdownToBlocks(merged.content));
+    setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
   }, []);
 
   useEffect(() => setPages(initialPages), [initialPages]);
@@ -192,12 +184,37 @@ export function NotesWorkspace({
     return queueRef.current.flush(id);
   }, []);
 
-  // Route metadata updates through AutosaveQueue so failed icon/pin/project/parent/tag saves show error & Retry
-  const saveMetadata = useCallback((pageId: string, body: Record<string, unknown>) => {
-    if (!queueRef.current) return;
-    queueRef.current.schedule(pageId, body);
-    void queueRef.current.flush(pageId);
-  }, []);
+  /**
+   * Sends discrete metadata updates outside the content autosave queue, rolling back the field on
+   * failure so a rejected 4xx metadata change never poisons later content saves or masks status.
+   */
+  const updateMetadata = useCallback(
+    async (pageId: string, body: Record<string, unknown>, rollback: () => void) => {
+      try {
+        const updated = await apiFetch<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body });
+        setPages((prev) =>
+          prev.map((item) =>
+            item.id === pageId
+              ? {
+                  ...item,
+                  title: updated.title,
+                  icon: updated.icon,
+                  parentId: updated.parentId,
+                  projectId: updated.projectId,
+                  tags: updated.tags,
+                  isFavorite: updated.isFavorite,
+                  updatedAt: updated.updatedAt,
+                }
+              : item,
+          ),
+        );
+      } catch (cause) {
+        rollback();
+        notify(cause instanceof Error ? cause.message : "Could not update note.");
+      }
+    },
+    [notify],
+  );
 
   // Flush with normal fetch on tab hide / unmount (updating status/retry cleanly), and keepalive only on pagehide
   useEffect(() => {
@@ -368,37 +385,58 @@ export function NotesWorkspace({
   }
 
   function handleIconChange(nextIcon: string | null) {
-    setIcon(nextIcon);
     setEmojiOpen(false);
     if (!selectedId) return;
-    setPages((prev) => prev.map((p) => (p.id === selectedId ? { ...p, icon: nextIcon } : p)));
-    saveMetadata(selectedId, { icon: nextIcon });
+    const pageId = selectedId;
+    const prevIcon = icon;
+    setIcon(nextIcon);
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, icon: nextIcon } : p)));
+    void updateMetadata(pageId, { icon: nextIcon }, () => {
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, icon: prevIcon } : p)));
+      if (activePageIdRef.current === pageId) setIcon(prevIcon);
+    });
   }
 
   function handleToggleFavorite() {
     if (!selectedId) return;
-    const next = !isFavorite;
+    const pageId = selectedId;
+    const prevFav = isFavorite;
+    const next = !prevFav;
     setIsFavorite(next);
-    setPages((prev) => prev.map((p) => (p.id === selectedId ? { ...p, isFavorite: next } : p)));
-    saveMetadata(selectedId, { isFavorite: next });
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, isFavorite: next } : p)));
+    void updateMetadata(pageId, { isFavorite: next }, () => {
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, isFavorite: prevFav } : p)));
+      if (activePageIdRef.current === pageId) setIsFavorite(prevFav);
+    });
   }
 
   function handleProjectChange(nextProjectId: string) {
     if (!selectedId) return;
+    const pageId = selectedId;
+    const prevProject = projectId;
     const value = nextProjectId || null;
     setProjectId(value);
-    saveMetadata(selectedId, { projectId: value });
+    void updateMetadata(pageId, { projectId: value }, () => {
+      if (activePageIdRef.current === pageId) setProjectId(prevProject);
+    });
   }
 
   function handleParentChange(nextParentId: string) {
     if (!selectedId) return;
+    const pageId = selectedId;
+    const prevParent = parentId;
     const value = nextParentId || null;
     setParentId(value);
-    saveMetadata(selectedId, { parentId: value });
+    setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, parentId: value } : p)));
+    void updateMetadata(pageId, { parentId: value }, () => {
+      setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, parentId: prevParent } : p)));
+      if (activePageIdRef.current === pageId) setParentId(prevParent);
+    });
   }
 
   async function addTagToPage(raw: string) {
     if (!selectedId) return;
+    const pageId = selectedId;
     const name = raw.trim().replace(/^#/, "");
     if (!name || name.length > 50) return;
     if (pageTags.includes(name)) {
@@ -408,7 +446,11 @@ export function NotesWorkspace({
     const nextTags = [...pageTags, name];
     setPageTags(nextTags);
     setTagDraft("");
-    saveMetadata(selectedId, { tags: nextTags });
+    void updateMetadata(pageId, { tags: nextTags }, () => {
+      if (activePageIdRef.current === pageId) {
+        setPageTags((curr) => curr.filter((t) => t !== name));
+      }
+    });
 
     if (!allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
       try {
@@ -424,9 +466,14 @@ export function NotesWorkspace({
 
   function removeTagFromPage(name: string) {
     if (!selectedId) return;
+    const pageId = selectedId;
     const nextTags = pageTags.filter((t) => t !== name);
     setPageTags(nextTags);
-    saveMetadata(selectedId, { tags: nextTags });
+    void updateMetadata(pageId, { tags: nextTags }, () => {
+      if (activePageIdRef.current === pageId) {
+        setPageTags((curr) => (curr.includes(name) ? curr : [...curr, name]));
+      }
+    });
   }
 
   function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {

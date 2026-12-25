@@ -5,6 +5,7 @@ export const MAX_KEEPALIVE_BYTES = 60_000;
 type KeySlot<P> = {
   pending: P | null;
   inFlightPayload: P | null;
+  inFlightKeepalive: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Promise<boolean> | null;
   status: KeySaveStatus;
@@ -42,6 +43,7 @@ export class AutosaveQueue<P, R> {
       slot = {
         pending: null,
         inFlightPayload: null,
+        inFlightKeepalive: false,
         timer: null,
         inFlight: null,
         status: "saved",
@@ -106,25 +108,19 @@ export class AutosaveQueue<P, R> {
     }
     slot.pending = null;
     slot.inFlightPayload = null;
+    slot.inFlightKeepalive = false;
     this.setStatus(key, slot, "saved");
   }
 
-  private dispatchPending(key: string, slot: KeySlot<P>, requestKeepalive: boolean): Promise<boolean> {
-    const pending = slot.pending!;
-    // During immediate pagehide keepalive while another non-keepalive request is in flight,
-    // include the in-flight fields beneath pending so teardown cannot drop the earlier fields.
-    const payload =
-      requestKeepalive && slot.inFlightPayload !== null
-        ? this.opts.merge(slot.inFlightPayload, pending)
-        : pending;
+  private dispatchPayload(key: string, slot: KeySlot<P>, payload: P, requestKeepalive: boolean): Promise<boolean> {
+    const useKeepalive = requestKeepalive && this.opts.estimateBytes(payload) <= MAX_KEEPALIVE_BYTES;
 
-    slot.pending = null;
     slot.inFlightPayload = payload;
+    slot.inFlightKeepalive = useKeepalive;
     this.setStatus(key, slot, "saving");
 
     const gen = slot.generation;
     const seq = (slot.dispatchSeq += 1);
-    const useKeepalive = requestKeepalive && this.opts.estimateBytes(payload) <= MAX_KEEPALIVE_BYTES;
 
     const run = (async (): Promise<boolean> => {
       try {
@@ -132,6 +128,7 @@ export class AutosaveQueue<P, R> {
         if (slot.generation !== gen || slot.dispatchSeq !== seq) return true;
         this.opts.onSaved?.(key, result, payload);
         slot.inFlightPayload = null;
+        slot.inFlightKeepalive = false;
         if (slot.pending !== null) {
           this.setStatus(key, slot, "unsaved");
         } else {
@@ -143,6 +140,7 @@ export class AutosaveQueue<P, R> {
         // Restore failed payload beneath any newer edits made while in flight
         slot.pending = slot.pending !== null ? this.opts.merge(payload, slot.pending) : payload;
         slot.inFlightPayload = null;
+        slot.inFlightKeepalive = false;
         this.setStatus(key, slot, "error");
         this.opts.onError?.(key, error, payload);
         return false;
@@ -150,6 +148,7 @@ export class AutosaveQueue<P, R> {
         if (slot.dispatchSeq === seq) {
           slot.inFlight = null;
           slot.inFlightPayload = null;
+          slot.inFlightKeepalive = false;
         }
       }
     })();
@@ -162,8 +161,9 @@ export class AutosaveQueue<P, R> {
    * Flushes any pending save for `key`.
    * - In normal mode: loops until every in-flight save AND follow-up pending edit has completed,
    *   returning `true` only once `key` is fully persisted with no errors.
-   * - In `keepalive` teardown mode (`pagehide`): dispatches any pending payload synchronously
-   *   without awaiting an earlier in-flight request so edits are not lost during tab close.
+   * - In `keepalive` teardown mode (`pagehide`): immediately sends pending edits (merged with any
+   *   in-flight fields) OR re-sends an in-flight non-keepalive payload with `keepalive: true` so
+   *   teardown cannot cancel an uncompleted normal fetch.
    */
   async flush(key: string, options?: { keepalive?: boolean }): Promise<boolean> {
     const slot = this.slots.get(key);
@@ -174,8 +174,16 @@ export class AutosaveQueue<P, R> {
       slot.timer = null;
     }
 
-    if (options?.keepalive && slot.pending !== null) {
-      return this.dispatchPending(key, slot, true);
+    if (options?.keepalive) {
+      if (slot.pending !== null) {
+        const combined =
+          slot.inFlightPayload !== null ? this.opts.merge(slot.inFlightPayload, slot.pending) : slot.pending;
+        slot.pending = null;
+        return this.dispatchPayload(key, slot, combined, true);
+      }
+      if (slot.inFlightPayload !== null && !slot.inFlightKeepalive) {
+        return this.dispatchPayload(key, slot, slot.inFlightPayload, true);
+      }
     }
 
     while (true) {
@@ -185,7 +193,9 @@ export class AutosaveQueue<P, R> {
         continue;
       }
       if (slot.pending !== null) {
-        const ok = await this.dispatchPending(key, slot, Boolean(options?.keepalive));
+        const payload = slot.pending;
+        slot.pending = null;
+        const ok = await this.dispatchPayload(key, slot, payload, Boolean(options?.keepalive));
         if (!ok) return false;
         continue;
       }

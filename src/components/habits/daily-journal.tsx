@@ -7,7 +7,14 @@ import { apiRequest } from "@/components/dashboard/ui-utils";
 import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import { useShell } from "@/components/shell/shell-context";
 import { addDays } from "@/lib/date";
-import { parseGuidedJournal, serializeGuidedJournal, type JournalSections } from "./journal-markdown";
+import {
+  overlayUnsavedJournal,
+  parseGuidedJournal,
+  resolveJournalDateSync,
+  serializeGuidedJournal,
+  type JournalPayload,
+  type JournalSections,
+} from "./journal-markdown";
 
 export type JournalEntryItem = {
   id: string;
@@ -23,11 +30,6 @@ export type JournalSummaryItem = {
   preview: string;
   mood: string | null;
   updatedAt: string;
-};
-
-type JournalPayload = {
-  content: string;
-  mood: string | null;
 };
 
 const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
@@ -179,15 +181,12 @@ export function DailyJournal({
       }
 
       if (seq !== switchSeqRef.current) return;
-      // Overlay any queued failed/unsaved payload for this date so edits are never replaced by stale cache
-      const unsaved = queueRef.current?.getUnsaved(nextDate);
-      const effectiveContent = unsaved ? unsaved.content : (loaded?.content ?? "");
-      const effectiveMood = unsaved ? unsaved.mood : (loaded?.mood ?? null);
+      const effective = overlayUnsavedJournal(loaded, queueRef.current?.getUnsaved(nextDate) ?? null);
 
       activeDateRef.current = nextDate;
       setSelectedDate(nextDate);
-      setSections(parseGuidedJournal(effectiveContent));
-      setMood(effectiveMood);
+      setSections(parseGuidedJournal(effective.content));
+      setMood(effective.mood);
       setSaveState(queueRef.current?.getStatus(nextDate) ?? "saved");
 
       if (syncUrl && isActiveRef.current && typeof window !== "undefined") {
@@ -203,9 +202,9 @@ export function DailyJournal({
   // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
   const urlDate = searchParams.get("date");
   useEffect(() => {
-    if (!isActive || !urlDate || !/^\d{4}-\d{2}-\d{2}$/.test(urlDate)) return;
-    if (urlDate !== activeDateRef.current) {
-      void switchDate(urlDate, false);
+    const target = resolveJournalDateSync(isActive, urlDate, activeDateRef.current);
+    if (target) {
+      void switchDate(target, false);
     }
   }, [isActive, urlDate, switchDate]);
 

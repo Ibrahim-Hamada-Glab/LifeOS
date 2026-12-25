@@ -4,6 +4,35 @@ export type JournalSections = {
   wins: string;
 };
 
+export type JournalPayload = {
+  content: string;
+  mood: string | null;
+};
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Overlays any queued unsaved/failed payload onto a loaded or empty journal entry. */
+export function overlayUnsavedJournal(
+  loaded: { content: string; mood: string | null } | null,
+  unsaved: JournalPayload | null,
+): JournalPayload {
+  if (unsaved) return unsaved;
+  return { content: loaded?.content ?? "", mood: loaded?.mood ?? null };
+}
+
+/**
+ * Resolves whether an incoming URL `?date=` parameter should switch the active DailyJournal date.
+ * Returns `null` when the Journal tab is hidden (preventing hidden URL rewrites) or unchanged/invalid.
+ */
+export function resolveJournalDateSync(
+  isActive: boolean,
+  urlDate: string | null,
+  currentDate: string,
+): string | null {
+  if (!isActive || !urlDate || !ISO_DATE_RE.test(urlDate)) return null;
+  return urlDate !== currentDate ? urlDate : null;
+}
+
 const FOCUS_HEADING = "## Today's Focus";
 const REFLECTIONS_HEADING = "## Reflections";
 const WINS_HEADING = "## Wins & Gratitude";

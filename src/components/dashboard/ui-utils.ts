@@ -1,3 +1,5 @@
+import { apiFetch } from "@/lib/client-api";
+
 export const DEFAULT_ACCENT = "#6366F1";
 
 export const ACCENT_SWATCHES = [
@@ -29,18 +31,21 @@ export type TagOption = {
 };
 
 /**
- * Calls a local JSON API endpoint with optional `keepalive` for unload flushes.
- * Throws with the server's error message on failure.
+ * Delegates regular JSON calls directly to `apiFetch`, falling back to `fetch(..., { keepalive: true })`
+ * only for `pagehide` unload flushes (since `src/lib/client-api.ts` does not expose `keepalive`).
  */
 export async function apiRequest<T>(
   path: string,
   init: { method: string; body: unknown; keepalive?: boolean },
 ): Promise<T> {
+  if (!init.keepalive) {
+    return apiFetch<T>(path, { method: init.method, body: init.body });
+  }
   const response = await fetch(path, {
     method: init.method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(init.body),
-    keepalive: init.keepalive,
+    keepalive: true,
   });
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
