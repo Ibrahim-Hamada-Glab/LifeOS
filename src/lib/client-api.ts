@@ -13,6 +13,7 @@ export class ApiError extends Error {
 
 export type ApiFetchInit = {
   method: string;
+  /** Sent as JSON, except FormData, which is sent as is. */
   body?: unknown;
   originPath?: string | null;
   forceRefresh?: boolean;
@@ -27,14 +28,15 @@ export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T>
   const originPath = isMutation
     ? (init?.originPath ?? (typeof window !== "undefined" ? window.location.pathname : null))
     : null;
-  const hasBody = init !== undefined && init.body !== undefined;
+  const form = init?.body instanceof FormData ? init.body : undefined;
+  const hasJson = init !== undefined && init.body !== undefined && !form;
 
   const response = await fetch(
     path,
     init && {
       method: init.method,
-      headers: hasBody ? { "Content-Type": "application/json" } : undefined,
-      body: hasBody ? JSON.stringify(init.body) : undefined,
+      headers: hasJson ? { "Content-Type": "application/json" } : undefined,
+      body: hasJson ? JSON.stringify(init.body) : form,
     },
   );
   if (!response.ok) {

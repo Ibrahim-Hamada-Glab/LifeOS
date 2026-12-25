@@ -34,7 +34,9 @@ Open http://localhost:3000. For development, use `npm run dev`.
 
 3. Deploy, open the site and log in. The build applies database migrations and starter data before the app goes live. If you change the `TURSO_` variables later, redeploy so the build sets up the new database.
 
-Two more variables are optional:
+To add images to notes on the deployed app, create a **private** Blob store under Vercel → Storage, connect it to the project with a read-write token, and check that `BLOB_READ_WRITE_TOKEN` is set. Images then load through LifeOS, behind the login.
+
+More variables are optional:
 
 - `LIFEOS_TIMEZONE`, such as `Europe/London`. Vercel runs in UTC, so without it "today" can be the wrong date around midnight.
 - `AUTH_SECRET`, an extra secret for signing the session cookie.
@@ -131,6 +133,8 @@ Resources: `lifeos://today`, `lifeos://projects` and `lifeos://notes/{id}`. No t
 On the Settings page you can export everything as one JSON file, restore it, or clear all data.
 
 - **Import replaces everything** you have now. If the file is not valid, nothing changes.
+- Removing an image or its note does not delete the image file.
+- Note images are not part of a backup. Copy `public/uploads/` yourself, or keep the same Blob store.
 - Backups from older versions of LifeOS are upgraded when you import them.
 - The export includes your chats, so keep the file private.
 - AI settings, including API keys, are never exported. Importing keeps the ones already in the database, and clearing deletes them. Keys are stored as plain text in the database (`data/lifeos.db` or Turso), so do not share it.

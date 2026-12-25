@@ -8,7 +8,8 @@ export type BlockType =
   | "checklist"
   | "quote"
   | "code"
-  | "divider";
+  | "divider"
+  | "image";
 
 export type EditorBlock = {
   id: string;
@@ -17,6 +18,9 @@ export type EditorBlock = {
   checked?: boolean;
   language?: string;
   indent?: number;
+  /** Images only: address and chosen width in pixels. Their `text` is the description. */
+  src?: string;
+  width?: number;
 };
 
 export type SlashCommand = {
@@ -98,6 +102,13 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     shortcut: "---",
     keywords: ["divider", "hr", "line", "separator", "rule"],
   },
+  {
+    type: "image",
+    label: "Image",
+    description: "Upload, paste or drop a picture",
+    shortcut: "img",
+    keywords: ["image", "img", "picture", "photo", "screenshot", "upload"],
+  },
 ];
 
 let blockSeq = 0;
@@ -120,6 +131,69 @@ export function createBlock(type: BlockType = "paragraph", text = "", extra?: Pa
     ...(type === "code" ? { language: "" } : {}),
     ...(isListType(type) ? { indent: 0 } : {}),
     ...extra,
+  };
+}
+
+/** Removes the characters that have a meaning in the Markdown of an image. */
+export function createImageBlock(src: string, description: string): EditorBlock {
+  return createBlock("image", description.replace(/[[\]|\s]+/g, " ").trim(), { src });
+}
+
+/** Where to insert images: a block, and the selection in its text at that moment. */
+export type InsertPoint = { blockId: string; text: string; start: number; end: number };
+
+/**
+ * Inserts images at a point captured before their upload, splitting the text there.
+ * If that block changed or is gone since then, nothing is split and the images go after it, or at the end.
+ * `movePoint` updates another point that was captured before this insert.
+ */
+export function insertImages(
+  blocks: readonly EditorBlock[],
+  point: InsertPoint,
+  images: readonly EditorBlock[],
+): { blocks: EditorBlock[]; focusId: string; movePoint: (other: InsertPoint) => InsertPoint } {
+  const found = blocks.findIndex((block) => block.id === point.blockId);
+  const index = found >= 0 ? found : blocks.length - 1;
+  const block = blocks[index];
+  const before = blocks.slice(0, index);
+  const rest = blocks.slice(index + 1);
+
+  let head: EditorBlock[] = block ? [block] : [];
+  let tail: EditorBlock[] = [];
+  const hasSplittableText = found >= 0 && !["code", "divider", "image"].includes(block.type);
+  const canSplit = hasSplittableText && block.text === point.text;
+  if (canSplit) {
+    const textBefore = block.text.slice(0, point.start);
+    const textAfter = block.text.slice(point.end);
+    head = textBefore || block.type !== "paragraph" ? [{ ...block, text: textBefore }] : [];
+    if (textAfter) {
+      tail = isListType(block.type)
+        ? [createBlock(block.type, textAfter, { indent: block.indent })]
+        : [createBlock(block.type === "quote" ? "quote" : "paragraph", textAfter)];
+    }
+  }
+  const textAfterBlock = tail[0];
+  // Leaves a line to keep writing on when the images would end the note.
+  if (tail.length === 0 && rest.length === 0) tail = [createBlock("paragraph")];
+  return {
+    blocks: [...before, ...head, ...images, ...tail, ...rest],
+    focusId: (tail[0] ?? rest[0]).id,
+    movePoint: (other) => {
+      if (other.blockId !== point.blockId || images.length === 0) return other;
+      if (canSplit && other.text === point.text) {
+        if (other.end <= point.start && other.start < point.start) {
+          return { ...other, text: other.text.slice(0, point.start) };
+        }
+        if (textAfterBlock && other.start > point.end) {
+          const [start, end] = [other.start - point.end, other.end - point.end];
+          return { blockId: textAfterBlock.id, text: textAfterBlock.text, start, end };
+        }
+      } else if (!canSplit && hasSplittableText && block.text === other.text && other.end < other.text.length) {
+        // The block is still whole, so a place inside its text is still right
+        return other;
+      }
+      return { blockId: images[images.length - 1].id, text: "", start: 0, end: 0 };
+    },
   };
 }
 
@@ -159,6 +233,12 @@ function leadingSpacesToIndent(leading: string): number {
 
 const BLOCK_START_RE =
   /^(?:#{1,3}(?:\s|$)|`{3,}|>(?:\s|$)|\s*[-*+](?:\s|$)|\s*\d+\.(?:\s|$)|(-{3,}|\*{3,}|_{3,})\s*$)/;
+
+/**
+ * An uploaded image on its own line, with an optional width: ![description|400](/uploads/name.png).
+ * Images from other websites stay plain text, because loading them would tell that site when a note is opened.
+ */
+const IMAGE_RE = /^!\[([^\]]*?)(?:\|([1-9]\d{0,3}))?\]\((\/uploads\/[\w.-]+)\)\s*$/;
 
 function isListStartLine(line: string): boolean {
   return /^\s*(?:[-*+](?:\s|$)|\d+\.(?:\s|$))/.test(line);
@@ -272,6 +352,14 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
+    // Image
+    const image = line.match(IMAGE_RE);
+    if (image) {
+      blocks.push(createBlock("image", image[1], { src: image[3], ...(image[2] && { width: Number(image[2]) }) }));
+      i += 1;
+      continue;
+    }
+
     // Headings
     const h3 = line.match(/^###(?:\s+(.*)|\s*)$/);
     if (h3) {
@@ -341,7 +429,7 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
     // Regular paragraph
     const paraLines: string[] = [line];
     i += 1;
-    while (i < lines.length && lines[i].trim() !== "" && !BLOCK_START_RE.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() !== "" && !BLOCK_START_RE.test(lines[i]) && !IMAGE_RE.test(lines[i])) {
       paraLines.push(lines[i]);
       i += 1;
     }
@@ -437,6 +525,9 @@ export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
       }
       case "divider":
         chunk = "---";
+        break;
+      case "image":
+        chunk = `![${block.text}${block.width ? `|${block.width}` : ""}](${block.src ?? ""})`;
         break;
       case "paragraph":
         chunk = block.text;

@@ -24,7 +24,10 @@ import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
 import { BlockEditor } from "./block-editor";
-import { blocksToMarkdown, markdownToBlocks, type EditorBlock } from "./blocks";
+import { blocksToMarkdown, markdownToBlocks, type EditorBlock, type InsertPoint } from "./blocks";
+import { uploadImages } from "./image-upload";
+import { NoteImageInserter } from "./note-image-inserter";
+import { OpenNote } from "./open-note";
 import {
   applyMetadataSummaryPatch,
   MetadataUpdater,
@@ -118,6 +121,23 @@ export function NotesWorkspace({
   const [deleting, setDeleting] = useState(false);
 
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+  const [openNote] = useState(() => new OpenNote(() => activePageIdRef.current, blocks, setBlocks));
+  useEffect(() => openNote.enterPage(), [openNote]);
+  const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
+  const [imageInserter] = useState(
+    () =>
+      new NoteImageInserter(
+        {
+          id: () => openNote.id(),
+          blocks: () => openNote.blocks(),
+          change: (noteId, next) => {
+            openNote.showEdit(noteId, next);
+            queueRef.current?.schedule(noteId, { content: blocksToMarkdown(next) });
+          },
+        },
+        uploadImages,
+      ),
+  );
   const selectionSeqRef = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -236,9 +256,9 @@ export function NotesWorkspace({
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    setBlocks(markdownToBlocks(merged.content));
+    openNote.show(markdownToBlocks(merged.content));
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
-  }, []);
+  }, [openNote]);
 
   useEffect(() => setPages(initialPages), [initialPages]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
@@ -380,7 +400,7 @@ export function NotesWorkspace({
       setProjectId(created.projectId);
       setParentId(created.parentId);
       setPageTags(created.tags);
-      setBlocks(markdownToBlocks(created.content));
+      openNote.show(markdownToBlocks(created.content));
       setSaveStatus("saved");
       syncUrl(created.id);
       notify("Note created");
@@ -416,7 +436,7 @@ export function NotesWorkspace({
         setProjectId(null);
         setParentId(null);
         setPageTags([]);
-        setBlocks([]);
+        openNote.show([]);
         setSaveStatus("saved");
         syncUrl(null);
 
@@ -441,10 +461,20 @@ export function NotesWorkspace({
   }
 
   function handleBlocksChange(nextBlocks: EditorBlock[]) {
-    setBlocks(nextBlocks);
+    openNote.showEdit(selectedId, nextBlocks);
     if (!selectedId) return;
     const md = blocksToMarkdown(nextBlocks);
     queueRef.current?.schedule(selectedId, { content: md });
+  }
+
+  async function handleAddImages(files: File[], point: InsertPoint): Promise<string | null> {
+    if (!selectedId) return null;
+    const noteId = selectedId;
+    setUploadingNoteIds((prev) => [...prev, noteId]);
+    const { focusId, error } = await imageInserter.add(noteId, files, point);
+    setUploadingNoteIds((prev) => prev.toSpliced(prev.indexOf(noteId), 1));
+    if (error) notify(error);
+    return focusId;
   }
 
   function handleIconChange(nextIcon: string | null) {
@@ -893,6 +923,8 @@ export function NotesWorkspace({
             <BlockEditor
               blocks={blocks}
               onChange={handleBlocksChange}
+              onAddImages={handleAddImages}
+              uploading={uploadingNoteIds.includes(selectedId)}
               onBlur={() => void flushCurrentNote()}
             />
           </div>

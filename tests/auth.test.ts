@@ -59,12 +59,18 @@ describe("proxy with a password", () => {
     expect(visit("/notes?id=1").headers.get("location")).toBe(`https://${HOST}/login?next=%2Fnotes%3Fid%3D1`);
   });
 
-  it.each(["/api/tasks", "/api/backup", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
+  it.each(["/api/tasks", "/api/uploads", "/api/backup", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
     expect(visit(path).status).toBe(401);
   });
 
   it.each(["/login", "/api/auth/login", "/api/mcp", "/_next/static/a.js", "/favicon.svg"])("leaves %s open", (path) => {
     expect(passes(visit(path))).toBe(true);
+  });
+
+  it("hides note images from visitors without a login", () => {
+    const response = visit("/uploads/a.png");
+    expect(passes(response)).toBe(false);
+    expect(response.headers.get("location")).toContain("/login");
   });
 
   it("lets a logged-in visitor through and skips the login page", () => {
