@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { formatShortDate, greetingForHour } from "@/components/dashboard/ui-utils";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
@@ -59,6 +60,8 @@ export type DashboardNote = {
 
 type DashboardProps = {
   today: string;
+  /** When `today` ends in the server's time zone, in epoch milliseconds. */
+  todayEndsAt: number;
   initialGreeting: string;
   initialTasks: DashboardTask[];
   initialHabits: DashboardHabit[];
@@ -109,6 +112,7 @@ function formatRelativeTime(isoTimestamp: string, nowMs: number): string {
 
 export function DashboardClient({
   today,
+  todayEndsAt,
   initialGreeting,
   initialTasks,
   initialHabits,
@@ -117,6 +121,7 @@ export function DashboardClient({
   initialNotes,
 }: DashboardProps) {
   const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
+  const router = useRouter();
   const quickTaskId = useId();
   const quickPriorityId = useId();
 
@@ -143,6 +148,19 @@ export function DashboardClient({
     setQuickTaskDueDate(today);
     return () => setQuickTaskDueDate("");
   }, [today, setQuickTaskDueDate]);
+
+  // Reload once the day is over. Browsers can delay timers in hidden tabs, so also check on return.
+  useEffect(() => {
+    const refreshIfDayEnded = () => {
+      if (document.visibilityState === "visible" && Date.now() >= todayEndsAt) router.refresh();
+    };
+    const timer = setTimeout(refreshIfDayEnded, Math.max(0, todayEndsAt - Date.now()));
+    document.addEventListener("visibilitychange", refreshIfDayEnded);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refreshIfDayEnded);
+    };
+  }, [todayEndsAt, router]);
 
   useEffect(() => {
     setGreeting(greetingForHour(new Date().getHours()));

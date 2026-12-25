@@ -11,3 +11,9 @@ export function addDays(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split("-").map(Number);
   return toLocalDate(new Date(year, month - 1, day + days));
 }
+
+/** The moment a YYYY-MM-DD day ends in the local time zone, in epoch milliseconds. */
+export function dayEndsAt(isoDate: string): number {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(year, month - 1, day + 1).getTime();
+}
