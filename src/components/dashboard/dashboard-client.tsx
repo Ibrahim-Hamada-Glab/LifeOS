@@ -58,6 +58,8 @@ export type DashboardNote = {
   updatedAt: string;
 };
 
+const DAY_CHECK_MS = 60_000;
+
 type DashboardProps = {
   today: string;
   /** When `today` ends in the server's time zone, in epoch milliseconds. */
@@ -149,15 +151,16 @@ export function DashboardClient({
     return () => setQuickTaskDueDate("");
   }, [today, setQuickTaskDueDate]);
 
-  // Reload once the day is over. Browsers can delay timers in hidden tabs, so also check on return.
+  // Reload once the day is over. Keep checking, because a browser clock ahead of the server's asks too early
+  // and gets the same day back. Hidden tabs are skipped, so also check on return.
   useEffect(() => {
     const refreshIfDayEnded = () => {
       if (document.visibilityState === "visible" && Date.now() >= todayEndsAt) router.refresh();
     };
-    const timer = setTimeout(refreshIfDayEnded, Math.max(0, todayEndsAt - Date.now()));
+    const timer = setInterval(refreshIfDayEnded, DAY_CHECK_MS);
     document.addEventListener("visibilitychange", refreshIfDayEnded);
     return () => {
-      clearTimeout(timer);
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshIfDayEnded);
     };
   }, [todayEndsAt, router]);
@@ -165,7 +168,7 @@ export function DashboardClient({
   useEffect(() => {
     setGreeting(greetingForHour(new Date().getHours()));
     setNowMs(Date.now());
-  }, []);
+  }, [today]);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
