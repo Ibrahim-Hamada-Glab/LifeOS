@@ -18,6 +18,8 @@ import { ShortcutsDialog } from "./shortcuts-dialog";
 import { SidebarContent } from "./sidebar";
 import { TopBar } from "./top-bar";
 
+const MAIN_ID = "main-content";
+
 function RouterCacheSync() {
   const pathname = usePathname();
   const router = useRouter();
@@ -75,6 +77,12 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
   if (usePathname() === "/login") return children;
   return (
     <div className="flex h-dvh">
+      <a
+        href={`#${MAIN_ID}`}
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-medium focus:text-white"
+      >
+        Skip to content
+      </a>
       <RouterCacheSync />
       <RouteLoadingRegion />
       <aside
@@ -87,7 +95,10 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
       <div className="flex min-w-0 flex-1 flex-col">
         {isGuest && <GuestSession />}
         <TopBar />
-        <main className="flex-1 overflow-y-auto p-4 sm:p-8">{children}</main>
+        {/* relative keeps visually hidden labels inside this scroll area, so the page gets no second scrollbar. */}
+        <main id={MAIN_ID} tabIndex={-1} className="relative flex-1 overflow-y-auto p-4 outline-none sm:p-8">
+          {children}
+        </main>
       </div>
       {chatOpen && <ChatPanel />}
       <ActiveOverlay canLogOut={canLogOut} />
