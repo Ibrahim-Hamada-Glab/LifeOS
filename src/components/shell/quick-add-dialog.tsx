@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Modal } from "@/components/modal";
-import { apiFetch } from "@/lib/client-api";
+import { ApiError, apiFetch } from "@/lib/client-api";
+import { MAX_TITLE } from "@/lib/limits";
 import { useShell } from "./shell-context";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm";
@@ -34,7 +35,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
       router.refresh();
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save. Try again.");
+      setError(cause instanceof ApiError ? cause.message : "Could not save. Check that LifeOS is still running.");
       setSaving(false);
     }
   }
@@ -45,7 +46,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
         <h2 className="text-lg font-semibold">{heading}</h2>
         <label className="block space-y-1.5 text-sm">
           <span className="text-muted">Title</span>
-          <input name="title" required autoFocus maxLength={300} dir="auto" autoComplete="off" className={FIELD} />
+          <input name="title" required autoFocus maxLength={MAX_TITLE} dir="auto" autoComplete="off" className={FIELD} />
         </label>
         {kind === "task" && (
           <div className="grid gap-4 sm:grid-cols-2">

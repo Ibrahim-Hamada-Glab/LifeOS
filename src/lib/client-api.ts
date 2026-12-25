@@ -1,5 +1,10 @@
-/** Calls the local API and returns its JSON. Throws with the server's message on failure. */
-export async function apiFetch<T>(path: string, init?: { method: string; body: unknown }): Promise<T> {
+import { MAX_LIST_LIMIT } from "./limits";
+
+/** The server answered with an error. Its message is safe to show. */
+export class ApiError extends Error {}
+
+/** Calls the local API and returns its JSON, or undefined for an empty 204 response. */
+export async function apiFetch<T>(path: string, init?: { method: string; body?: unknown }): Promise<T> {
   const response = await fetch(
     path,
     init && {
@@ -10,7 +15,18 @@ export async function apiFetch<T>(path: string, init?: { method: string; body: u
   );
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Request failed (${response.status})`);
+    throw new ApiError(failure?.error ?? `Request failed (${response.status})`);
   }
-  return response.json();
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+/** Reads every row of a list API, page by page, because one request returns at most MAX_LIST_LIMIT rows. */
+export async function fetchAll<T>(path: string, filter: Record<string, string> = {}): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const paging = { limit: String(MAX_LIST_LIMIT), offset: String(rows.length) };
+    const page = await apiFetch<T[]>(`${path}?${new URLSearchParams({ ...filter, ...paging })}`);
+    rows.push(...page);
+    if (page.length < MAX_LIST_LIMIT) return rows;
+  }
 }

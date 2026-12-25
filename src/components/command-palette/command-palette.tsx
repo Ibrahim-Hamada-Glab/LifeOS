@@ -20,12 +20,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
-import { apiFetch } from "@/lib/client-api";
+import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
+import { MAX_SEARCH } from "@/lib/limits";
 import { NAV_ITEMS } from "@/lib/nav";
 import type { SearchResult } from "@/services/search";
 
 const SEARCH_DELAY_MS = 120;
+const OUTAGE = "Search is not responding. Check that LifeOS is still running.";
 
 type TagRecord = {
   id: string;
@@ -87,18 +89,21 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [resultsQuery, setResultsQuery] = useState("");
   const [tags, setTags] = useState<TagRecord[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [searchError, setSearchError] = useState<string>();
   const [active, setActive] = useState(0);
 
   const text = query.trim();
   const searchTerm = text.replace(/^#/, "");
   const normalizedQuery = searchTerm.toLowerCase();
   const isTagPrefix = text.startsWith("#");
+  // Results and errors belong to one query. While a new search runs, the old ones must not show.
+  const pending = resultsQuery !== searchTerm;
+  const error = pending ? undefined : searchError;
 
   // Load tags once when Command Palette mounts
   useEffect(() => {
     let cancelled = false;
-    apiFetch<TagRecord[]>("/api/tags")
+    fetchAll<TagRecord>("/api/tags")
       .then((list) => {
         if (!cancelled) setTags(list);
       })
@@ -116,7 +121,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     if (!searchTerm) {
       setResults([]);
       setResultsQuery("");
-      setFailed(false);
+      setSearchError(undefined);
       return;
     }
 
@@ -128,9 +133,12 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         if (stale) return;
         setResults(found);
         setResultsQuery(searchTerm);
-        setFailed(false);
-      } catch {
-        if (!stale) setFailed(true);
+        setSearchError(undefined);
+      } catch (cause) {
+        if (stale) return;
+        setResults([]);
+        setResultsQuery(searchTerm);
+        setSearchError(cause instanceof ApiError ? cause.message : OUTAGE);
       }
     }, SEARCH_DELAY_MS);
 
@@ -252,7 +260,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       });
 
     // Only surface search results once they match the current query so Enter never runs stale results
-    const freshResults = resultsQuery === searchTerm ? results : [];
+    const freshResults = pending ? [] : results;
     const matchedResults: PaletteItem[] = freshResults.map((result) => {
       const meta = RESULT_META[result.type];
       return {
@@ -281,8 +289,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     return [...matchedResults, ...matchedTags, ...matchedActions];
   }, [
     text,
-    searchTerm,
-    resultsQuery,
+    pending,
     normalizedQuery,
     isTagPrefix,
     results,
@@ -322,6 +329,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           aria-activedescendant={items.length > 0 ? `palette-${activeIndex}` : undefined}
           placeholder="Search notes, tasks, projects, #tags, or commands..."
           dir="auto"
+          maxLength={MAX_SEARCH}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -388,9 +396,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         })}
       </ul>
 
-      {items.length === 0 && !failed && (
+      {items.length === 0 && !error && (
         <p className="px-5 py-6 text-center text-sm text-muted">
-          {searchTerm && resultsQuery !== searchTerm ? (
+          {pending ? (
             "Searching..."
           ) : (
             <>
@@ -399,9 +407,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           )}
         </p>
       )}
-      {failed && (
+      {error && (
         <p role="alert" className="px-5 pb-4 text-sm text-rose-600 dark:text-rose-400">
-          Search is not responding. Check that LifeOS is still running.
+          {error}
         </p>
       )}
     </Modal>

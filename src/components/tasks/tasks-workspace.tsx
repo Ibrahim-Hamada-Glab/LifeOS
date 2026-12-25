@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { registerTag } from "@/components/dashboard/ui-utils";
 import { useShell } from "@/components/shell/shell-context";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, fetchAll } from "@/lib/client-api";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
 import { TaskEditModal } from "./task-modal";
@@ -291,7 +291,7 @@ export function TasksWorkspace({
         );
       } else {
         try {
-          const fresh = await apiFetch<TaskItem[]>("/api/tasks");
+          const fresh = await fetchAll<TaskItem>("/api/tasks");
           setTasks(fresh);
         } catch {
           // Leave current state if refresh also failed

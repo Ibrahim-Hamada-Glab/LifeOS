@@ -18,7 +18,7 @@ import { formatShortDate } from "@/components/dashboard/ui-utils";
 import type { JournalEntryItem } from "@/components/habits/daily-journal";
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
 import { useShell } from "@/components/shell/shell-context";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, fetchAll } from "@/lib/client-api";
 import { addDays, toLocalDate } from "@/lib/date";
 
 export type CalendarTask = {
@@ -212,7 +212,7 @@ export function CalendarWorkspace({
 
       try {
         const [fetchedTasks, fetchedJournals] = await Promise.all([
-          apiFetch<CalendarTask[]>(`/api/tasks?${new URLSearchParams({ dueFrom: from, dueTo: to })}`),
+          fetchAll<CalendarTask>("/api/tasks", { dueFrom: from, dueTo: to }),
           apiFetch<JournalEntryItem[]>(`/api/journal?${new URLSearchParams({ from, to })}`),
         ]);
         // Only ignore results from before a full router.refresh(); keep all in-session navigations

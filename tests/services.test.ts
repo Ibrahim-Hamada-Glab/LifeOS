@@ -1,8 +1,10 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
-import { todayLocal } from "@/lib/date";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getDb } from "@/db/client";
+import { addDays, todayLocal } from "@/lib/date";
+import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
 import { createHabit, deleteHabit, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, saveJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
@@ -10,11 +12,18 @@ import { createProject, deleteProject, listProjects } from "@/services/projects"
 import { search } from "@/services/search";
 import { getSettings, updateSettings } from "@/services/settings";
 import { createTag, deleteTag, updateTag } from "@/services/tags";
-import { createTask, getTask, listTasks } from "@/services/tasks";
+import { createTask, getTask, listTasks, taskFilterSchema } from "@/services/tasks";
+
+const folder = mkdtempSync(path.join(tmpdir(), "lifeos-"));
 
 beforeAll(() => {
   // Read when the first service call opens the database.
-  process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-")), "test.db");
+  process.env.LIFEOS_DB_PATH = path.join(folder, "test.db");
+});
+
+afterAll(() => {
+  getDb().$client.close();
+  rmSync(folder, { recursive: true });
 });
 
 describe("starter data", () => {
@@ -73,6 +82,35 @@ describe("links between items", () => {
   });
 });
 
+describe("lists", () => {
+  it("filters in the database", () => {
+    const yesterday = addDays(todayLocal(), -1);
+    createTask({ title: "Finished", status: "done", dueDate: yesterday });
+    createTask({ title: "Overdue", dueDate: yesterday });
+    expect(listTasks({ dueTo: yesterday, open: true }).map((t) => t.title)).toEqual(["Overdue"]);
+    createProject({ title: "Old", status: "archived" });
+    expect(listProjects({ status: "archived" }).map((p) => p.title)).toEqual(["Old"]);
+    expect(listPages({ isFavorite: true }).every((p) => p.isFavorite)).toBe(true);
+  });
+
+  it("returns one page at a time", () => {
+    const all = listTasks();
+    expect(listTasks({ limit: 2, offset: 1 })).toEqual(all.slice(1, 3));
+  });
+
+  it("limits API requests by default, but not calls from the app", () => {
+    expect(taskFilterSchema.parse({}).limit).toBe(DEFAULT_LIST_LIMIT);
+    for (let i = 0; i <= DEFAULT_LIST_LIMIT; i++) createTask({ title: `Bulk ${i}` });
+    expect(listTasks().at(-1)?.title).toBe(`Bulk ${DEFAULT_LIST_LIMIT}`);
+    expect(listTasks(taskFilterSchema.parse({}))).toHaveLength(DEFAULT_LIST_LIMIT);
+  });
+
+  it("reads filters from a query string and rejects an oversized limit", () => {
+    expect(taskFilterSchema.parse({ open: "false", limit: "10" })).toEqual({ open: false, limit: 10 });
+    expect(taskFilterSchema.safeParse({ limit: "100000" }).success).toBe(false);
+  });
+});
+
 describe("daily records", () => {
   it("keeps one log per habit and date, removed with the habit", () => {
     const habit = createHabit({ title: "Walk" });
@@ -80,6 +118,7 @@ describe("daily records", () => {
     setHabitLog({ habitId: habit.id, date: "2026-01-05", completed: false });
     const range = { from: "2026-01-05", to: "2026-01-05" };
     expect(listHabitLogs(range).map((log) => log.completed)).toEqual([false]);
+    expect(listHabitLogs().filter((log) => log.habitId === habit.id)).toHaveLength(1);
     deleteHabit(habit.id);
     expect(listHabitLogs(range)).toEqual([]);
   });
