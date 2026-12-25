@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   Quote,
+  Table as TableIcon,
   Trash2,
   Type,
   type LucideIcon,
@@ -46,6 +47,8 @@ import {
   type InsertPoint,
 } from "./blocks";
 import { ImageBlock, NoteImage } from "./image-block";
+import { createTable } from "./table";
+import { TableBlock, TablePreview } from "./table-block";
 
 const MAX_LIST_INDENT = 4;
 
@@ -61,14 +64,19 @@ const BLOCK_ICONS: Record<BlockType, LucideIcon> = {
   code: Code,
   divider: Minus,
   image: ImageIcon,
+  table: TableIcon,
 };
 
-/** Focuses a block. Only text blocks have a caret. */
+/** Focuses a block, in a table its first or last cell. Only text has a caret. */
 function focusElement(el: HTMLElement, caret: "start" | "end" = "end") {
-  el.focus();
-  if (el instanceof HTMLTextAreaElement) {
-    const pos = caret === "start" ? 0 : el.value.length;
-    el.setSelectionRange(pos, pos);
+  const field =
+    el instanceof HTMLTextAreaElement
+      ? el
+      : [...el.querySelectorAll("textarea")].at(caret === "start" ? 0 : -1);
+  (field ?? el).focus();
+  if (field) {
+    const pos = caret === "start" ? 0 : field.value.length;
+    field.setSelectionRange(pos, pos);
   }
 }
 
@@ -342,12 +350,29 @@ export function BlockEditor({
     onChange(copy);
   }
 
+  /** Puts a new table below a block, or in its place, with a line to keep writing on when it would end the note. */
+  function insertTable(index: number, replace: boolean) {
+    const table = createBlock("table");
+    const rest = blocks.slice(index + 1);
+    const after = rest.length === 0 ? [createBlock("paragraph")] : rest;
+    onChange([...blocks.slice(0, replace ? index : index + 1), table, ...after]);
+    pendingFocusRef.current = { id: table.id, caret: "start" };
+  }
+
   function applySlashCommand(blockIndex: number, commandType: BlockType) {
     const block = blocks[blockIndex];
     if (!block) return;
 
-    // An image has no text to turn into another block, so the new block goes below it
-    if (block.type === "image" && commandType !== "image") {
+    const hasNoText = block.type === "image" || block.type === "table";
+    if (commandType === "table") {
+      setSlash(null);
+      // The text of a typed command goes away. Any other text stays above the table.
+      insertTable(blockIndex, !hasNoText && (!slash?.triggeredByButton || block.text.trim() === ""));
+      return;
+    }
+
+    // Images and tables have no text to turn into another block, so the new block goes below them
+    if (hasNoText && commandType !== "image") {
       setSlash(null);
       insertBlockAfter(blockIndex, commandType);
       return;
@@ -625,6 +650,11 @@ export function BlockEditor({
       return;
     }
 
+    if (type === "table") {
+      insertTable(idx, current?.type === "paragraph" && current.text.trim() === "");
+      return;
+    }
+
     if (current && current.type === "paragraph" && current.text.trim() === "" && type !== "divider") {
       updateBlock(current.id, {
         type,
@@ -837,6 +867,10 @@ export function BlockEditor({
                     <NoteImage block={block} />
                   </div>
                 );
+              case "table":
+                return (
+                  <TablePreview key={block.id} table={block.table ?? createTable()} renderText={renderInlineMarkdown} />
+                );
               default:
                 return block.text ? (
                   <p key={block.id} dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed">
@@ -869,6 +903,16 @@ export function BlockEditor({
               <Fragment key={block.id}>
                 <div
                   data-block-id={block.id}
+                  onKeyDown={(event) => {
+                    if (!isSlashOpen || event.key !== "Escape") return;
+                    // A focused menu option goes away with the menu, so the focus returns to the text or the plus button
+                    if (event.target instanceof Element && event.target.closest('[role="listbox"]')) {
+                      const text = blockRefs.current.get(block.id);
+                      const plusButton = event.currentTarget.querySelector("button");
+                      (text instanceof HTMLTextAreaElement ? text : plusButton)?.focus();
+                    }
+                    setSlash(null);
+                  }}
                   className="group relative flex items-start gap-1.5 rounded-lg px-1 py-0.5 hover:bg-bg/40"
                 >
                   {/* Block Gutter Controls */}
@@ -920,6 +964,26 @@ export function BlockEditor({
                         onResize={(width) => updateBlock(block.id, { width })}
                         onKeyDown={(event) => handleImageKeyDown(index, event)}
                         onFocus={() => setActiveBlockId(block.id)}
+                        onBlur={onBlur}
+                        blockRef={(el) => {
+                          if (el) blockRefs.current.set(block.id, el);
+                          else blockRefs.current.delete(block.id);
+                        }}
+                      />
+                    ) : block.type === "table" ? (
+                      <TableBlock
+                        table={block.table ?? createTable()}
+                        onChange={(table) => {
+                          if (isSlashOpen) setSlash(null);
+                          updateBlock(block.id, { table });
+                        }}
+                        onLeave={(delta) => focusNeighbor(index, delta)}
+                        onExitBelow={() => insertBlockAfter(index)}
+                        onFocus={() => {
+                          // Keys pressed in a cell belong to the table, so the block menu cannot stay open
+                          if (isSlashOpen) setSlash(null);
+                          setActiveBlockId(block.id);
+                        }}
                         onBlur={onBlur}
                         blockRef={(el) => {
                           if (el) blockRefs.current.set(block.id, el);

@@ -1,3 +1,5 @@
+import { createTable, readTable, tableToMarkdown, type TableData } from "./table";
+
 export type BlockType =
   | "paragraph"
   | "h1"
@@ -9,7 +11,8 @@ export type BlockType =
   | "quote"
   | "code"
   | "divider"
-  | "image";
+  | "image"
+  | "table";
 
 export type EditorBlock = {
   id: string;
@@ -21,6 +24,8 @@ export type EditorBlock = {
   /** Images only: address and chosen width in pixels. Their `text` is the description. */
   src?: string;
   width?: number;
+  /** Tables only: the cells. Their `text` is empty. */
+  table?: TableData;
 };
 
 export type SlashCommand = {
@@ -109,6 +114,13 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     shortcut: "img",
     keywords: ["image", "img", "picture", "photo", "screenshot", "upload"],
   },
+  {
+    type: "table",
+    label: "Table",
+    description: "Rows and columns",
+    shortcut: "table",
+    keywords: ["table", "grid", "rows", "columns", "cells"],
+  },
 ];
 
 let blockSeq = 0;
@@ -130,6 +142,7 @@ export function createBlock(type: BlockType = "paragraph", text = "", extra?: Pa
     ...(type === "checklist" ? { checked: false } : {}),
     ...(type === "code" ? { language: "" } : {}),
     ...(isListType(type) ? { indent: 0 } : {}),
+    ...(type === "table" ? { table: createTable() } : {}),
     ...extra,
   };
 }
@@ -160,7 +173,7 @@ export function insertImages(
 
   let head: EditorBlock[] = block ? [block] : [];
   let tail: EditorBlock[] = [];
-  const hasSplittableText = found >= 0 && !["code", "divider", "image"].includes(block.type);
+  const hasSplittableText = found >= 0 && !["code", "divider", "image", "table"].includes(block.type);
   const canSplit = hasSplittableText && block.text === point.text;
   if (canSplit) {
     const textBefore = block.text.slice(0, point.start);
@@ -239,6 +252,8 @@ const BLOCK_START_RE =
  * Images from other websites stay plain text, because loading them would tell that site when a note is opened.
  */
 const IMAGE_RE = /^!\[([^\]]*?)(?:\|([1-9]\d{0,3}))?\]\((\/uploads\/[\w.-]+)\)\s*$/;
+
+const startsOtherBlock = (line: string) => BLOCK_START_RE.test(line) || IMAGE_RE.test(line);
 
 function isListStartLine(line: string): boolean {
   return /^\s*(?:[-*+](?:\s|$)|\d+\.(?:\s|$))/.test(line);
@@ -426,10 +441,23 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
+    // Table
+    const table = readTable(lines, i, startsOtherBlock);
+    if (table) {
+      blocks.push(createBlock("table", "", { table: table.table }));
+      i = table.nextIndex;
+      continue;
+    }
+
     // Regular paragraph
     const paraLines: string[] = [line];
     i += 1;
-    while (i < lines.length && lines[i].trim() !== "" && !BLOCK_START_RE.test(lines[i]) && !IMAGE_RE.test(lines[i])) {
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !startsOtherBlock(lines[i]) &&
+      !readTable(lines, i, startsOtherBlock)
+    ) {
       paraLines.push(lines[i]);
       i += 1;
     }
@@ -528,6 +556,9 @@ export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
         break;
       case "image":
         chunk = `![${block.text}${block.width ? `|${block.width}` : ""}](${block.src ?? ""})`;
+        break;
+      case "table":
+        chunk = tableToMarkdown(block.table ?? createTable());
         break;
       case "paragraph":
         chunk = block.text;
