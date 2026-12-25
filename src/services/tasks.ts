@@ -2,7 +2,7 @@ import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { TASK_PRIORITIES, TASK_STATUSES, projects, tasks } from "@/db/schema";
 import { found } from "./errors";
-import { assertLinked, assertRoom, getScope } from "./scope";
+import { assertLinked, getScope, insertOwn } from "./scope";
 import { dateSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
 export const createTaskSchema = z.strictObject({
@@ -57,14 +57,14 @@ export async function getTask(id: string) {
 export async function createTask(input: z.infer<typeof createTaskSchema>) {
   const scope = await getScope();
   await assertLinked(scope, projects, input.projectId);
-  await assertRoom(scope, tasks);
-  const { db, tenantId } = scope;
-  const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${tenantId})`;
-  return db
-    .insert(tasks)
-    .values({ ...input, tenantId, order: input.order ?? nextOrder })
-    .returning()
-    .get();
+  const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
+  return insertOwn(scope, tasks, (tenantId) =>
+    scope.db
+      .insert(tasks)
+      .values({ ...input, tenantId, order: input.order ?? nextOrder })
+      .returning()
+      .get(),
+  );
 }
 
 export async function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) {

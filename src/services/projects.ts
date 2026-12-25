@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { PROJECT_STATUSES, projects } from "@/db/schema";
 import { found } from "./errors";
-import { assertRoom, getScope } from "./scope";
+import { getScope, insertOwn } from "./scope";
 import { colorSchema, dateSchema, pageOf, pagingSchema, patchOf, titleSchema } from "./validation";
 
 export const createProjectSchema = z.strictObject({
@@ -36,9 +36,7 @@ export async function getProject(id: string) {
 
 export async function createProject(input: z.infer<typeof createProjectSchema>) {
   const scope = await getScope();
-  await assertRoom(scope, projects);
-  const { db, tenantId } = scope;
-  return db.insert(projects).values({ ...input, tenantId }).returning().get();
+  return insertOwn(scope, projects, (tenantId) => scope.db.insert(projects).values({ ...input, tenantId }).returning().get());
 }
 
 export async function updateProject(id: string, patch: z.infer<typeof updateProjectSchema>) {

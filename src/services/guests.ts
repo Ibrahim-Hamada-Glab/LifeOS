@@ -1,5 +1,6 @@
-import { and, count, eq, inArray, ne, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { isMissingValue } from "@/db/errors";
 import { sampleContent } from "@/db/sample";
 import {
   OWNER_TENANT,
@@ -32,17 +33,24 @@ async function deleteGuests(which: SQL | undefined): Promise<void> {
 export const deleteGuest = (id: string) => deleteGuests(eq(tenants.id, id));
 export const purgeEndedGuests = () => deleteGuests(isEndedGuest());
 
-/** Starts a guest with sample data and returns its id. */
-export async function createGuest(ipHash: string): Promise<string> {
+/** Starts a guest with sample data and returns its id. Without a known address only the total limit applies. */
+export async function createGuest(ipHash: string | null): Promise<string> {
   await purgeEndedGuests();
   const db = await getDb();
-  const countActive = async (which?: SQL) =>
-    (await db.select({ value: count() }).from(tenants).where(and(isActiveGuest(), which)).get())?.value ?? 0;
-  if ((await countActive(eq(tenants.ipHash, ipHash))) >= MAX_GUESTS_PER_ADDRESS || (await countActive()) >= MAX_ACTIVE_GUESTS) {
-    throw new GuestLimitError();
-  }
+  const active = (which?: SQL) => sql`(SELECT count(*) FROM ${tenants} WHERE ${and(isActiveGuest(), which)})`;
+  const hasRoom = and(
+    sql`${active()} < ${MAX_ACTIVE_GUESTS}`,
+    ipHash === null ? undefined : sql`${active(eq(tenants.ipHash, ipHash))} < ${MAX_GUESTS_PER_ADDRESS}`,
+  );
   const id = crypto.randomUUID();
-  await db.batch([db.insert(tenants).values({ id, ipHash }), ...sampleContent(db, id)]);
+  try {
+    // Checked inside the insert, like insertOwn does, so visitors who arrive together cannot pass the limits.
+    const idWithRoom = sql<string>`CASE WHEN ${hasRoom} THEN ${id} END`;
+    await db.batch([db.insert(tenants).values({ id: idWithRoom, ipHash }), ...sampleContent(db, id)]);
+  } catch (error) {
+    if (isMissingValue(error, "tenants.id")) throw new GuestLimitError();
+    throw error;
+  }
   return id;
 }
 

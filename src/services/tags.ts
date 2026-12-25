@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { pages, tags, tasks } from "@/db/schema";
 import { found } from "./errors";
-import { assertRoom, getScope } from "./scope";
+import { getScope, insertOwn } from "./scope";
 import { colorSchema, pageOf, patchOf, tagNameSchema, type Paging } from "./validation";
 
 export const createTagSchema = z.strictObject({ name: tagNameSchema, color: colorSchema.optional() });
@@ -18,9 +18,7 @@ export async function listTags(paging: Paging = {}) {
 
 export async function createTag(input: z.infer<typeof createTagSchema>) {
   const scope = await getScope();
-  await assertRoom(scope, tags);
-  const { db, tenantId } = scope;
-  return db.insert(tags).values({ ...input, tenantId }).returning().get();
+  return insertOwn(scope, tags, (tenantId) => scope.db.insert(tags).values({ ...input, tenantId }).returning().get());
 }
 
 /** The tag's name as stored when the statement runs, so it must run before the tag itself changes. */

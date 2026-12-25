@@ -11,3 +11,10 @@ export function brokenConstraint(error: unknown): "foreign key" | "unique" | "ot
   if (/constraint failed/i.test(error.message)) return "other";
   return null;
 }
+
+/** True when a write left out a required column, named as "table.column". */
+export function isMissingValue(error: unknown, column: string): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.cause instanceof Error) return isMissingValue(error.cause, column);
+  return error.message.includes(`NOT NULL constraint failed: ${column}`);
+}

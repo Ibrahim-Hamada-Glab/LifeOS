@@ -3,7 +3,7 @@ import { z } from "zod";
 import { journalEntries } from "@/db/schema";
 import { MAX_MOOD } from "@/lib/limits";
 import { found } from "./errors";
-import { assertRoom, getScope } from "./scope";
+import { getScope, insertOwn } from "./scope";
 import { dateSchema, pageOf, pagingSchema, patchOf } from "./validation";
 
 export const saveJournalSchema = patchOf(
@@ -37,14 +37,18 @@ export async function getJournalEntry(date: string) {
 export async function saveJournalEntry(date: string, input: z.infer<typeof saveJournalSchema>) {
   const updatedAt = new Date().toISOString();
   const scope = await getScope();
-  await assertRoom(scope, journalEntries);
-  const { db, tenantId } = scope;
-  return db
-    .insert(journalEntries)
-    .values({ ...input, tenantId, date, updatedAt })
-    .onConflictDoUpdate({ target: [journalEntries.tenantId, journalEntries.date], set: { ...input, updatedAt } })
-    .returning()
-    .get();
+  return insertOwn(
+    scope,
+    journalEntries,
+    (tenantId) =>
+      scope.db
+        .insert(journalEntries)
+        .values({ ...input, tenantId, date, updatedAt })
+        .onConflictDoUpdate({ target: [journalEntries.tenantId, journalEntries.date], set: { ...input, updatedAt } })
+        .returning()
+        .get(),
+    { existing: eq(journalEntries.date, date) },
+  );
 }
 
 export async function deleteJournalEntry(date: string) {
