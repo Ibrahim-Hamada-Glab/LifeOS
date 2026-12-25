@@ -21,11 +21,15 @@ import {
 } from "@/app/api/chat/_lib/types";
 import { ChatSlideOver } from "@/components/chat/ChatSlideOver";
 import {
-  appendSessionPage,
+  applySessionDelete,
+  applySessionPage,
+  applySessionUpdate,
   deleteChatSession,
+  fetchChatSessionDetail,
   fetchChatSessionsPage,
   renameChatSession,
-  upsertSessionList,
+  resolveInitialSessions,
+  type SessionListState,
 } from "@/components/chat/chat-client";
 import { ChatThreadView } from "@/components/chat/chat-thread-view";
 import { Modal } from "@/components/modal";
@@ -62,10 +66,12 @@ export function ChatWorkspace({
   initialContext,
 }: ChatWorkspaceProps) {
   const searchId = useId();
-  const [sessions, setSessions] = useState<ChatSessionDTO[]>(initialSessions);
-  const [totalSessionsCount, setTotalSessionsCount] = useState(initialTotalCount);
-  const [loadedOffset, setLoadedOffset] = useState(initialLoadedOffset);
-  const [pinnedSessionId, setPinnedSessionId] = useState<string | null>(initialPinnedSessionId);
+  const [listState, setListState] = useState<SessionListState>({
+    sessions: initialSessions,
+    totalCount: initialTotalCount,
+    loadedOffset: initialLoadedOffset,
+    pinnedSessionId: initialPinnedSessionId,
+  });
   const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId);
   const [filterText, setFilterText] = useState("");
@@ -77,7 +83,14 @@ export function ChatWorkspace({
   const [editingTitle, setEditingTitle] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sidebarError, setSidebarError] = useState("");
+
   const wasSlideOverOpenRef = useRef(false);
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  // Monotonic sequence counter invalidates stale overlapping refresh / load-older responses.
+  const listRequestSeqRef = useRef(0);
+
+  const { sessions, totalCount: totalSessionsCount, loadedOffset } = listState;
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -95,18 +108,56 @@ export function ChatWorkspace({
     wasSlideOverOpenRef.current = slideOverOpen;
     if (!justClosed) return;
 
-    fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0)
-      .then(({ sessions: loaded, totalCount }) => {
-        // Replace with fresh server state so chats deleted elsewhere are dropped and offsets stay exact.
-        setSessions(loaded);
-        setLoadedOffset(loaded.length);
-        setPinnedSessionId(null);
-        setTotalSessionsCount(totalCount);
+    const seq = ++listRequestSeqRef.current;
+    setLoadingMoreSessions(false);
+
+    void (async () => {
+      try {
+        const { sessions: loaded, totalCount } = await fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0);
+        if (seq !== listRequestSeqRef.current) return;
+
+        const currentActiveId = activeSessionIdRef.current;
+        if (currentActiveId && !loaded.some((s) => s.id === currentActiveId)) {
+          // Check whether an older active chat still exists so we re-pin it or fall back if deleted.
+          try {
+            const { session: activeDetail } = await fetchChatSessionDetail(currentActiveId);
+            if (seq !== listRequestSeqRef.current) return;
+            const resolved = resolveInitialSessions(loaded, currentActiveId, () => activeDetail);
+            setListState({
+              sessions: resolved.sessions,
+              totalCount,
+              loadedOffset: resolved.loadedOffset,
+              pinnedSessionId: resolved.pinnedSessionId,
+            });
+          } catch (detailError) {
+            if (seq !== listRequestSeqRef.current) return;
+            setListState({
+              sessions: loaded,
+              totalCount,
+              loadedOffset: loaded.length,
+              pinnedSessionId: null,
+            });
+            const msg = detailError instanceof Error ? detailError.message : "";
+            if (/not found/i.test(msg)) {
+              setActiveSessionId(loaded[0]?.id ?? null);
+            } else {
+              setSidebarError(msg || "Could not verify active chat.");
+            }
+          }
+        } else {
+          setListState({
+            sessions: loaded,
+            totalCount,
+            loadedOffset: loaded.length,
+            pinnedSessionId: null,
+          });
+        }
         setSidebarError("");
-      })
-      .catch((cause) => {
+      } catch (cause) {
+        if (seq !== listRequestSeqRef.current) return;
         setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
-      });
+      }
+    })();
   }, [slideOverOpen]);
 
   const filteredSessions = useMemo(() => {
@@ -120,40 +171,31 @@ export function ChatWorkspace({
     [sessions, activeSessionId],
   );
 
-  const handleSessionChange = useCallback(
-    (sessionId: string, title: string, created: boolean) => {
-      if (created) {
-        setActiveSessionId(sessionId);
-        setTotalSessionsCount((n) => n + 1);
-        setLoadedOffset((o) => o + 1);
-      } else if (sessionId === pinnedSessionId) {
-        // Updating a pinned older session moves it to updatedAt DESC position 0 (inside the loaded prefix).
-        setPinnedSessionId(null);
-        setLoadedOffset((o) => o + 1);
-      }
-      setSessions((prev) => upsertSessionList(prev, sessionId, title));
-    },
-    [pinnedSessionId],
-  );
+  const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
+    if (created) setActiveSessionId(sessionId);
+    setListState((prev) => applySessionUpdate(prev, sessionId, title, created));
+  }, []);
 
   async function loadOlderSessions() {
     if (loadingMoreSessions) return;
+    const seq = ++listRequestSeqRef.current;
+    const requestOffset = loadedOffset;
     setLoadingMoreSessions(true);
     setSidebarError("");
     try {
       const { sessions: nextPage, totalCount } = await fetchChatSessionsPage(
         DEFAULT_SESSION_LIST_LIMIT,
-        loadedOffset,
+        requestOffset,
       );
-      const reachedPinned = pinnedSessionId !== null && nextPage.some((s) => s.id === pinnedSessionId);
-      setTotalSessionsCount(totalCount);
-      setLoadedOffset((o) => o + nextPage.length);
-      setSessions((prev) => appendSessionPage(prev, nextPage, pinnedSessionId).sessions);
-      if (reachedPinned) setPinnedSessionId(null);
+      if (seq !== listRequestSeqRef.current) return;
+      setListState((prev) => applySessionPage(prev, nextPage, totalCount));
     } catch (cause) {
+      if (seq !== listRequestSeqRef.current) return;
       setSidebarError(cause instanceof Error ? cause.message : "Could not load older chats.");
     } finally {
-      setLoadingMoreSessions(false);
+      if (seq === listRequestSeqRef.current) {
+        setLoadingMoreSessions(false);
+      }
     }
   }
 
@@ -179,7 +221,10 @@ export function ChatWorkspace({
     }
     try {
       const updated = await renameChatSession(editingId, trimmed);
-      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setListState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) => (s.id === updated.id ? updated : s)),
+      }));
       setEditingId(null);
       setSidebarError("");
     } catch (cause) {
@@ -190,19 +235,11 @@ export function ChatWorkspace({
   async function confirmDelete(id: string) {
     try {
       await deleteChatSession(id);
-      setTotalSessionsCount((n) => Math.max(0, n - 1));
-      if (id === pinnedSessionId) {
-        setPinnedSessionId(null);
-      } else {
-        setLoadedOffset((o) => Math.max(0, o - 1));
+      const remaining = sessions.filter((s) => s.id !== id);
+      setListState((prev) => applySessionDelete(prev, id));
+      if (activeSessionId === id) {
+        setActiveSessionId(remaining[0]?.id ?? null);
       }
-      setSessions((prev) => {
-        const remaining = prev.filter((s) => s.id !== id);
-        if (activeSessionId === id) {
-          setActiveSessionId(remaining[0]?.id ?? null);
-        }
-        return remaining;
-      });
       setDeletingId(null);
       setSidebarError("");
     } catch (cause) {

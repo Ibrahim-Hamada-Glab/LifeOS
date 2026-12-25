@@ -88,6 +88,13 @@ export function resolveInitialSessions(
   };
 }
 
+export type SessionListState = {
+  sessions: ChatSessionDTO[];
+  totalCount: number;
+  loadedOffset: number;
+  pinnedSessionId: string | null;
+};
+
 /** Appends a newly fetched DB page cleanly, placing any previously pinned older session in its real position. */
 export function appendSessionPage(
   current: ChatSessionDTO[],
@@ -105,6 +112,61 @@ export function appendSessionPage(
   return {
     sessions: merged,
     pinnedSessionId: pinnedItem ? pinnedItem.id : null,
+  };
+}
+
+/** Pure state transition when a chat session is created or updated (safe against repeated callbacks). */
+export function applySessionUpdate(
+  state: SessionListState,
+  sessionId: string,
+  title: string,
+  created: boolean,
+  now = new Date().toISOString(),
+): SessionListState {
+  const sessions = upsertSessionList(state.sessions, sessionId, title, now);
+  if (created) {
+    return {
+      sessions,
+      totalCount: state.totalCount + 1,
+      loadedOffset: state.loadedOffset + 1,
+      pinnedSessionId: state.pinnedSessionId,
+    };
+  }
+  if (state.pinnedSessionId === sessionId) {
+    // Updating a pinned older session moves it to updatedAt DESC position 0 (now inside the loaded prefix).
+    return {
+      sessions,
+      totalCount: state.totalCount,
+      loadedOffset: state.loadedOffset + 1,
+      pinnedSessionId: null,
+    };
+  }
+  return { ...state, sessions };
+}
+
+/** Pure state transition when appending the next server page of older sessions. */
+export function applySessionPage(
+  state: SessionListState,
+  nextPage: ChatSessionDTO[],
+  totalCount: number,
+): SessionListState {
+  const merged = appendSessionPage(state.sessions, nextPage, state.pinnedSessionId);
+  return {
+    sessions: merged.sessions,
+    totalCount,
+    loadedOffset: state.loadedOffset + nextPage.length,
+    pinnedSessionId: merged.pinnedSessionId,
+  };
+}
+
+/** Pure state transition when deleting a session from the sidebar. */
+export function applySessionDelete(state: SessionListState, deletedId: string): SessionListState {
+  const wasPinned = state.pinnedSessionId === deletedId;
+  return {
+    sessions: state.sessions.filter((s) => s.id !== deletedId),
+    totalCount: Math.max(0, state.totalCount - 1),
+    loadedOffset: wasPinned ? state.loadedOffset : Math.max(0, state.loadedOffset - 1),
+    pinnedSessionId: wasPinned ? null : state.pinnedSessionId,
   };
 }
 

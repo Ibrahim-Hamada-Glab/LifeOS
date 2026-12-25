@@ -36,10 +36,13 @@ import { isHttpUrl, type ChatStreamEvent } from "@/app/api/chat/_lib/types";
 import { POST as chatPost } from "@/app/api/chat/route";
 import { GET as sessionsGet } from "@/app/api/chat/sessions/route";
 import {
-  appendSessionPage,
+  applySessionDelete,
+  applySessionPage,
+  applySessionUpdate,
   resolveInitialSessions,
   upsertSessionList,
   type ChatSessionsPage,
+  type SessionListState,
 } from "@/components/chat/chat-client";
 import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
@@ -149,9 +152,27 @@ describe("URL, link safety, and pure helpers", () => {
     expect(initial.sessions.map((s) => s.id)).toEqual(["s-0", "s-1", "s-3"]);
 
     // Fetching at loadedOffset = 2 returns [s-2, s-3] without skipping s-2 and deduplicates s-3 in order.
-    const merged = appendSessionPage(initial.sessions, page2, initial.pinnedSessionId);
-    expect(merged.pinnedSessionId).toBeNull();
-    expect(merged.sessions.map((s) => s.id)).toEqual(["s-0", "s-1", "s-2", "s-3"]);
+    const state: SessionListState = {
+      sessions: initial.sessions,
+      totalCount: 4,
+      loadedOffset: initial.loadedOffset,
+      pinnedSessionId: initial.pinnedSessionId,
+    };
+    const afterPage2 = applySessionPage(state, page2, 4);
+    expect(afterPage2.pinnedSessionId).toBeNull();
+    expect(afterPage2.loadedOffset).toBe(4);
+    expect(afterPage2.sessions.map((s) => s.id)).toEqual(["s-0", "s-1", "s-2", "s-3"]);
+
+    // Repeated session+done callbacks on a pinned older chat increment loadedOffset exactly once (not twice).
+    const afterSessionEvt = applySessionUpdate(state, "s-3", "Chat 3", false, "2026-01-02");
+    const afterDoneEvt = applySessionUpdate(afterSessionEvt, "s-3", "Chat 3", false, "2026-01-02");
+    expect(afterDoneEvt.loadedOffset).toBe(3);
+    expect(afterDoneEvt.pinnedSessionId).toBeNull();
+    expect(afterDoneEvt.sessions[0].id).toBe("s-3");
+
+    // Deleting a pinned session does not decrement loadedOffset; deleting a contiguous row does.
+    expect(applySessionDelete(state, "s-3")).toMatchObject({ totalCount: 3, loadedOffset: 2, pinnedSessionId: null });
+    expect(applySessionDelete(state, "s-0")).toMatchObject({ totalCount: 3, loadedOffset: 1, pinnedSessionId: "s-3" });
   });
 
   it("parses chunked SSE frames across arbitrary byte splits", async () => {
@@ -341,17 +362,25 @@ describe("workspace tools and active context prompt", () => {
     expect(runChatTool("lt", "list_tasks", { status: "done" }).ok).toBe(true);
   });
 
-  it("filters notes by tag in SQL before the 100-row cap and reports truncation when capped", () => {
-    const oldTagged = createPage({ title: "Old Recipe Note", tags: ["Recipes"] });
+  it("filters notes by ASCII and Unicode tags before the 100-row cap and reports truncation when capped", () => {
+    const oldTagged = createPage({ title: "Old Recipe Note", tags: ["Recipes", "Émile", "Работа"] });
     const bulkIds: string[] = [oldTagged.id];
     for (let i = 0; i < 105; i++) {
       bulkIds.push(createPage({ title: `Bulk note ${i}` }).id);
     }
 
     try {
-      const byTag = runChatTool("tag-1", "list_notes", { tag: "recipes" });
-      expect(byTag.ok).toBe(true);
-      expect((byTag.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
+      const byAsciiTag = runChatTool("tag-1", "list_notes", { tag: "recipes" });
+      expect(byAsciiTag.ok).toBe(true);
+      expect((byAsciiTag.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
+
+      const byUnicodeAccent = runChatTool("tag-2", "list_notes", { tag: "Émile" });
+      expect(byUnicodeAccent.ok).toBe(true);
+      expect((byUnicodeAccent.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
+
+      const byCyrillicLower = runChatTool("tag-3", "list_notes", { tag: "работа" });
+      expect(byCyrillicLower.ok).toBe(true);
+      expect((byCyrillicLower.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
 
       const capped = runChatTool("cap-1", "list_notes", {});
       expect(capped.ok).toBe(true);
@@ -669,6 +698,49 @@ describe("POST /api/chat route behavior", () => {
     const done = events.find((e) => e.type === "done");
     expect(fullText).toContain("8-step tool limit");
     expect(done && done.type === "done" ? done.mutated : false).toBe(true);
+  });
+
+  it("does not log or save a wrap-up failure when the user aborts mid-wrap-up", async () => {
+    updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const abortController = new AbortController();
+    let callCount = 0;
+
+    mockHandler = (_, body, res) => {
+      callCount++;
+      const parsed = JSON.parse(body) as { tool_choice?: string };
+      if (parsed.tool_choice === "none") {
+        // Simulate user pressing Stop while the wrap-up request is in flight
+        abortController.abort();
+        res.destroy();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: `abort_${callCount}`, function: { name: "list_projects", arguments: "{}" } }] } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    };
+
+    try {
+      const res = await chatPost(
+        new Request("http://localhost/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "Abort during wrap-up" }),
+          signal: abortController.signal,
+        }),
+      );
+      const events = await readChatEvents(res);
+      const sessionEvt = events.find((e) => e.type === "session");
+      expect(sessionEvt?.type).toBe("session");
+      if (sessionEvt?.type === "session") {
+        const saved = listChatMessages(sessionEvt.sessionId).find((m) => m.role === "assistant");
+        expect(saved?.content ?? "").not.toContain("could not generate a final summary");
+      }
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("emits an SSE error event cleanly if the session is deleted mid-stream", async () => {

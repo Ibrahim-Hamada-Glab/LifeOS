@@ -300,10 +300,14 @@ export async function POST(request: Request): Promise<Response> {
             const wrapUp = await streamTurnWithSeparator(true);
             lastTextTruncated = Boolean(wrapUp.truncatedByMaxTokens);
           } catch (wrapUpError) {
-            wrapUpFailed = true;
-            console.error("Chat wrap-up turn after tool limit failed:", wrapUpError);
+            if (!request.signal.aborted) {
+              wrapUpFailed = true;
+              console.error("Chat wrap-up turn after tool limit failed:", wrapUpError);
+            }
           }
-          appendNotice(wrapUpFailed ? TOOL_LIMIT_WRAPUP_FAILED_NOTICE : TOOL_LIMIT_NOTICE);
+          if (!request.signal.aborted) {
+            appendNotice(wrapUpFailed ? TOOL_LIMIT_WRAPUP_FAILED_NOTICE : TOOL_LIMIT_NOTICE);
+          }
         }
 
         if (lastTextTruncated && !request.signal.aborted) {

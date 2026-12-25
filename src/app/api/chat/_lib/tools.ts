@@ -69,18 +69,29 @@ export function normalizeArgs(
 
 function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
   const needle = filter.tag?.toLowerCase();
+  const whereClause = and(
+    filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
+    filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
+    needle ? sql`json_array_length(${pages.tags}) > 0` : undefined,
+  );
+
+  // SQLite lower() without ICU only folds ASCII; filter tagged notes with JS Unicode folding before capping.
+  if (needle) {
+    const taggedRows = getDb()
+      .select(pageSummaryColumns)
+      .from(pages)
+      .where(whereClause)
+      .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+      .all();
+    const matched = taggedRows.filter((n) => n.tags.some((t) => t.toLowerCase() === needle));
+    const truncated = matched.length > MAX_TOOL_LIST_ROWS;
+    return { items: truncated ? matched.slice(0, MAX_TOOL_LIST_ROWS) : matched, truncated };
+  }
+
   const rows = getDb()
     .select(pageSummaryColumns)
     .from(pages)
-    .where(
-      and(
-        filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
-        filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
-        needle
-          ? sql`EXISTS (SELECT 1 FROM json_each(${pages.tags}) WHERE lower(json_each.value) = ${needle})`
-          : undefined,
-      ),
-    )
+    .where(whereClause)
     .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
     .limit(MAX_TOOL_LIST_ROWS + 1)
     .all();
