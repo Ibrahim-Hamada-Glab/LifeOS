@@ -18,7 +18,12 @@ import {
   insertImages,
   markdownToBlocks,
 } from "@/components/notes/blocks";
-import { applyMetadataSummaryPatch, MetadataUpdater, overlayUnsavedNote } from "@/components/notes/note-overlay";
+import {
+  applyMetadataSummaryPatch,
+  isChangedElsewhere,
+  MetadataUpdater,
+  overlayUnsavedNote,
+} from "@/components/notes/note-overlay";
 import { ORDER_STEP, reorderKanbanColumn } from "@/components/tasks/kanban-order";
 
 describe("Note images", () => {
@@ -630,5 +635,20 @@ describe("Serialized MetadataUpdater and summary patching", () => {
     expect(next.title).toBe("Locally typed newer title");
     expect(next.isFavorite).toBe(true);
     expect(next.updatedAt).toBe("2026-12-25T10:01:00Z");
+  });
+});
+
+describe("isChangedElsewhere", () => {
+  const older = "2026-01-01T00:00:00.000Z";
+  const newer = "2026-01-01T00:00:01.000Z";
+
+  it("takes a newer server version, but not an older one or this page's own save", () => {
+    expect(isChangedElsewhere(newer, older, null)).toBe(true);
+    expect(isChangedElsewhere(older, newer, null)).toBe(false);
+    expect(isChangedElsewhere(older, older, null)).toBe(false);
+  });
+
+  it("never replaces unsaved edits", () => {
+    expect(isChangedElsewhere(newer, older, { content: "typing" })).toBe(false);
   });
 });

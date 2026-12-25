@@ -30,6 +30,18 @@ export function overlayUnsavedNote<T extends LoadableNote>(full: T, unsaved: Not
 }
 
 /**
+ * Whether the server has a version of the open note that was written elsewhere, such as by the AI chat.
+ * Unsaved edits win, because replacing them would lose what the user is typing.
+ */
+export function isChangedElsewhere(
+  serverUpdatedAt: string,
+  shownUpdatedAt: string | null,
+  unsaved: NoteAutosavePatch | null,
+): boolean {
+  return unsaved === null && (shownUpdatedAt === null || serverUpdatedAt > shownUpdatedAt);
+}
+
+/**
  * Applies only the patched metadata field and `updatedAt` to a sidebar summary row,
  * preserving any optimistically edited `title` that has not yet finished debouncing.
  */

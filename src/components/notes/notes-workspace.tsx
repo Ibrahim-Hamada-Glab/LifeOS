@@ -30,6 +30,7 @@ import { NoteImageInserter } from "./note-image-inserter";
 import { OpenNote } from "./open-note";
 import {
   applyMetadataSummaryPatch,
+  isChangedElsewhere,
   MetadataUpdater,
   overlayUnsavedNote,
   type NoteAutosavePatch,
@@ -121,9 +122,16 @@ export function NotesWorkspace({
   const [deleting, setDeleting] = useState(false);
 
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+  /** Version of the open note on screen, including this page's own saves. */
+  const shownUpdatedAtRef = useRef<string | null>(initialSelected?.updatedAt ?? null);
+  const markSaved = (saved: FullNote) => {
+    if (saved.id === activePageIdRef.current) shownUpdatedAtRef.current = saved.updatedAt;
+  };
   const [openNote] = useState(() => new OpenNote(() => activePageIdRef.current, blocks, setBlocks));
   useEffect(() => openNote.enterPage(), [openNote]);
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
+  const uploadingNoteIdsRef = useRef(uploadingNoteIds);
+  uploadingNoteIdsRef.current = uploadingNoteIds;
   const [imageInserter] = useState(
     () =>
       new NoteImageInserter(
@@ -158,6 +166,7 @@ export function NotesWorkspace({
         }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
+        markSaved(updated);
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
         // so content autosaves never overwrite optimistic metadata changes.
         const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
@@ -195,6 +204,7 @@ export function NotesWorkspace({
           originPath: originPathRef.current,
         }),
       onSuccess: (pageId, field, value, updated) => {
+        markSaved(updated);
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
           prev.map((item) =>
@@ -248,7 +258,9 @@ export function NotesWorkspace({
       parentId: full.parentId,
       tags: full.tags,
     });
+    const sameNote = activePageIdRef.current === merged.id;
     activePageIdRef.current = merged.id;
+    shownUpdatedAtRef.current = full.updatedAt;
     setSelectedId(merged.id);
     setTitle(merged.title);
     setIcon(merged.icon);
@@ -256,7 +268,9 @@ export function NotesWorkspace({
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    openNote.show(markdownToBlocks(merged.content));
+    const nextBlocks = markdownToBlocks(merged.content);
+    // Showing the same text again would only move the cursor.
+    if (!sameNote || blocksToMarkdown(nextBlocks) !== blocksToMarkdown(openNote.blocks())) openNote.show(nextBlocks);
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
   }, [openNote]);
 
@@ -264,6 +278,14 @@ export function NotesWorkspace({
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setAllTags(initialTags), [initialTags]);
   useEffect(() => setActiveTag(initialTagFilter), [initialTagFilter]);
+  const syncUrl = useCallback((pageId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (pageId) url.searchParams.set("id", pageId);
+    else url.searchParams.delete("id");
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
   useEffect(() => {
     if (!initialSelected || initialSelected.id === activePageIdRef.current) return;
     // Flush the outgoing note before switching via external route navigation (e.g. Command Palette)
@@ -273,6 +295,20 @@ export function NotesWorkspace({
     }
     applyLoadedNote(initialSelected);
   }, [initialSelected, applyLoadedNote]);
+  // Show changes made elsewhere, or the next autosave would overwrite them with the old text.
+  useEffect(() => {
+    if (!initialSelected || initialSelected.id !== activePageIdRef.current) return;
+    // An image still uploading exists only on screen.
+    if (uploadingNoteIdsRef.current.includes(initialSelected.id)) return;
+    const unsaved = queueRef.current?.getUnsaved(initialSelected.id) ?? null;
+    if (isChangedElsewhere(initialSelected.updatedAt, shownUpdatedAtRef.current, unsaved)) {
+      applyLoadedNote(initialSelected);
+    }
+  }, [initialSelected, applyLoadedNote]);
+  // Keep the open note in the URL, so a refresh stays on it and the AI chat panel knows which one it is.
+  useEffect(() => {
+    if (initialSelected) syncUrl(activePageIdRef.current);
+  }, [initialSelected, syncUrl]);
 
   const flushCurrentNote = useCallback(async (): Promise<boolean> => {
     const id = activePageIdRef.current;
@@ -310,14 +346,6 @@ export function NotesWorkspace({
       window.removeEventListener("pagehide", handlePageHide);
       void queueRef.current?.flushAll({ forceRefresh: true });
     };
-  }, []);
-
-  const syncUrl = useCallback((pageId: string | null) => {
-    if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    if (pageId) url.searchParams.set("id", pageId);
-    else url.searchParams.delete("id");
-    window.history.replaceState(null, "", url.toString());
   }, []);
 
   const handleClearTag = useCallback(() => {

@@ -1,0 +1,167 @@
+"use client";
+
+import { ExternalLink, MessageSquarePlus, Settings, Sparkles, X } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
+import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
+import { fetchChatSessions, upsertSessionList } from "./chat-client";
+import { ChatThreadView } from "./chat-thread-view";
+
+type ChatPanelContentProps = {
+  /** Id for the heading, so the surrounding panel can be labelled by it. */
+  titleId: string;
+  sessionId: string | null;
+  onSessionIdChange: (sessionId: string | null) => void;
+  onClose: () => void;
+  closeTitle: string;
+  shortcutHint?: string;
+  context?: ChatContext;
+};
+
+/** A narrow chat with its own header and thread picker. Mount it only while the panel is open. */
+export function ChatPanelContent({
+  titleId,
+  sessionId,
+  onSessionIdChange,
+  onClose,
+  closeTitle,
+  shortcutHint,
+  context,
+}: ChatPanelContentProps) {
+  const [sessions, setSessions] = useState<ChatSessionDTO[]>([]);
+  const [sessionsError, setSessionsError] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchChatSessions()
+      .then((loaded) => {
+        if (active) setSessions(loaded);
+      })
+      .catch((cause) => {
+        if (active) setSessionsError(cause instanceof Error ? cause.message : "Could not load chat threads.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSessionChange = useCallback(
+    (nextId: string, title: string, created: boolean) => {
+      if (created) onSessionIdChange(nextId);
+      setSessions((prev) => upsertSessionList(prev, nextId, title));
+    },
+    [onSessionIdChange],
+  );
+
+  return (
+    <>
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface ps-4 pe-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Sparkles className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
+          <h2 id={titleId} className="truncate text-sm font-semibold">
+            AI Chat
+          </h2>
+          {shortcutHint && (
+            <kbd className="hidden rounded border border-line bg-bg px-1.5 py-0.5 font-sans text-[11px] text-muted sm:inline">
+              {shortcutHint}
+            </kbd>
+          )}
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="New chat"
+            title="New chat"
+            onClick={() => {
+              onSessionIdChange(null);
+              setShowSettings(false);
+            }}
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+          >
+            <MessageSquarePlus className="size-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="AI settings"
+            aria-pressed={showSettings}
+            title="AI settings"
+            onClick={() => setShowSettings((current) => !current)}
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg aria-pressed:bg-indigo-500/15 aria-pressed:text-accent-fg"
+          >
+            <Settings className="size-4" aria-hidden="true" />
+          </button>
+
+          <Link
+            href={sessionId ? `/chat?session=${encodeURIComponent(sessionId)}` : "/chat"}
+            aria-label="Open full-page AI Chat"
+            title="Open full-page AI Chat"
+            onClick={onClose}
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+          >
+            <ExternalLink className="size-4" aria-hidden="true" />
+          </Link>
+
+          <button
+            type="button"
+            aria-label="Close AI Chat"
+            title={closeTitle}
+            onClick={onClose}
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {!showSettings && (sessions.length > 0 || sessionsError) && (
+        <div className="shrink-0 space-y-1 border-b border-line bg-surface/60 px-3 py-2">
+          {sessionsError && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              {sessionsError}
+            </p>
+          )}
+          {sessions.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${titleId}-thread`} className="sr-only">
+                Switch conversation thread
+              </label>
+              <select
+                id={`${titleId}-thread`}
+                value={sessionId ?? ""}
+                onChange={(event) => onSessionIdChange(event.target.value || null)}
+                dir="auto"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
+              >
+                <option value="">New conversation</option>
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showSettings ? (
+        <div className="flex-1 overflow-y-auto p-4">
+          <AiSettingsTab onSaved={() => setShowSettings(false)} />
+        </div>
+      ) : (
+        <ChatThreadView
+          sessionId={sessionId}
+          onSessionChange={handleSessionChange}
+          externalContext={context}
+          compact
+          autoFocusInput
+          onOpenSettings={() => setShowSettings(true)}
+        />
+      )}
+    </>
+  );
+}

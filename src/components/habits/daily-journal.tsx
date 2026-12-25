@@ -51,6 +51,16 @@ function formatShortDate(iso: string): string {
   );
 }
 
+async function fetchJournalEntry(date: string): Promise<JournalEntryItem | null> {
+  const response = await fetch(`/api/journal/${date}`);
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
+  }
+  return response.json();
+}
+
 export function DailyJournal({
   today,
   initialDate,
@@ -164,15 +174,7 @@ export function DailyJournal({
       } else {
         setLoadingDate(true);
         try {
-          const response = await fetch(`/api/journal/${nextDate}`);
-          if (response.status === 404) {
-            loaded = null;
-          } else if (!response.ok) {
-            const failure = await response.json().catch(() => null);
-            throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
-          } else {
-            loaded = await response.json();
-          }
+          loaded = await fetchJournalEntry(nextDate);
           journalCacheRef.current.set(nextDate, loaded);
         } catch (cause) {
           if (seq === switchSeqRef.current) {
@@ -203,6 +205,31 @@ export function DailyJournal({
     },
     [flushCurrentDate, journalCacheRef, notify],
   );
+
+  // Entries changed elsewhere, such as by the AI chat, must replace the cached ones,
+  // or the next autosave would overwrite them with the old text.
+  useEffect(() => {
+    const cache = journalCacheRef.current;
+    for (const { date, updatedAt } of recentEntries) {
+      if (!cache.has(date) || updatedAt <= (cache.get(date)?.updatedAt ?? "")) continue;
+      // Unsaved edits win, because replacing them would lose what the user is typing.
+      if (queueRef.current?.getUnsaved(date)) continue;
+      cache.delete(date);
+      if (date !== activeDateRef.current) continue;
+      fetchJournalEntry(date)
+        .then((entry) => {
+          // Skip when the user typed or saved in the meantime.
+          if (cache.has(date) || queueRef.current?.getUnsaved(date)) return;
+          cache.set(date, entry);
+          if (date !== activeDateRef.current) return;
+          setSections(parseGuidedJournal(entry?.content ?? ""));
+          setMood(entry?.mood ?? null);
+        })
+        .catch((cause) => {
+          notifyRef.current(cause instanceof Error ? cause.message : "Could not load journal entry.");
+        });
+    }
+  }, [recentEntries, journalCacheRef]);
 
   // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
   const urlDate = searchParams.get("date");
