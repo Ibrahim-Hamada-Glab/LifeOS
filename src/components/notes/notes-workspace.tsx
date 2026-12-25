@@ -441,7 +441,8 @@ export function NotesWorkspace({
   }
 
   function handleBlocksChange(nextBlocks: EditorBlock[]) {
-    setBlocks(nextBlocks);
+    // A late change from the note that was just left is saved, but must not show in the new one
+    if (activePageIdRef.current === selectedId) setBlocks(nextBlocks);
     if (!selectedId) return;
     const md = blocksToMarkdown(nextBlocks);
     queueRef.current?.schedule(selectedId, { content: md });
@@ -894,6 +895,7 @@ export function NotesWorkspace({
               noteId={selectedId}
               blocks={blocks}
               onChange={handleBlocksChange}
+              notify={notify}
               onBlur={() => void flushCurrentNote()}
             />
           </div>

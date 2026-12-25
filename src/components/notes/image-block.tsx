@@ -3,8 +3,8 @@
 import { ImageOff } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { EditorBlock } from "./blocks";
+import { MIN_IMAGE_WIDTH, resizedWidth } from "./image-resize";
 
-const MIN_WIDTH = 80;
 const KEYBOARD_STEP = 20;
 
 /** The image itself, shared by the editor and the preview. Height follows width, so its shape never changes. */
@@ -51,11 +51,13 @@ export function ImageBlock({
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
 
-  const currentWidth = () => frameRef.current?.offsetWidth ?? MIN_WIDTH;
+  const currentWidth = () => frameRef.current?.offsetWidth ?? MIN_IMAGE_WIDTH;
 
-  function clampWidth(width: number): number {
-    const available = frameRef.current?.parentElement?.clientWidth ?? width;
-    return Math.round(Math.max(MIN_WIDTH, Math.min(width, available)));
+  function widthAfter(startWidth: number, delta: number): number {
+    const frame = frameRef.current;
+    const available = frame?.parentElement?.clientWidth ?? startWidth;
+    const rightToLeft = frame !== null && getComputedStyle(frame).direction === "rtl";
+    return resizedWidth(startWidth, delta, available, rightToLeft);
   }
 
   function handlePointerDown(event: PointerEvent<HTMLElement>) {
@@ -66,7 +68,7 @@ export function ImageBlock({
 
   function handlePointerMove(event: PointerEvent<HTMLElement>) {
     const drag = dragRef.current;
-    if (drag) setDragWidth(clampWidth(drag.startWidth + event.clientX - drag.startX));
+    if (drag) setDragWidth(widthAfter(drag.startWidth, event.clientX - drag.startX));
   }
 
   function finishDrag(save: boolean) {
@@ -79,7 +81,7 @@ export function ImageBlock({
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     event.stopPropagation();
-    onResize(clampWidth(currentWidth() + (event.key === "ArrowRight" ? KEYBOARD_STEP : -KEYBOARD_STEP)));
+    onResize(widthAfter(currentWidth(), event.key === "ArrowRight" ? KEYBOARD_STEP : -KEYBOARD_STEP));
   }
 
   return (
@@ -109,7 +111,7 @@ export function ImageBlock({
           onPointerCancel={() => finishDrag(false)}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={handleResizeKey}
-          className="absolute -bottom-1.5 -end-1.5 size-4 cursor-nwse-resize touch-none rounded-full border-2 border-surface bg-accent opacity-0 group-focus-within/image:opacity-100 group-hover/image:opacity-100"
+          className="absolute -bottom-1.5 -end-1.5 size-4 cursor-nwse-resize touch-none rtl:cursor-nesw-resize rounded-full border-2 border-surface bg-accent opacity-0 group-focus-within/image:opacity-100 group-hover/image:opacity-100"
         />
       </div>
     </div>

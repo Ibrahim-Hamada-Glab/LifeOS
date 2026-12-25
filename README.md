@@ -133,6 +133,7 @@ Resources: `lifeos://today`, `lifeos://projects` and `lifeos://notes/{id}`. No t
 On the Settings page you can export everything as one JSON file, restore it, or clear all data.
 
 - **Import replaces everything** you have now. If the file is not valid, nothing changes.
+- Removing an image or its note does not delete the image file.
 - Note images are not part of a backup. Copy `public/uploads/` yourself, or keep the same Blob store.
 - Backups from older versions of LifeOS are upgraded when you import them.
 - The export includes your chats, so keep the file private.

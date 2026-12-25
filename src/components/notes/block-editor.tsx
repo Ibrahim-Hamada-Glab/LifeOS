@@ -47,6 +47,7 @@ import {
   type InsertPoint,
 } from "./blocks";
 import { ImageBlock, NoteImage } from "./image-block";
+import { ImageInsertQueue } from "./image-insert-queue";
 import { uploadImages } from "./image-upload";
 
 const MAX_LIST_INDENT = 4;
@@ -202,11 +203,14 @@ export function BlockEditor({
   blocks,
   onChange,
   onBlur,
+  notify,
 }: {
   noteId: string;
   blocks: EditorBlock[];
   onChange: (next: EditorBlock[]) => void;
   onBlur?: () => void;
+  /** Shows a message that stays visible when this editor is gone. */
+  notify: (message: string) => void;
 }) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
@@ -219,10 +223,27 @@ export function BlockEditor({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pickPointRef = useRef<InsertPoint | null>(null);
   // An upload finishes in a later render, so it reads the newest values from here.
-  const latestRef = useRef({ noteId, blocks, onChange });
+  const latestRef = useRef({ blocks, onChange });
   useLayoutEffect(() => {
-    latestRef.current = { noteId, blocks, onChange };
+    latestRef.current = { blocks, onChange };
   });
+
+  const insertQueueRef = useRef<ImageInsertQueue | null>(null);
+  useLayoutEffect(() => {
+    const queue = new ImageInsertQueue((point, images) => {
+      const latest = latestRef.current;
+      // Keep the caret where it is if the user moved on to another block meanwhile
+      const focused = document.activeElement;
+      const mayFocus = focused === document.body || focused === blockRefs.current.get(point.blockId);
+      const result = insertImages(latest.blocks, point, images);
+      if (mayFocus) pendingFocusRef.current = { id: result.focusId, caret: "start" };
+      // Another upload can finish before the next render
+      latestRef.current = { ...latest, blocks: result.blocks };
+      latest.onChange(result.blocks);
+    });
+    insertQueueRef.current = queue;
+    return () => queue.close();
+  }, [noteId]);
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
@@ -277,26 +298,15 @@ export function BlockEditor({
   }
 
   async function addImages(files: File[], point: InsertPoint) {
+    const queue = insertQueueRef.current;
+    if (!queue) return;
     setUploadError(null);
     setUploads((count) => count + 1);
-    const { images, error } = await uploadImages(files);
+    const upload = uploadImages(files);
+    const [{ error }, added] = await Promise.all([upload, queue.add(upload.then(({ images }) => images), point)]);
     setUploads((count) => count - 1);
-    setUploadError(error);
-    if (images.length === 0) return;
-
-    const latest = latestRef.current;
-    if (latest.noteId !== noteId) {
-      setUploadError("The image was not added, because you left the note during the upload. Add it again.");
-      return;
-    }
-    // Keep the caret where it is if the user moved on to another block meanwhile
-    const focused = document.activeElement;
-    const mayFocus = focused === document.body || focused === blockRefs.current.get(point.blockId);
-    const result = insertImages(latest.blocks, point, images);
-    if (mayFocus) pendingFocusRef.current = { id: result.focusId, caret: "start" };
-    // Another upload can finish before the next render
-    latestRef.current = { ...latest, blocks: result.blocks };
-    latest.onChange(result.blocks);
+    if (error) setUploadError(error);
+    if (!added) notify("The image was not added, because you left the note during the upload.");
   }
 
   function pickImages(point: InsertPoint) {
