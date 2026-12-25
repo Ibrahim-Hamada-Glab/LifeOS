@@ -1,0 +1,264 @@
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { PROJECT_STATUSES } from "@/db/schema";
+import { todayLocal } from "@/lib/date";
+import { MAX_LIST_LIMIT } from "@/lib/limits";
+import { NotFoundError } from "@/services/errors";
+import { setHabitLog } from "@/services/habits";
+import { saveJournalEntry, saveJournalSchema } from "@/services/journal";
+import { createPage, createPageSchema, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
+import { createProject, createProjectSchema } from "@/services/projects";
+import { search, searchQuerySchema } from "@/services/search";
+import {
+  createTask,
+  createTaskSchema,
+  listTasks,
+  taskFilterSchema,
+  updateTask,
+  updateTaskSchema,
+} from "@/services/tasks";
+import { dateSchema, idSchema } from "@/services/validation";
+import pkg from "../package.json";
+import {
+  findJournalEntry,
+  getProjectProgress,
+  getTodaySummary,
+  listHabitsForDate,
+  listProjectsWithProgress,
+} from "./summary";
+
+const READ = { readOnlyHint: true, openWorldHint: false };
+const CREATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+/** Replaces existing values, so clients may want to ask first. */
+const UPDATE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+
+const JSON_TYPE = "application/json";
+const MARKDOWN_TYPE = "text/markdown";
+
+const noInput = z.strictObject({});
+const dateInput = dateSchema.optional().describe("YYYY-MM-DD. Defaults to today.");
+
+/** Smaller than the web default, because every row uses up the agent's context. */
+const DEFAULT_PAGE = 50;
+const pagingInput = {
+  limit: z.number().int().min(1).max(MAX_LIST_LIMIT).default(DEFAULT_PAGE),
+  offset: z.number().int().min(0).default(0).describe("Send the previous nextOffset to get the next page."),
+};
+
+/** Reads one extra row to learn whether another page follows. */
+function readPage<T>({ limit, offset }: { limit: number; offset: number }, list: (paging: { limit: number; offset: number }) => T[]) {
+  const rows = list({ limit: limit + 1, offset });
+  return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+}
+
+const toJson = (value: unknown) => JSON.stringify(value, null, 2);
+
+function isForeignKeyError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return ("code" in error && error.code === "SQLITE_CONSTRAINT_FOREIGNKEY") || isForeignKeyError(error.cause);
+}
+
+/** Runs a service call and returns its result as JSON text. The SDK reports thrown errors to the client. */
+function reply(run: () => unknown) {
+  try {
+    return { content: [{ type: "text" as const, text: toJson(run()) }] };
+  } catch (error) {
+    if (error instanceof z.ZodError) throw new Error(z.prettifyError(error));
+    if (isForeignKeyError(error)) throw new NotFoundError("Linked item");
+    throw error;
+  }
+}
+
+function registerTools(server: McpServer) {
+  server.registerTool(
+    "get_today_summary",
+    {
+      description:
+        "Get today's overview: overdue tasks, tasks due today, tasks in progress, habits, journal entry and active projects.",
+      inputSchema: noInput,
+      annotations: READ,
+    },
+    () => reply(getTodaySummary),
+  );
+  server.registerTool(
+    "search_all",
+    {
+      description: "Find text in notes, tasks, projects, habits and journal entries. Returns a few matches per type.",
+      inputSchema: z.strictObject({ query: searchQuerySchema.shape.q.unwrap().min(1) }),
+      annotations: READ,
+    },
+    ({ query }) => reply(() => search(query)),
+  );
+
+  server.registerTool(
+    "list_notes",
+    {
+      description: "List notes without their content, favorites first, one page at a time. Use get_note to read one.",
+      inputSchema: z.strictObject(pagingInput),
+      annotations: READ,
+    },
+    (paging) => reply(() => readPage(paging, listPages)),
+  );
+  server.registerTool(
+    "get_note",
+    {
+      description: "Get one note with its full Markdown content.",
+      inputSchema: z.strictObject({ id: idSchema }),
+      annotations: READ,
+    },
+    ({ id }) => reply(() => getPage(id)),
+  );
+  server.registerTool(
+    "create_note",
+    {
+      description: "Create a note. Content is Markdown. parentId nests it under another note.",
+      inputSchema: createPageSchema,
+      annotations: CREATE,
+    },
+    (input) => reply(() => createPage(input)),
+  );
+  server.registerTool(
+    "update_note",
+    {
+      description:
+        "Update a note. Omitted fields keep their value. content replaces the whole note, so read it first to append.",
+      inputSchema: z.strictObject({ id: idSchema, ...createPageSchema.partial().shape }),
+      annotations: UPDATE,
+    },
+    ({ id, ...patch }) => reply(() => updatePage(id, updatePageSchema.parse(patch))),
+  );
+
+  server.registerTool(
+    "list_tasks",
+    {
+      description: "List tasks one page at a time, optionally filtered by status, project and due date range (YYYY-MM-DD). open: true leaves out finished tasks.",
+      inputSchema: z.strictObject({ ...taskFilterSchema.shape, ...pagingInput, open: z.boolean().optional() }),
+      annotations: READ,
+    },
+    ({ limit, offset, ...filter }) =>
+      reply(() => readPage({ limit, offset }, (paging) => listTasks({ ...filter, ...paging }))),
+  );
+  server.registerTool(
+    "create_task",
+    { description: "Create a task. dueDate is YYYY-MM-DD.", inputSchema: createTaskSchema, annotations: CREATE },
+    (input) => reply(() => createTask(input)),
+  );
+  server.registerTool(
+    "update_task",
+    {
+      description: "Update a task. Omitted fields keep their value. Send null to clear dueDate or projectId.",
+      inputSchema: z.strictObject({ id: idSchema, ...createTaskSchema.partial().shape }),
+      annotations: UPDATE,
+    },
+    ({ id, ...patch }) => reply(() => updateTask(id, updateTaskSchema.parse(patch))),
+  );
+  server.registerTool(
+    "complete_task",
+    { description: "Mark a task as done.", inputSchema: z.strictObject({ id: idSchema }), annotations: UPDATE },
+    ({ id }) => reply(() => updateTask(id, { status: "done" })),
+  );
+
+  server.registerTool(
+    "list_projects",
+    {
+      description: "List projects with their task progress one page at a time, optionally filtered by status.",
+      inputSchema: z.strictObject({ status: z.enum(PROJECT_STATUSES).optional(), ...pagingInput }),
+      annotations: READ,
+    },
+    ({ status, ...page }) =>
+      reply(() => readPage(page, (paging) => listProjectsWithProgress({ status, ...paging }))),
+  );
+  server.registerTool(
+    "create_project",
+    { description: "Create a project. targetDate is YYYY-MM-DD.", inputSchema: createProjectSchema, annotations: CREATE },
+    (input) => reply(() => createProject(input)),
+  );
+  server.registerTool(
+    "get_project_progress",
+    {
+      description: "Get one project with its task counts and percent complete.",
+      inputSchema: z.strictObject({ projectId: idSchema }),
+      annotations: READ,
+    },
+    ({ projectId }) => reply(() => getProjectProgress(projectId)),
+  );
+
+  server.registerTool(
+    "list_habits",
+    {
+      description: "List habits and whether each was completed on a date.",
+      inputSchema: z.strictObject({ date: dateInput }),
+      annotations: READ,
+    },
+    ({ date }) => reply(() => listHabitsForDate(date ?? todayLocal())),
+  );
+  server.registerTool(
+    "log_habit",
+    {
+      description: "Set whether a habit was completed on a date.",
+      inputSchema: z.strictObject({ habitId: idSchema, date: dateInput, completed: z.boolean().default(true) }),
+      annotations: UPDATE,
+    },
+    ({ habitId, date, completed }) => reply(() => setHabitLog({ habitId, date: date ?? todayLocal(), completed })),
+  );
+
+  server.registerTool(
+    "get_journal",
+    {
+      description: "Get the journal entry for a date. entry is null when nothing was written.",
+      inputSchema: z.strictObject({ date: dateInput }),
+      annotations: READ,
+    },
+    ({ date = todayLocal() }) => reply(() => ({ date, entry: findJournalEntry(date) })),
+  );
+  server.registerTool(
+    "upsert_journal",
+    {
+      description:
+        "Create or update the journal entry for a date. Omitted fields keep their value. content replaces the whole entry, so read it first to append.",
+      inputSchema: z.strictObject({ date: dateInput, ...saveJournalSchema.shape }),
+      annotations: UPDATE,
+    },
+    ({ date, ...input }) => reply(() => saveJournalEntry(date ?? todayLocal(), saveJournalSchema.parse(input))),
+  );
+}
+
+function registerResources(server: McpServer) {
+  server.registerResource(
+    "today",
+    "lifeos://today",
+    { title: "Today", description: "Today's tasks, habits, journal and active projects", mimeType: JSON_TYPE },
+    (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(getTodaySummary()) }] }),
+  );
+  server.registerResource(
+    "projects",
+    "lifeos://projects",
+    { title: "Projects", description: "All projects with their task progress", mimeType: JSON_TYPE },
+    (uri) => ({ contents: [{ uri: uri.href, mimeType: JSON_TYPE, text: toJson(listProjectsWithProgress()) }] }),
+  );
+  server.registerResource(
+    "note",
+    new ResourceTemplate("lifeos://notes/{id}", {
+      list: () => ({
+        resources: listPages().map(({ id, title }) => ({
+          uri: `lifeos://notes/${id}`,
+          name: title,
+          mimeType: MARKDOWN_TYPE,
+        })),
+      }),
+    }),
+    { title: "Note", description: "One note as Markdown", mimeType: MARKDOWN_TYPE },
+    (uri, { id }) => {
+      const { title, content } = getPage(String(id));
+      return { contents: [{ uri: uri.href, mimeType: MARKDOWN_TYPE, text: content || `# ${title}` }] };
+    },
+  );
+}
+
+/** Builds the LifeOS MCP server on top of the same services the web app uses. */
+export function createServer(): McpServer {
+  const server = new McpServer({ name: "lifeos", version: pkg.version });
+  registerTools(server);
+  registerResources(server);
+  return server;
+}
