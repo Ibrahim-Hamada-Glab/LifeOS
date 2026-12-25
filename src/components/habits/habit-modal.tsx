@@ -2,8 +2,10 @@
 
 import { Trash2, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { ACCENT_SWATCHES, DEFAULT_ACCENT } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
+import { errorText } from "@/i18n/error-text";
 
 export type HabitItem = {
   id: string;
@@ -26,6 +28,7 @@ export function HabitModal({
   onDelete?: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(["habits", "common"]);
   const titleId = useId();
   const customIconId = useId();
   const colorId = useId();
@@ -41,7 +44,7 @@ export function HabitModal({
     event.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      setError("Please enter a habit name.");
+      setError(t("modal.nameRequired"));
       return;
     }
     setSaving(true);
@@ -57,7 +60,7 @@ export function HabitModal({
       );
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save habit.");
+      setError(errorText(t, cause, t("modal.saveError")));
       setSaving(false);
     }
   }
@@ -69,20 +72,20 @@ export function HabitModal({
       await onDelete(habit.id);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete habit.");
+      setError(errorText(t, cause, t("modal.deleteError")));
       setSaving(false);
     }
   }
 
   return (
-    <Modal label={habit ? "Edit habit" : "New habit"} onClose={onClose}>
+    <Modal label={habit ? t("modal.editLabel") : t("modal.newLabel")} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4 p-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">{habit ? "Edit Habit" : "New Habit"}</h2>
+          <h2 className="text-lg font-semibold">{habit ? t("modal.editHeading") : t("modal.newHeading")}</h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("modal.closeAria")}
             className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
           >
             <X className="size-4" aria-hidden="true" />
@@ -91,7 +94,7 @@ export function HabitModal({
 
         <div className="space-y-1.5">
           <label htmlFor={titleId} className="block text-xs font-medium text-muted">
-            Habit name
+            {t("modal.nameLabel")}
           </label>
           <input
             id={titleId}
@@ -102,7 +105,7 @@ export function HabitModal({
             maxLength={300}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="e.g. Read 20 minutes, Morning walk"
+            placeholder={t("modal.namePlaceholder")}
             className="h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm outline-none focus:border-accent"
           />
         </div>
@@ -110,7 +113,7 @@ export function HabitModal({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label htmlFor={customIconId} className="text-xs font-medium text-muted">
-              Icon
+              {t("modal.iconLabel")}
             </label>
             <input
               id={customIconId}
@@ -119,7 +122,7 @@ export function HabitModal({
               maxLength={8}
               value={icon}
               onChange={(event) => setIcon(event.target.value)}
-              placeholder="Emoji"
+              placeholder={t("modal.emojiPlaceholder")}
               className="h-7 w-20 rounded-md border border-line bg-bg px-2 text-center text-sm"
             />
           </div>
@@ -145,7 +148,7 @@ export function HabitModal({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label htmlFor={colorId} className="text-xs font-medium text-muted">
-              Color
+              {t("modal.colorLabel")}
             </label>
             <input
               id={colorId}
@@ -161,7 +164,7 @@ export function HabitModal({
                 key={swatch}
                 type="button"
                 onClick={() => setColor(swatch)}
-                aria-label={`Select color ${swatch}`}
+                aria-label={t("modal.selectColorAria", { color: swatch })}
                 aria-pressed={color.toLowerCase() === swatch.toLowerCase()}
                 className={`size-8 rounded-full border-2 transition-transform ${
                   color.toLowerCase() === swatch.toLowerCase()
@@ -184,21 +187,21 @@ export function HabitModal({
           {habit && onDelete ? (
             confirmDelete ? (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-rose-600 dark:text-rose-400">Delete habit &amp; history?</span>
+                <span className="text-xs text-rose-600 dark:text-rose-400">{t("modal.deleteConfirm")}</span>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleDelete()}
                   className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white hover:bg-rose-700"
                 >
-                  Confirm
+                  {t("common:actions.confirm")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
                   className="h-9 rounded-lg border border-line px-2.5 text-xs"
                 >
-                  Keep
+                  {t("modal.keep")}
                 </button>
               </div>
             ) : (
@@ -208,7 +211,7 @@ export function HabitModal({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
-                <span>Delete</span>
+                <span>{t("common:actions.delete")}</span>
               </button>
             )
           ) : (
@@ -221,14 +224,14 @@ export function HabitModal({
               onClick={onClose}
               className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
             >
-              Cancel
+              {t("common:actions.cancel")}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
             >
-              {saving ? "Saving..." : habit ? "Save changes" : "Create habit"}
+              {saving ? t("modal.saving") : habit ? t("modal.saveChanges") : t("modal.createHabit")}
             </button>
           </div>
         </div>

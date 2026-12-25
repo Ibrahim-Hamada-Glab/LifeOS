@@ -24,16 +24,18 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AI_PROVIDER_DEFAULTS,
   isRunningStatus,
   type ChatContext,
   type ChatMessageDTO,
-  type ChatMessageStatus,
   type PublicAiSettings,
   type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
 import { AI_SETTINGS_CHANGED_EVENT } from "@/components/settings/AiSettingsTab";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
 import { ApiError } from "@/lib/client-api";
 import { consumeRouterCacheStale, markRouterCacheStale } from "@/lib/router-cache";
 import {
@@ -53,25 +55,24 @@ import "./chat.css";
 
 const AUTO_SCROLL_THRESHOLD_PX = 80;
 
-const LOST_REPLY_NOTICE = "Lost the connection to this reply. It may still be running: reopen the chat to check.";
-
-const DEFAULT_PROMPTS = [
-  "What needs my attention today?",
-  "List my active projects and tasks",
-  "Create a task: Buy groceries",
-  "لخّص مهامي وعاداتي اليوم",
+const DEFAULT_PROMPT_KEYS = [
+  "prompts.default.attention",
+  "prompts.default.projects",
+  "prompts.default.createTask",
 ] as const;
 
-const NOTE_CONTEXT_PROMPTS = [
-  "Summarize this note",
-  "Turn this note into tasks",
-  "Improve and organize this note",
+const NOTE_CONTEXT_PROMPT_KEYS = [
+  "prompts.note.summarize",
+  "prompts.note.toTasks",
+  "prompts.note.improve",
 ] as const;
 
-const PROJECT_CONTEXT_PROMPTS = [
-  "What tasks are left in this project?",
-  "Suggest next steps and add tasks to this project",
+const PROJECT_CONTEXT_PROMPT_KEYS = [
+  "prompts.project.tasksLeft",
+  "prompts.project.nextSteps",
 ] as const;
+
+const PROJECT_STATUS_KEYS = new Set(["active", "on_hold", "completed", "archived"]);
 
 export type ChatThreadViewProps = {
   sessionId: string | null;
@@ -88,6 +89,8 @@ export type ChatThreadViewProps = {
   autoFocusInput?: boolean;
 };
 
+type NoticeKind = "stopped" | "interrupted" | "failed" | "deleted" | "lostReply";
+
 type UiMessage = {
   id: string;
   role: "user" | "assistant";
@@ -96,15 +99,9 @@ type UiMessage = {
   pendingTools?: PendingToolCall[];
   streaming?: boolean;
   /** Why the reply ended early. */
-  notice?: string;
+  noticeKind?: NoticeKind;
+  noticeText?: string;
 };
-
-function endNotice(status: ChatMessageStatus, error: string | null): string | undefined {
-  if (status === "stopped") return "Stopped.";
-  if (status === "interrupted") return "This reply was interrupted before it finished. Send a message to continue.";
-  if (status === "failed") return error ?? "This reply failed.";
-  return undefined;
-}
 
 function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
   return rows
@@ -115,7 +112,15 @@ function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
       content: row.content,
       toolCalls: row.toolCalls ?? [],
       streaming: isRunningStatus(row.status),
-      notice: endNotice(row.status, row.error),
+      noticeKind:
+        row.status === "stopped"
+          ? "stopped"
+          : row.status === "interrupted"
+            ? "interrupted"
+            : row.status === "failed"
+              ? "failed"
+              : undefined,
+      noticeText: row.status === "failed" ? (row.error ?? undefined) : undefined,
     }));
 }
 
@@ -137,6 +142,9 @@ export function ChatThreadView({
   const [loadingThread, setLoadingThread] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const { t } = useTranslation(["chat", "common", "projects"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
 
@@ -183,7 +191,7 @@ export function ChatThreadView({
       setProjects(data.projects);
       setContextLoadError("");
     } catch (cause) {
-      setContextLoadError(cause instanceof Error ? cause.message : "Could not load notes and projects.");
+      setContextLoadError(errorText(tRef.current, cause, tRef.current("thread.errors.loadContext")));
     }
   }, []);
 
@@ -197,7 +205,7 @@ export function ChatThreadView({
       })
       .catch((cause) => {
         if (!active) return;
-        setSettingsLoadError(cause instanceof Error ? cause.message : "Could not load AI provider settings.");
+        setSettingsLoadError(errorText(tRef.current, cause, tRef.current("thread.errors.loadSettings")));
       });
 
     void reloadWorkspaceContextOptions();
@@ -248,13 +256,14 @@ export function ChatThreadView({
         .catch((cause) => {
           if (!wasRunning || signal.aborted) throw cause;
           const isDeleted = cause instanceof ApiError && cause.status === 404;
-          const notice = isDeleted ? "This chat was deleted." : LOST_REPLY_NOTICE;
+          const noticeKind: NoticeKind = isDeleted ? "deleted" : "lostReply";
+          const notice = tRef.current(isDeleted ? "thread.deletedNotice" : "thread.lostReplyNotice");
           setMessages((prev) =>
             prev.map((m) =>
-              m.streaming ? { ...m, streaming: false, pendingTools: [], notice } : m,
+              m.streaming ? { ...m, streaming: false, pendingTools: [], noticeKind } : m,
             ),
           );
-          throw isDeleted ? new ApiError(notice, cause.status) : new Error(notice);
+          throw isDeleted ? new ApiError(notice, cause.status) : new ApiError(notice, 0);
         })
         .finally(() => signal.removeEventListener("abort", keepWatching));
     },
@@ -297,7 +306,7 @@ export function ChatThreadView({
       if (controller.signal.aborted) return;
       setStreaming(false);
       setLoadingThread(false);
-      setError(cause instanceof Error ? cause.message : "Could not load conversation.");
+      setError(errorText(tRef.current, cause, tRef.current("thread.errors.loadConversation")));
       if (cause instanceof ApiError && cause.status === 404) onSessionMissingRef.current?.();
     });
 
@@ -334,18 +343,18 @@ export function ChatThreadView({
     return (
       effectiveContext.noteTitle ||
       notes.find((n) => n.id === effectiveContext.noteId)?.title ||
-      "Selected note"
+      t("thread.selectedNoteFallback")
     );
-  }, [effectiveContext.noteId, effectiveContext.noteTitle, notes]);
+  }, [effectiveContext.noteId, effectiveContext.noteTitle, notes, t]);
 
   const activeProjectLabel = useMemo(() => {
     if (!effectiveContext.projectId) return null;
     return (
       effectiveContext.projectTitle ||
       projects.find((p) => p.id === effectiveContext.projectId)?.title ||
-      "Selected project"
+      t("thread.selectedProjectFallback")
     );
-  }, [effectiveContext.projectId, effectiveContext.projectTitle, projects]);
+  }, [effectiveContext.projectId, effectiveContext.projectTitle, projects, t]);
 
   const providerNeedsKey =
     aiSettings !== null &&
@@ -358,7 +367,7 @@ export function ChatThreadView({
       await stopChatReply(id);
     } catch (cause) {
       setStopping(false);
-      setError(cause instanceof Error ? cause.message : "Could not stop the reply.");
+      setError(errorText(tRef.current, cause, tRef.current("thread.errors.stopReply")));
     }
   }, []);
 
@@ -486,7 +495,7 @@ export function ChatThreadView({
                           id: event.messageId ?? m.id,
                           streaming: false,
                           pendingTools: [],
-                          notice: event.stopped ? endNotice("stopped", null) : undefined,
+                          noticeKind: event.stopped ? ("stopped" as const) : undefined,
                         }
                       : m,
                   )
@@ -511,7 +520,7 @@ export function ChatThreadView({
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
-          const message = cause instanceof Error ? cause.message : "Something went wrong sending your message.";
+          const message = errorText(tRef.current, cause, tRef.current("thread.errors.sendMessage"));
           failAssistantMessage(assistantMsgId, message);
           if (cause instanceof ApiError && cause.status === 404 && onSessionMissingRef.current) {
             // The message was not sent, so it is given back for the new chat.
@@ -570,11 +579,31 @@ export function ChatThreadView({
     }
   }
 
-  const starterPrompts = activeNoteLabel
-    ? NOTE_CONTEXT_PROMPTS
-    : activeProjectLabel
-      ? PROJECT_CONTEXT_PROMPTS
-      : DEFAULT_PROMPTS;
+  const starterPrompts = (
+    activeNoteLabel
+      ? NOTE_CONTEXT_PROMPT_KEYS
+      : activeProjectLabel
+        ? PROJECT_CONTEXT_PROMPT_KEYS
+        : DEFAULT_PROMPT_KEYS
+  ).map((key) => t(key));
+
+  function renderNotice(msg: UiMessage): string | undefined {
+    if (msg.noticeText) return msg.noticeText;
+    switch (msg.noticeKind) {
+      case "stopped":
+        return t("thread.stoppedNotice");
+      case "interrupted":
+        return t("thread.interruptedNotice");
+      case "failed":
+        return t("thread.failedNotice");
+      case "deleted":
+        return t("thread.deletedNotice");
+      case "lostReply":
+        return t("thread.lostReplyNotice");
+      default:
+        return undefined;
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -585,7 +614,9 @@ export function ChatThreadView({
             <span>
               {settingsLoadError
                 ? settingsLoadError
-                : `Add your ${AI_PROVIDER_DEFAULTS[aiSettings!.provider].shortLabel} API key or switch to Local Ollama to start chatting.`}
+                : t("thread.providerNeedsKey", {
+                    provider: AI_PROVIDER_DEFAULTS[aiSettings!.provider].shortLabel,
+                  })}
             </span>
           </span>
           {onOpenSettings && (
@@ -595,7 +626,7 @@ export function ChatThreadView({
               className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 px-2.5 py-1 font-medium hover:bg-amber-500/15"
             >
               <Settings className="size-3.5" aria-hidden="true" />
-              Configure AI
+              {t("thread.configureAi")}
             </button>
           )}
         </div>
@@ -606,13 +637,13 @@ export function ChatThreadView({
         onScroll={handleScroll}
         role="log"
         aria-live="polite"
-        aria-label="Conversation messages"
+        aria-label={t("thread.messagesAria")}
         className={`flex-1 overflow-y-auto ${compact ? "px-3 py-4" : "px-4 py-6 sm:px-6"}`}
       >
         {loadingThread ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            <span>Loading conversation…</span>
+            <span>{t("thread.loadingConversation")}</span>
           </div>
         ) : messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center gap-4 py-8 text-center">
@@ -620,11 +651,9 @@ export function ChatThreadView({
               <Sparkles className="size-6" aria-hidden="true" />
             </div>
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-fg">LifeOS AI Assistant</h2>
+              <h2 className="text-base font-semibold text-fg">{t("thread.assistantTitle", { app: APP_NAME })}</h2>
               <p className="text-sm text-muted">
-                <bdi>
-                  Ask about your tasks, notes, projects, habits, or journal—or ask me to create and update them directly.
-                </bdi>
+                <bdi>{t("thread.assistantDescription")}</bdi>
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -658,6 +687,8 @@ export function ChatThreadView({
                 );
               }
 
+              const notice = renderNotice(msg);
+
               return (
                 <div key={msg.id} className="flex items-start gap-2.5">
                   <div
@@ -668,7 +699,7 @@ export function ChatThreadView({
                   </div>
                   <div className="min-w-0 flex-1 space-y-2">
                     {(msg.toolCalls.length > 0 || (msg.pendingTools && msg.pendingTools.length > 0)) && (
-                      <div className="flex flex-wrap gap-1.5" aria-label="Workspace actions">
+                      <div className="flex flex-wrap gap-1.5" aria-label={t("thread.workspaceActionsAria")}>
                         {msg.toolCalls.map((tc) => (
                           <ToolCallBadge key={tc.id} toolCall={tc} />
                         ))}
@@ -688,7 +719,7 @@ export function ChatThreadView({
                         ) : (
                           <span className="inline-flex items-center gap-2 text-xs text-muted">
                             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                            <span>Thinking…</span>
+                            <span>{t("thread.thinking")}</span>
                           </span>
                         )}
                         {msg.streaming && msg.content && (
@@ -700,9 +731,9 @@ export function ChatThreadView({
                       </div>
                     )}
 
-                    {msg.notice && (
+                    {notice && (
                       <p dir="auto" className="text-xs text-muted">
-                        {msg.notice}
+                        {notice}
                       </p>
                     )}
                   </div>
@@ -731,12 +762,12 @@ export function ChatThreadView({
                   onClick={onOpenSettings}
                   className="rounded border border-red-500/40 px-2 py-0.5 font-medium hover:bg-red-500/15"
                 >
-                  AI Settings
+                  {t("sidebar.aiSettings")}
                 </button>
               )}
               <button
                 type="button"
-                aria-label="Dismiss error"
+                aria-label={t("thread.dismissErrorAria")}
                 onClick={() => setError("")}
                 className="rounded p-0.5 hover:bg-red-500/15"
               >
@@ -758,7 +789,7 @@ export function ChatThreadView({
               className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-line bg-bg px-2 py-1 text-xs text-muted hover:border-accent hover:text-fg"
             >
               <Paperclip className="size-3.5" aria-hidden="true" />
-              <span>Attach context</span>
+              <span>{t("thread.attachContext")}</span>
             </button>
 
             {activeNoteLabel && (
@@ -769,7 +800,7 @@ export function ChatThreadView({
                 </span>
                 <button
                   type="button"
-                  aria-label="Remove note context"
+                  aria-label={t("thread.removeNoteContextAria")}
                   onClick={() => setManualContext((c) => ({ ...c, noteId: null, noteTitle: null }))}
                   className="rounded p-0.5 hover:bg-indigo-500/20"
                 >
@@ -786,7 +817,7 @@ export function ChatThreadView({
                 </span>
                 <button
                   type="button"
-                  aria-label="Remove project context"
+                  aria-label={t("thread.removeProjectContextAria")}
                   onClick={() => setManualContext((c) => ({ ...c, projectId: null, projectTitle: null }))}
                   className="rounded p-0.5 hover:bg-indigo-500/20"
                 >
@@ -821,7 +852,7 @@ export function ChatThreadView({
               )}
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="space-y-1 text-xs">
-                  <span className="font-medium text-muted">Active note</span>
+                  <span className="font-medium text-muted">{t("thread.activeNoteLabel")}</span>
                   <select
                     value={effectiveContext.noteId ?? ""}
                     onChange={(event) => {
@@ -831,7 +862,7 @@ export function ChatThreadView({
                     }}
                     className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
                   >
-                    <option value="">None</option>
+                    <option value="">{t("common:labels.none")}</option>
                     {notes.map((n) => (
                       <option key={n.id} value={n.id}>
                         {n.icon ? `${n.icon} ` : ""}
@@ -842,7 +873,7 @@ export function ChatThreadView({
                 </label>
 
                 <label className="space-y-1 text-xs">
-                  <span className="font-medium text-muted">Active project</span>
+                  <span className="font-medium text-muted">{t("thread.activeProjectLabel")}</span>
                   <select
                     value={effectiveContext.projectId ?? ""}
                     onChange={(event) => {
@@ -852,12 +883,17 @@ export function ChatThreadView({
                     }}
                     className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs text-fg"
                   >
-                    <option value="">None</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title} ({p.status})
-                      </option>
-                    ))}
+                    <option value="">{t("common:labels.none")}</option>
+                    {projects.map((p) => {
+                      const statusLabel = PROJECT_STATUS_KEYS.has(p.status)
+                        ? t(`projects:statuses.${p.status as "active" | "on_hold" | "completed" | "archived"}`)
+                        : p.status;
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.title} ({statusLabel})
+                        </option>
+                      );
+                    })}
                   </select>
                 </label>
               </div>
@@ -870,7 +906,7 @@ export function ChatThreadView({
             className="flex items-end gap-2 rounded-xl border border-line bg-bg p-2 focus-within:border-accent"
           >
             <label htmlFor={inputId} className="sr-only">
-              Message LifeOS AI Assistant
+              {t("thread.composerLabel", { app: APP_NAME })}
             </label>
             <textarea
               ref={textareaRef}
@@ -882,7 +918,7 @@ export function ChatThreadView({
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask anything or tell me to create a task, note, or journal entry… (Enter to send)"
+              placeholder={t("thread.composerPlaceholder")}
               className="chat-composer-textarea resize-none bg-transparent px-2 py-2 text-base sm:text-sm text-fg outline-none placeholder:text-muted"
             />
             {streaming ? (
@@ -890,7 +926,7 @@ export function ChatThreadView({
                 type="button"
                 onClick={stopStreaming}
                 disabled={stopping}
-                aria-label={stopping ? "Stopping response" : "Stop response"}
+                aria-label={stopping ? t("thread.stoppingAria") : t("thread.stopAria")}
                 className="disabled:opacity-40 grid size-10 shrink-0 place-items-center rounded-lg bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-400"
               >
                 <Square className="size-4 fill-current" aria-hidden="true" />
@@ -899,7 +935,7 @@ export function ChatThreadView({
               <button
                 type="submit"
                 disabled={!input.trim() || loadingThread}
-                aria-label="Send message"
+                aria-label={t("thread.sendAria")}
                 className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-40"
               >
                 <ArrowUp className="size-5" aria-hidden="true" />

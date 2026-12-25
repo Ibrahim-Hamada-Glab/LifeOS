@@ -13,17 +13,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { registerTag } from "@/components/dashboard/ui-utils";
 import { useShell } from "@/components/shell/shell-context";
+import { errorText } from "@/i18n/error-text";
+import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
 import { TaskEditModal } from "./task-modal";
 import {
-  formatShortDueDate,
   PRIORITY_META,
-  STATUS_LABELS,
+  STATUS_LABEL_KEYS,
   type TaskItem,
   type TaskPriority,
   type TaskProjectOption,
@@ -53,6 +55,10 @@ export function TasksWorkspace({
   initialProjectFilter: string;
   initialView: ViewMode;
 }) {
+  const { t } = useTranslation(["tasks", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const fmt = useFormat();
   const { notify } = useShell();
   const quickTitleId = useId();
   const quickDueId = useId();
@@ -97,7 +103,7 @@ export function TasksWorkspace({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const availableTagNames = useMemo(() => {
-    const set = new Set<string>(allTags.map((t) => t.name));
+    const set = new Set<string>(allTags.map((tag) => tag.name));
     for (const task of tasks) {
       for (const tag of task.tags) set.add(tag);
     }
@@ -108,11 +114,11 @@ export function TasksWorkspace({
     let todayCount = 0;
     let upcomingCount = 0;
     let overdueCount = 0;
-    for (const t of tasks) {
-      if (!t.dueDate) continue;
-      if (t.dueDate === today) todayCount += 1;
-      else if (t.dueDate > today && t.status !== "done") upcomingCount += 1;
-      else if (t.dueDate < today && t.status !== "done") overdueCount += 1;
+    for (const task of tasks) {
+      if (!task.dueDate) continue;
+      if (task.dueDate === today) todayCount += 1;
+      else if (task.dueDate > today && task.status !== "done") upcomingCount += 1;
+      else if (task.dueDate < today && task.status !== "done") overdueCount += 1;
     }
     return { all: tasks.length, today: todayCount, upcoming: upcomingCount, overdue: overdueCount };
   }, [tasks, today]);
@@ -136,7 +142,7 @@ export function TasksWorkspace({
         q &&
         !task.title.toLowerCase().includes(q) &&
         !task.description.toLowerCase().includes(q) &&
-        !task.tags.some((t) => t.toLowerCase().includes(q))
+        !task.tags.some((tag) => tag.toLowerCase().includes(q))
       ) {
         return false;
       }
@@ -145,20 +151,20 @@ export function TasksWorkspace({
   }, [tasks, dateScope, today, view, statusFilter, priorityFilter, projectFilter, tagFilter, searchQuery]);
 
   const editingTask = useMemo(
-    () => (editingTaskId ? tasks.find((t) => t.id === editingTaskId) ?? null : null),
+    () => (editingTaskId ? tasks.find((task) => task.id === editingTaskId) ?? null : null),
     [tasks, editingTaskId],
   );
 
   const ensureTagRegistered = useCallback(
     async (name: string) => {
-      if (allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) return;
+      if (allTags.some((tag) => tag.name.toLowerCase() === name.toLowerCase())) return;
       try {
         const created = await registerTag(name);
         if (created) {
           setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
         }
       } catch (cause) {
-        notify(cause instanceof Error ? cause.message : "Could not register tag globally.");
+        notify(errorText(tRef.current, cause, tRef.current("notices.tagRegisterError")));
       }
     },
     [allTags, notify],
@@ -182,9 +188,9 @@ export function TasksWorkspace({
       });
       setTasks((prev) => [...prev, created]);
       setNewTitle("");
-      notify("Task added");
+      notify(t("notices.added"));
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not add task.");
+      notify(errorText(t, cause, t("notices.addError")));
     } finally {
       setCreating(false);
     }
@@ -202,10 +208,10 @@ export function TasksWorkspace({
         },
       });
       setTasks((prev) => [...prev, created]);
-      notify("Task added");
+      notify(t("notices.added"));
       return true;
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not add task.");
+      notify(errorText(t, cause, t("notices.addError")));
       return false;
     }
   }
@@ -215,53 +221,53 @@ export function TasksWorkspace({
       method: "PATCH",
       body: patch,
     });
-    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    notify("Task updated");
+    setTasks((prev) => prev.map((task) => (task.id === id ? updated : task)));
+    notify(t("notices.updated"));
   }
 
   async function handleDeleteTask(id: string) {
     await apiFetch<void>(`/api/tasks/${id}`, { method: "DELETE" });
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    notify("Task deleted");
+    setTasks((prev) => prev.filter((task) => task.id !== id));
+    notify(t("notices.deleted"));
   }
 
   async function handleInlineDelete(id: string) {
     try {
       await handleDeleteTask(id);
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not delete task.");
+      notify(errorText(t, cause, t("notices.deleteError")));
     }
   }
 
   async function updateTaskStatus(task: TaskItem, nextStatus: TaskStatus, errorMsg: string) {
     const previousStatus = task.status;
-    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
+    setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
       const updated = await apiFetch<TaskItem>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      setTasks((prev) => prev.map((item) => (item.id === task.id ? updated : item)));
     } catch {
       // Targeted single-item rollback so concurrent updates to other tasks are never reverted
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: previousStatus } : t)));
+      setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
       notify(errorMsg);
     }
   }
 
   function toggleDone(task: TaskItem) {
     const nextStatus: TaskStatus = task.status === "done" ? "todo" : "done";
-    void updateTaskStatus(task, nextStatus, "Could not update task.");
+    void updateTaskStatus(task, nextStatus, t("notices.updateError"));
   }
 
   function cycleStatus(task: TaskItem) {
     const order: TaskStatus[] = ["todo", "in_progress", "done"];
     const nextStatus = order[(order.indexOf(task.status) + 1) % order.length];
-    void updateTaskStatus(task, nextStatus, "Could not update task status.");
+    void updateTaskStatus(task, nextStatus, t("notices.statusError"));
   }
 
   async function handleMoveKanbanTask(taskId: string, nextStatus: TaskStatus, beforeTaskId: string | null) {
-    const movingOrig = tasks.find((t) => t.id === taskId);
+    const movingOrig = tasks.find((task) => task.id === taskId);
     if (!movingOrig) return;
 
     const { nextTasks, patches } = reorderKanbanColumn(tasks, taskId, nextStatus, beforeTaskId);
@@ -282,13 +288,13 @@ export function TasksWorkspace({
       const saved = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
       if (saved.length < results.length) throw new Error("Some tasks were not saved");
       const savedById = new Map(saved.map((task) => [task.id, task]));
-      setTasks((prev) => prev.map((t) => savedById.get(t.id) ?? t));
+      setTasks((prev) => prev.map((task) => savedById.get(task.id) ?? task));
     } catch {
       // For a single-card patch revert that card; for multi-card rebalance re-sync authoritative state from SQLite
       if (patches.length === 1) {
         setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, status: movingOrig.status, order: movingOrig.order } : t,
+          prev.map((task) =>
+            task.id === taskId ? { ...task, status: movingOrig.status, order: movingOrig.order } : task,
           ),
         );
       } else {
@@ -299,7 +305,7 @@ export function TasksWorkspace({
           // Leave current state if refresh also failed
         }
       }
-      notify("Could not save new task order.");
+      notify(t("notices.reorderError"));
     }
   }
 
@@ -325,15 +331,13 @@ export function TasksWorkspace({
       {/* Header + View Switcher */}
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
-          <p className="mt-0.5 text-sm text-muted">
-            Organize action items with filters or drag them across your Kanban board.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
         <div
           role="group"
-          aria-label="Task view mode"
+          aria-label={t("viewModeAria")}
           className="inline-flex self-start rounded-xl border border-line bg-surface p-1 text-sm font-medium"
         >
           <button
@@ -345,7 +349,7 @@ export function TasksWorkspace({
             }`}
           >
             <List className="size-4" aria-hidden="true" />
-            <span>List</span>
+            <span>{t("views.list")}</span>
           </button>
           <button
             type="button"
@@ -356,7 +360,7 @@ export function TasksWorkspace({
             }`}
           >
             <Columns3 className="size-4" aria-hidden="true" />
-            <span>Kanban</span>
+            <span>{t("views.kanban")}</span>
           </button>
         </div>
       </header>
@@ -364,11 +368,11 @@ export function TasksWorkspace({
       {/* Quick-Add Bar */}
       <form
         onSubmit={handleQuickAdd}
-        aria-label="Quick add task"
+        aria-label={t("quickAdd.formAria")}
         className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-3"
       >
         <label htmlFor={quickTitleId} className="sr-only">
-          New task title
+          {t("quickAdd.titleLabel")}
         </label>
         <input
           id={quickTitleId}
@@ -379,12 +383,12 @@ export function TasksWorkspace({
           autoComplete="off"
           value={newTitle}
           onChange={(event) => setNewTitle(event.target.value)}
-          placeholder="Add a new task..."
+          placeholder={t("quickAdd.titlePlaceholder")}
           className="h-10 min-w-[200px] flex-1 rounded-lg border border-line bg-bg px-3 text-sm outline-none placeholder:text-muted focus:border-accent"
         />
 
         <label htmlFor={quickPriorityId} className="sr-only">
-          Priority
+          {t("common:labels.priority")}
         </label>
         <select
           id={quickPriorityId}
@@ -393,13 +397,13 @@ export function TasksWorkspace({
           onChange={(event) => setNewPriority(event.target.value as TaskPriority)}
           className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
         >
-          <option value="high">High priority</option>
-          <option value="medium">Medium priority</option>
-          <option value="low">Low priority</option>
+          <option value="high">{t("quickAdd.highPriority")}</option>
+          <option value="medium">{t("quickAdd.mediumPriority")}</option>
+          <option value="low">{t("quickAdd.lowPriority")}</option>
         </select>
 
         <label htmlFor={quickDueId} className="sr-only">
-          Due date
+          {t("common:labels.dueDate")}
         </label>
         <input
           id={quickDueId}
@@ -411,7 +415,7 @@ export function TasksWorkspace({
         />
 
         <label htmlFor={quickProjectId} className="sr-only">
-          Project
+          {t("quickAdd.projectLabel")}
         </label>
         <select
           id={quickProjectId}
@@ -420,7 +424,7 @@ export function TasksWorkspace({
           onChange={(event) => setNewProjectId(event.target.value)}
           className="h-10 max-w-[170px] rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
         >
-          <option value="">No project</option>
+          <option value="">{t("quickAdd.noProject")}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.title}
@@ -434,7 +438,7 @@ export function TasksWorkspace({
           className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
         >
           <Plus className="size-4" aria-hidden="true" />
-          <span>Add task</span>
+          <span>{t("quickAdd.submit")}</span>
         </button>
       </form>
 
@@ -443,10 +447,10 @@ export function TasksWorkspace({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: "all", label: "All", count: counts.all },
-              { id: "today", label: "Today", count: counts.today },
-              { id: "upcoming", label: "Upcoming", count: counts.upcoming },
-              { id: "overdue", label: "Overdue", count: counts.overdue },
+              { id: "all", label: t("scopes.all"), count: counts.all },
+              { id: "today", label: t("scopes.today"), count: counts.today },
+              { id: "upcoming", label: t("scopes.upcoming"), count: counts.upcoming },
+              { id: "overdue", label: t("scopes.overdue"), count: counts.overdue },
             ] as const
           ).map((scope) => (
             <button
@@ -474,14 +478,14 @@ export function TasksWorkspace({
               className="ms-auto inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-bg hover:text-fg"
             >
               <X className="size-3.5" aria-hidden="true" />
-              <span>Reset filters</span>
+              <span>{t("filters.reset")}</span>
             </button>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative min-w-[180px] flex-1">
-            <span className="sr-only">Search tasks</span>
+            <span className="sr-only">{t("filters.searchLabel")}</span>
             <Search
               className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
               aria-hidden="true"
@@ -491,44 +495,44 @@ export function TasksWorkspace({
               dir="auto"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search tasks..."
+              placeholder={t("filters.searchPlaceholder")}
               className="h-9 w-full rounded-lg border border-line bg-bg ps-8 pe-3 text-xs outline-none placeholder:text-muted focus:border-accent"
             />
           </label>
 
           {view === "list" && (
             <select
-              aria-label="Filter by status"
+              aria-label={t("filters.byStatus")}
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
               className="h-9 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
             >
-              <option value="all">All statuses</option>
-              <option value="todo">To Do</option>
-              <option value="in_progress">Doing</option>
-              <option value="done">Done</option>
+              <option value="all">{t("filters.allStatuses")}</option>
+              <option value="todo">{t("common:status.todo")}</option>
+              <option value="in_progress">{t("common:status.in_progress")}</option>
+              <option value="done">{t("common:status.done")}</option>
             </select>
           )}
 
           <select
-            aria-label="Filter by priority"
+            aria-label={t("filters.byPriority")}
             value={priorityFilter}
             onChange={(event) => setPriorityFilter(event.target.value)}
             className="h-9 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
           >
-            <option value="all">All priorities</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="all">{t("filters.allPriorities")}</option>
+            <option value="high">{t("common:priority.high")}</option>
+            <option value="medium">{t("common:priority.medium")}</option>
+            <option value="low">{t("common:priority.low")}</option>
           </select>
 
           <select
-            aria-label="Filter by project"
+            aria-label={t("filters.byProject")}
             value={projectFilter}
             onChange={(event) => setProjectFilter(event.target.value)}
             className="h-9 max-w-[160px] rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
           >
-            <option value="">All projects</option>
+            <option value="">{t("filters.allProjects")}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
@@ -537,12 +541,12 @@ export function TasksWorkspace({
           </select>
 
           <select
-            aria-label="Filter by tag"
+            aria-label={t("filters.byTag")}
             value={tagFilter}
             onChange={(event) => setTagFilter(event.target.value)}
             className="h-9 max-w-[150px] rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
           >
-            <option value="">All tags</option>
+            <option value="">{t("filters.allTags")}</option>
             {availableTagNames.map((tag) => (
               <option key={tag} value={tag}>
                 #{tag}
@@ -567,7 +571,7 @@ export function TasksWorkspace({
           {filteredTasks.length === 0 ? (
             <div className="p-10 text-center">
               <p className="text-sm text-muted">
-                {tasks.length === 0 ? "No tasks yet. Use the bar above to add your first task." : "No tasks match your filters."}
+                {tasks.length === 0 ? t("list.emptyNone") : t("list.emptyFiltered")}
               </p>
             </div>
           ) : (
@@ -588,7 +592,11 @@ export function TasksWorkspace({
                     <button
                       type="button"
                       onClick={() => toggleDone(task)}
-                      aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
+                      aria-label={
+                        done
+                          ? t("list.markIncomplete", { title: task.title })
+                          : t("list.markComplete", { title: task.title })
+                      }
                       aria-pressed={done}
                       className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
                     >
@@ -644,13 +652,13 @@ export function TasksWorkspace({
                       ))}
 
                       <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
-                        {priority.label}
+                        {t(`common:${priority.labelKey}`)}
                       </span>
 
                       <button
                         type="button"
                         onClick={() => cycleStatus(task)}
-                        title="Click to cycle status"
+                        title={t("list.cycleStatusTitle")}
                         className={`rounded-md border px-2 py-0.5 font-medium ${
                           task.status === "done"
                             ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
@@ -659,7 +667,7 @@ export function TasksWorkspace({
                               : "border-line bg-bg text-muted"
                         }`}
                       >
-                        {STATUS_LABELS[task.status]}
+                        {t(`common:${STATUS_LABEL_KEYS[task.status]}`)}
                       </button>
 
                       {task.dueDate && (
@@ -677,14 +685,14 @@ export function TasksWorkspace({
                           ) : (
                             <Calendar className="size-3" aria-hidden="true" />
                           )}
-                          <span>{formatShortDueDate(task.dueDate)}</span>
+                          <span>{fmt.shortDate(task.dueDate)}</span>
                         </span>
                       )}
 
                       <button
                         type="button"
                         onClick={() => setEditingTaskId(task.id)}
-                        aria-label={`Edit "${task.title}"`}
+                        aria-label={t("list.editAria", { title: task.title })}
                         className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
                       >
                         <Pencil className="size-3.5" aria-hidden="true" />
@@ -693,7 +701,7 @@ export function TasksWorkspace({
                       <button
                         type="button"
                         onClick={() => void handleInlineDelete(task.id)}
-                        aria-label={`Delete "${task.title}"`}
+                        aria-label={t("list.deleteAria", { title: task.title })}
                         className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />

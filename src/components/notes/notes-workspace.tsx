@@ -18,15 +18,17 @@ import {
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { apiRequest, registerTag } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
+import { errorText } from "@/i18n/error-text";
 import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
 import { BlockEditor } from "./block-editor";
 import { blocksToMarkdown, markdownToBlocks, type EditorBlock, type InsertPoint } from "./blocks";
 import { uploadImages } from "./image-upload";
-import { NoteImageInserter } from "./note-image-inserter";
+import { LEFT_NOTE_ERROR, NoteImageInserter } from "./note-image-inserter";
 import { OpenNote } from "./open-note";
 import {
   applyMetadataSummaryPatch,
@@ -92,6 +94,9 @@ export function NotesWorkspace({
   initialTags: NoteTagOption[];
   initialTagFilter: string | null;
 }) {
+  const { t } = useTranslation(["notes", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const router = useRouter();
   const pathname = usePathname();
   const originPathRef = useRef(pathname);
@@ -218,7 +223,7 @@ export function NotesWorkspace({
         );
       },
       onError: (_pageId, cause) => {
-        notifyRef.current(cause instanceof Error ? cause.message : "Could not save note.");
+        notifyRef.current(errorText(tRef.current, cause, tRef.current("notices.saveError")));
       },
       onStatusChange: (pageId, status) => {
         if (activePageIdRef.current === pageId) {
@@ -254,7 +259,7 @@ export function NotesWorkspace({
         if (activePageIdRef.current === pageId) {
           showMetadata({ [field]: committedValue });
         }
-        notifyRef.current(cause instanceof Error ? cause.message : "Could not update note.");
+        notifyRef.current(errorText(tRef.current, cause, tRef.current("notices.updateError")));
       },
     });
     if (initialSelected) {
@@ -383,7 +388,7 @@ export function NotesWorkspace({
         syncUrl(id);
       } catch {
         if (seq === selectionSeqRef.current) {
-          notify("Could not load note.");
+          notify(tRef.current("notices.loadError"));
         }
       } finally {
         if (seq === selectionSeqRef.current) setLoadingPage(false);
@@ -401,7 +406,7 @@ export function NotesWorkspace({
       const created = await apiFetch<FullNote>("/api/pages", {
         method: "POST",
         body: {
-          title: targetParentId ? "Untitled subpage" : "Untitled note",
+          title: targetParentId ? t("untitledSubpage") : t("untitledNote"),
           parentId: targetParentId,
           icon: targetParentId ? "📄" : "📝",
           content: "",
@@ -441,9 +446,9 @@ export function NotesWorkspace({
       openNote.show(markdownToBlocks(created.content));
       setSaveStatus("saved");
       syncUrl(created.id);
-      notify("Note created");
+      notify(t("notices.created"));
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not create note.");
+      notify(errorText(t, cause, t("notices.createError")));
     }
   }
 
@@ -462,7 +467,7 @@ export function NotesWorkspace({
         .map((p) => (p.parentId === deletedId ? { ...p, parentId: fallbackParent } : p));
       setPages(remaining);
       setDeleteTarget(null);
-      notify("Note deleted");
+      notify(t("notices.deleted"));
 
       if (activePageIdRef.current === deletedId) {
         // Clear active note immediately so a failed fallback load can never leave the deleted note editable
@@ -483,7 +488,7 @@ export function NotesWorkspace({
         }
       }
     } catch {
-      notify("Could not delete note.");
+      notify(t("notices.deleteError"));
     } finally {
       setDeleting(false);
     }
@@ -511,7 +516,11 @@ export function NotesWorkspace({
     setUploadingNoteIds((prev) => [...prev, noteId]);
     const { focusId, error } = await imageInserter.add(noteId, files, point);
     setUploadingNoteIds((prev) => prev.toSpliced(prev.indexOf(noteId), 1));
-    if (error) notify(error);
+    if (error === LEFT_NOTE_ERROR) {
+      notify(t("notices.imageLeftNote"));
+    } else if (error) {
+      notify(errorText(t, error, t("notices.imageUploadError")));
+    }
     return focusId;
   }
 
@@ -578,7 +587,7 @@ export function NotesWorkspace({
           setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
         }
       } catch (cause) {
-        notify(cause instanceof Error ? cause.message : "Tag saved on note, but could not register globally.");
+        notify(errorText(t, cause, t("notices.tagRegisterError")));
       }
     }
   }
@@ -660,7 +669,7 @@ export function NotesWorkspace({
             <button
               type="button"
               onClick={() => setTreeOpen((open) => !open)}
-              aria-label={treeOpen ? "Collapse notes tree" : "Expand notes tree"}
+              aria-label={treeOpen ? t("collapseTree") : t("expandTree")}
               aria-expanded={treeOpen}
               className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
             >
@@ -673,8 +682,8 @@ export function NotesWorkspace({
 
             {breadcrumbs.length > 0 ? (
               <>
-                <h1 className="sr-only">Notes</h1>
-                <nav aria-label="Note path" className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs text-muted">
+                <h1 className="sr-only">{t("title")}</h1>
+                <nav aria-label={t("notePathAria")} className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs text-muted">
                   {breadcrumbs.map((crumb, idx) => (
                     <span key={crumb.id} className="flex items-center gap-1 whitespace-nowrap">
                       {idx > 0 && <span aria-hidden="true">/</span>}
@@ -694,7 +703,7 @@ export function NotesWorkspace({
                 </nav>
               </>
             ) : (
-              <h1 className="text-sm font-semibold">Notes</h1>
+              <h1 className="text-sm font-semibold">{t("title")}</h1>
             )}
           </div>
 
@@ -714,12 +723,12 @@ export function NotesWorkspace({
                 {saveStatus === "saved" && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
                 <span>
                   {saveStatus === "saving"
-                    ? "Saving..."
+                    ? t("status.saving")
                     : saveStatus === "unsaved"
-                      ? "Editing..."
+                      ? t("status.editing")
                       : saveStatus === "error"
-                        ? "Save failed"
-                        : "Saved"}
+                        ? t("status.saveFailed")
+                        : t("status.saved")}
                 </span>
                 {saveStatus === "error" && (
                   <button
@@ -728,7 +737,7 @@ export function NotesWorkspace({
                     className="ms-1 inline-flex items-center gap-0.5 font-semibold underline hover:no-underline"
                   >
                     <RotateCcw className="size-3" aria-hidden="true" />
-                    <span>Retry</span>
+                    <span>{t("status.retry")}</span>
                   </button>
                 )}
               </span>
@@ -737,7 +746,7 @@ export function NotesWorkspace({
                 type="button"
                 onClick={handleToggleFavorite}
                 aria-pressed={isFavorite}
-                aria-label={isFavorite ? "Unpin note" : "Pin note to dashboard"}
+                aria-label={isFavorite ? t("unpinAria") : t("pinAria")}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                   isFavorite
                     ? "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300"
@@ -745,7 +754,7 @@ export function NotesWorkspace({
                 }`}
               >
                 <Pin className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{isFavorite ? "Pinned" : "Pin"}</span>
+                <span className="hidden sm:inline">{isFavorite ? t("pinned") : t("pin")}</span>
               </button>
 
               <button
@@ -754,13 +763,13 @@ export function NotesWorkspace({
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Subpage</span>
+                <span className="hidden sm:inline">{t("subpage")}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => selectedSummary && setDeleteTarget(selectedSummary)}
-                aria-label="Delete current note"
+                aria-label={t("deleteCurrentAria")}
                 className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
               >
                 <Trash2 className="size-4" aria-hidden="true" />
@@ -772,23 +781,21 @@ export function NotesWorkspace({
         {/* Editor Body */}
         {!selectedId ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-            <h1 className="text-xl font-semibold">Your Knowledge Base</h1>
-            <p className="max-w-sm text-sm text-muted">
-              Select a note from the sidebar or create a new page with nested subpages, checklists, and slash commands.
-            </p>
+            <h1 className="text-xl font-semibold">{t("empty.heading")}</h1>
+            <p className="max-w-sm text-sm text-muted">{t("empty.description")}</p>
             <button
               type="button"
               onClick={() => void createNewPage(null)}
               className="mt-2 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
             >
               <FilePlus className="size-4" aria-hidden="true" />
-              <span>Create first note</span>
+              <span>{t("empty.createFirst")}</span>
             </button>
           </div>
         ) : loadingPage ? (
           <div className="flex flex-1 items-center justify-center p-12 text-sm text-muted">
             <Loader2 className="me-2 size-4 animate-spin" aria-hidden="true" />
-            <span>Loading note...</span>
+            <span>{t("loadingNote")}</span>
           </div>
         ) : (
           <div className="mx-auto w-full max-w-3xl flex-1 space-y-5 p-5 sm:p-8">
@@ -798,7 +805,7 @@ export function NotesWorkspace({
                 <button
                   type="button"
                   onClick={() => setEmojiOpen((open) => !open)}
-                  aria-label="Choose page icon"
+                  aria-label={t("icon.chooseAria")}
                   aria-expanded={emojiOpen}
                   className="grid size-12 place-items-center rounded-xl border border-line bg-bg text-2xl transition-colors hover:border-accent"
                 >
@@ -808,14 +815,14 @@ export function NotesWorkspace({
                 {emojiOpen && (
                   <div className="absolute start-0 top-full z-30 mt-2 w-64 rounded-xl border border-line bg-surface p-3 shadow-xl">
                     <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-medium text-muted">Page icon</span>
+                      <span className="text-xs font-medium text-muted">{t("icon.title")}</span>
                       {icon && (
                         <button
                           type="button"
                           onClick={() => handleIconChange(null)}
                           className="text-xs text-muted hover:text-rose-600"
                         >
-                          Remove
+                          {t("common:actions.remove")}
                         </button>
                       )}
                     </div>
@@ -838,8 +845,8 @@ export function NotesWorkspace({
                         maxLength={8}
                         value={customEmoji}
                         onChange={(event) => setCustomEmoji(event.target.value)}
-                        placeholder="Custom..."
-                        aria-label="Custom emoji"
+                        placeholder={t("icon.customPlaceholder")}
+                        aria-label={t("icon.customAria")}
                         className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-xs"
                       />
                       <button
@@ -852,7 +859,7 @@ export function NotesWorkspace({
                         }}
                         className="h-8 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
                       >
-                        Set
+                        {t("icon.set")}
                       </button>
                     </div>
                   </div>
@@ -861,7 +868,7 @@ export function NotesWorkspace({
 
               <div className="min-w-0 flex-1">
                 <label htmlFor="note-title-input" className="sr-only">
-                  Page title
+                  {t("pageTitleAria")}
                 </label>
                 <input
                   id="note-title-input"
@@ -871,7 +878,7 @@ export function NotesWorkspace({
                   value={title}
                   onChange={(event) => handleTitleChange(event.target.value)}
                   onBlur={() => void flushCurrentNote()}
-                  placeholder="Untitled"
+                  placeholder={t("untitledPlaceholder")}
                   className="w-full bg-transparent text-2xl font-bold tracking-tight text-fg outline-none placeholder:text-muted/60 sm:text-3xl"
                 />
               </div>
@@ -881,13 +888,13 @@ export function NotesWorkspace({
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-bg/50 px-3.5 py-2.5 text-xs">
               <label className="flex items-center gap-1.5 text-muted">
                 <FolderKanban className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Project</span>
+                <span>{t("metadata.project")}</span>
                 <select
                   value={projectId ?? ""}
                   onChange={(event) => handleProjectChange(event.target.value)}
                   className="ms-1 h-7 rounded-md border border-line bg-surface px-2 text-xs text-fg"
                 >
-                  <option value="">None</option>
+                  <option value="">{t("common:labels.none")}</option>
                   {projects.map((proj) => (
                     <option key={proj.id} value={proj.id}>
                       {proj.title}
@@ -898,13 +905,13 @@ export function NotesWorkspace({
 
               <label className="flex items-center gap-1.5 text-muted">
                 <FolderTree className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Parent</span>
+                <span>{t("metadata.parent")}</span>
                 <select
                   value={parentId ?? ""}
                   onChange={(event) => handleParentChange(event.target.value)}
                   className="ms-1 h-7 max-w-[160px] rounded-md border border-line bg-surface px-2 text-xs text-fg"
                 >
-                  <option value="">Top level</option>
+                  <option value="">{t("metadata.topLevel")}</option>
                   {eligibleParents.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.title}
@@ -925,7 +932,7 @@ export function NotesWorkspace({
                     <button
                       type="button"
                       onClick={() => removeTagFromPage(tag)}
-                      aria-label={`Remove tag ${tag}`}
+                      aria-label={t("metadata.removeTagAria", { tag })}
                       className="rounded-full p-0.5 hover:bg-indigo-500/25"
                     >
                       <X className="size-2.5" aria-hidden="true" />
@@ -938,8 +945,8 @@ export function NotesWorkspace({
                     dir="auto"
                     maxLength={51}
                     list="note-tag-suggestions"
-                    aria-label="Add tag"
-                    placeholder="+ Add tag"
+                    aria-label={t("metadata.addTagAria")}
+                    placeholder={t("metadata.addTagPlaceholder")}
                     value={tagDraft}
                     onChange={(event) => setTagDraft(event.target.value)}
                     onKeyDown={handleTagKeyDown}
@@ -949,8 +956,8 @@ export function NotesWorkspace({
                     className="h-7 w-28 rounded-md border border-transparent bg-transparent px-1.5 text-xs text-fg outline-none placeholder:text-muted focus:border-line focus:bg-surface"
                   />
                   <datalist id="note-tag-suggestions">
-                    {tagSuggestions.map((t) => (
-                      <option key={t.id} value={t.name} />
+                    {tagSuggestions.map((tag) => (
+                      <option key={tag.id} value={tag.name} />
                     ))}
                   </datalist>
                 </div>
@@ -971,15 +978,16 @@ export function NotesWorkspace({
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <Modal label="Delete note" onClose={() => setDeleteTarget(null)}>
+        <Modal label={t("deleteModal.dialogLabel")} onClose={() => setDeleteTarget(null)}>
           <div className="space-y-4 p-5">
-            <h2 className="text-lg font-semibold">Delete note?</h2>
+            <h2 className="text-lg font-semibold">{t("deleteModal.heading")}</h2>
             <p className="text-sm text-muted">
-              Are you sure you want to delete{" "}
-              <strong className="text-fg" dir="auto">
-                {deleteTarget.title}
-              </strong>
-              ? Any subpages inside it will be moved up one level.
+              <Trans
+                i18nKey="deleteModal.confirm"
+                ns="notes"
+                values={{ title: deleteTarget.title }}
+                components={{ title: <strong className="text-fg" dir="auto" /> }}
+              />
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -987,7 +995,7 @@ export function NotesWorkspace({
                 onClick={() => setDeleteTarget(null)}
                 className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
               >
-                Cancel
+                {t("common:actions.cancel")}
               </button>
               <button
                 type="button"
@@ -995,7 +1003,7 @@ export function NotesWorkspace({
                 onClick={() => void confirmDeletePage()}
                 className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
               >
-                {deleting ? "Deleting..." : "Delete note"}
+                {deleting ? t("deleteModal.deleting") : t("deleteModal.confirmAction")}
               </button>
             </div>
           </div>

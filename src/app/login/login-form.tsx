@@ -1,10 +1,14 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ApiError, apiFetch } from "@/lib/client-api";
+import { useTranslation } from "react-i18next";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
+import { apiFetch } from "@/lib/client-api";
 import { safeNextPath } from "@/lib/next-path";
 
 export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
+  const { t } = useTranslation("login");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -19,7 +23,7 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
       const next = new URLSearchParams(window.location.search).get("next");
       window.location.assign(safeNextPath(next, window.location.origin));
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "Could not reach LifeOS. Try again.");
+      setError(errorText(t, cause, t("unreachable", { app: APP_NAME })));
       setBusy(false);
     }
   };
@@ -31,7 +35,7 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
       await apiFetch("/api/auth/guest", { method: "POST", body: {} });
       window.location.assign("/");
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "Could not reach LifeOS. Try again.");
+      setError(errorText(t, cause, t("unreachable", { app: APP_NAME })));
       setBusy(false);
     }
   };
@@ -40,7 +44,7 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
     <form onSubmit={logIn} className="space-y-4">
       <div className="space-y-1.5">
         <label htmlFor="password" className="block text-sm font-medium">
-          Password
+          {t("password")}
         </label>
         <input
           id="password"
@@ -64,7 +68,7 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
         disabled={busy}
         className="h-10 w-full rounded-lg bg-accent text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
       >
-        {busy ? "Logging in…" : "Log in"}
+        {busy ? t("loggingIn") : t("submit")}
       </button>
       {canUseGuest && (
         <div className="space-y-2 border-t border-line pt-4 text-center">
@@ -74,9 +78,9 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
             onClick={continueAsGuest}
             className="h-10 w-full rounded-lg border border-line text-sm font-medium hover:border-accent disabled:opacity-60"
           >
-            Continue as guest
+            {t("continueAsGuest")}
           </button>
-          <p className="text-xs text-muted">Try it with sample data. It is removed after you close the tab.</p>
+          <p className="text-xs text-muted">{t("guestHint")}</p>
         </div>
       )}
     </form>

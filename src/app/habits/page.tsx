@@ -3,12 +3,16 @@ import { Suspense } from "react";
 import type { JournalEntryItem, JournalSummaryItem } from "@/components/habits/daily-journal";
 import { HabitsWorkspace } from "@/components/habits/habits-workspace";
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
+import { getServerT } from "@/i18n/server";
 import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { getJournalEntry, listJournalEntries } from "@/services/journal";
 
-export const metadata: Metadata = { title: "Habits & Journal" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getServerT("shell");
+  return { title: t("nav.habits") };
+}
 
 const RECENT_JOURNAL_DAYS = 90;
 const RECENT_JOURNAL_LIMIT = 30;

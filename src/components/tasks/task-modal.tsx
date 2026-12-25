@@ -2,7 +2,9 @@
 
 import { Plus, Trash2, X } from "lucide-react";
 import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
+import { errorText } from "@/i18n/error-text";
 import type { TaskItem, TaskPriority, TaskProjectOption, TaskStatus, TaskTagOption } from "./types";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-accent";
@@ -25,6 +27,7 @@ export function TaskEditModal({
   onEnsureTag: (name: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(["tasks", "common"]);
   const titleId = useId();
   const descId = useId();
   const statusId = useId();
@@ -56,7 +59,7 @@ export function TaskEditModal({
       return;
     }
     if (clean.length > MAX_TAG_LENGTH) {
-      setError(`Tags must be at most ${MAX_TAG_LENGTH} characters.`);
+      setError(t("modal.tagTooLong", { max: MAX_TAG_LENGTH }));
       return;
     }
     setError("");
@@ -79,13 +82,13 @@ export function TaskEditModal({
     event.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      setError("Title is required.");
+      setError(t("modal.titleRequired"));
       return;
     }
 
     const pendingTag = normalizeTag(tagDraft);
     if (pendingTag.length > MAX_TAG_LENGTH) {
-      setError(`Tags must be at most ${MAX_TAG_LENGTH} characters.`);
+      setError(t("modal.tagTooLong", { max: MAX_TAG_LENGTH }));
       return;
     }
 
@@ -105,7 +108,7 @@ export function TaskEditModal({
       });
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save task.");
+      setError(errorText(t, cause, t("modal.saveError")));
       setSaving(false);
     }
   }
@@ -116,20 +119,20 @@ export function TaskEditModal({
       await onDelete(task.id);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete task.");
+      setError(errorText(t, cause, t("modal.deleteError")));
       setSaving(false);
     }
   }
 
   return (
-    <Modal label="Edit task" onClose={onClose}>
+    <Modal label={t("modal.dialogLabel")} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4 p-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Edit Task</h2>
+          <h2 className="text-lg font-semibold">{t("modal.heading")}</h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("modal.closeAria")}
             className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
           >
             <X className="size-4" aria-hidden="true" />
@@ -138,7 +141,7 @@ export function TaskEditModal({
 
         <div className="space-y-1.5">
           <label htmlFor={titleId} className="block text-xs font-medium text-muted">
-            Title
+            {t("common:labels.title")}
           </label>
           <input
             id={titleId}
@@ -156,7 +159,7 @@ export function TaskEditModal({
 
         <div className="space-y-1.5">
           <label htmlFor={descId} className="block text-xs font-medium text-muted">
-            Description
+            {t("common:labels.description")}
           </label>
           <textarea
             id={descId}
@@ -165,7 +168,7 @@ export function TaskEditModal({
             dir="auto"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="Add details, links, or notes..."
+            placeholder={t("modal.descriptionPlaceholder")}
             className="w-full rounded-lg border border-line bg-bg p-3 text-sm text-fg outline-none focus:border-accent"
           />
         </div>
@@ -173,7 +176,7 @@ export function TaskEditModal({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor={statusId} className="block text-xs font-medium text-muted">
-              Status
+              {t("common:labels.status")}
             </label>
             <select
               id={statusId}
@@ -182,15 +185,15 @@ export function TaskEditModal({
               onChange={(event) => setStatus(event.target.value as TaskStatus)}
               className={FIELD}
             >
-              <option value="todo">To Do</option>
-              <option value="in_progress">Doing</option>
-              <option value="done">Done</option>
+              <option value="todo">{t("common:status.todo")}</option>
+              <option value="in_progress">{t("common:status.in_progress")}</option>
+              <option value="done">{t("common:status.done")}</option>
             </select>
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor={priorityId} className="block text-xs font-medium text-muted">
-              Priority
+              {t("common:labels.priority")}
             </label>
             <select
               id={priorityId}
@@ -199,15 +202,15 @@ export function TaskEditModal({
               onChange={(event) => setPriority(event.target.value as TaskPriority)}
               className={FIELD}
             >
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+              <option value="high">{t("common:priority.high")}</option>
+              <option value="medium">{t("common:priority.medium")}</option>
+              <option value="low">{t("common:priority.low")}</option>
             </select>
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor={dueId} className="block text-xs font-medium text-muted">
-              Due date
+              {t("common:labels.dueDate")}
             </label>
             <input
               id={dueId}
@@ -221,7 +224,7 @@ export function TaskEditModal({
 
           <div className="space-y-1.5">
             <label htmlFor={projectIdInput} className="block text-xs font-medium text-muted">
-              Project
+              {t("modal.projectLabel")}
             </label>
             <select
               id={projectIdInput}
@@ -230,7 +233,7 @@ export function TaskEditModal({
               onChange={(event) => setProjectId(event.target.value)}
               className={FIELD}
             >
-              <option value="">No project</option>
+              <option value="">{t("modal.noProject")}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
@@ -243,7 +246,7 @@ export function TaskEditModal({
         {/* Tags */}
         <div className="space-y-1.5">
           <label htmlFor={tagInputId} className="block text-xs font-medium text-muted">
-            Tags
+            {t("common:labels.tags")}
           </label>
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-bg p-2">
             {tags.map((tag) => (
@@ -254,8 +257,8 @@ export function TaskEditModal({
                 <span dir="auto">#{tag}</span>
                 <button
                   type="button"
-                  onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
-                  aria-label={`Remove tag ${tag}`}
+                  onClick={() => setTags((prev) => prev.filter((item) => item !== tag))}
+                  aria-label={t("modal.removeTagAria", { tag })}
                   className="rounded-full p-0.5 hover:bg-indigo-500/25"
                 >
                   <X className="size-2.5" aria-hidden="true" />
@@ -272,7 +275,7 @@ export function TaskEditModal({
                 value={tagDraft}
                 onChange={(event) => setTagDraft(event.target.value)}
                 onKeyDown={handleTagKeyDown}
-                placeholder="Type tag & press Enter"
+                placeholder={t("modal.tagPlaceholder")}
                 className="h-7 min-w-[110px] flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted"
               />
               {normalizeTag(tagDraft) && (
@@ -282,15 +285,15 @@ export function TaskEditModal({
                   className="inline-flex h-6 items-center gap-0.5 rounded bg-surface px-1.5 text-[11px] font-medium text-accent-fg hover:bg-indigo-500/10"
                 >
                   <Plus className="size-3" aria-hidden="true" />
-                  Add
+                  {t("common:actions.add")}
                 </button>
               )}
             </div>
             <datalist id="task-modal-tags">
               {allTags
-                .filter((t) => !tags.includes(t.name))
-                .map((t) => (
-                  <option key={t.id} value={t.name} />
+                .filter((tag) => !tags.includes(tag.name))
+                .map((tag) => (
+                  <option key={tag.id} value={tag.name} />
                 ))}
             </datalist>
           </div>
@@ -305,21 +308,21 @@ export function TaskEditModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           {confirmDelete ? (
             <div className="flex items-center gap-2">
-              <span className="text-xs text-rose-600 dark:text-rose-400">Delete permanently?</span>
+              <span className="text-xs text-rose-600 dark:text-rose-400">{t("modal.deleteConfirm")}</span>
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => void handleDelete()}
                 className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white hover:bg-rose-700"
               >
-                Confirm
+                {t("common:actions.confirm")}
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
                 className="h-9 rounded-lg border border-line px-2.5 text-xs"
               >
-                Keep
+                {t("modal.keep")}
               </button>
             </div>
           ) : (
@@ -329,7 +332,7 @@ export function TaskEditModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
-              <span>Delete</span>
+              <span>{t("common:actions.delete")}</span>
             </button>
           )}
 
@@ -339,14 +342,14 @@ export function TaskEditModal({
               onClick={onClose}
               className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
             >
-              Cancel
+              {t("common:actions.cancel")}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
             >
-              {saving ? "Saving..." : "Save changes"}
+              {saving ? t("modal.saving") : t("modal.saveChanges")}
             </button>
           </div>
         </div>

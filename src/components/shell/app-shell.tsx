@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
 import {
   consumeRouterCacheStale,
@@ -46,6 +47,7 @@ function RouterCacheSync() {
 }
 
 function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
+  const { t } = useTranslation("shell");
   const { overlay, closeOverlay } = useShell();
   switch (overlay) {
     case "palette":
@@ -58,7 +60,7 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
     case "drawer":
       return (
         <Modal
-          label="Navigation"
+          label={t("navigation")}
           onClose={closeOverlay}
           className="drawer me-auto h-dvh max-h-none w-72 max-w-[85vw] border-e border-line bg-surface"
         >
@@ -73,6 +75,7 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
 }
 
 export function AppShell({ canLogOut, children }: { canLogOut: boolean; children: ReactNode }) {
+  const { t } = useTranslation("shell");
   const { isGuest, settings, chatOpen, notice } = useShell();
   if (usePathname() === "/login") return children;
   return (
@@ -81,7 +84,7 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
         href={`#${MAIN_ID}`}
         className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-medium focus:text-white"
       >
-        Skip to content
+        {t("skipToContent")}
       </a>
       <RouterCacheSync />
       <RouteLoadingRegion />

@@ -19,10 +19,12 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { formatShortDate, greetingForHour } from "@/components/dashboard/ui-utils";
+import { useTranslation } from "react-i18next";
+import { greetingForHour, type GreetingPeriod } from "@/components/dashboard/ui-utils";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
 import { useShell } from "@/components/shell/shell-context";
-import { STATUS_LABELS } from "@/components/tasks/types";
+import { errorText } from "@/i18n/error-text";
+import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 
 export type DashboardTask = {
@@ -69,7 +71,7 @@ type DashboardProps = {
   today: string;
   /** When `today` ends in the server's time zone, in epoch milliseconds. */
   todayEndsAt: number;
-  initialGreeting: string;
+  initialGreeting: GreetingPeriod;
   initialTasks: DashboardTask[];
   initialHabits: DashboardHabit[];
   initialHabitLogs: HabitLogLike[];
@@ -79,43 +81,11 @@ type DashboardProps = {
 
 const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
 
-const PRIORITY_STYLES: Record<DashboardTask["priority"], { label: string; className: string }> = {
-  high: {
-    label: "High",
-    className: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
-  },
-  medium: {
-    label: "Medium",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  },
-  low: {
-    label: "Low",
-    className: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  },
+const PRIORITY_STYLES: Record<DashboardTask["priority"], string> = {
+  high: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
+  medium: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  low: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
 };
-
-function formatLongDate(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(y, m - 1, d));
-}
-
-function formatRelativeTime(isoTimestamp: string, nowMs: number): string {
-  const diffSec = Math.max(0, Math.floor((nowMs - Date.parse(isoTimestamp)) / 1000));
-  if (Number.isNaN(diffSec)) return "";
-  if (diffSec < 60) return "Just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDays = Math.floor(diffHr / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(isoTimestamp));
-}
 
 export function DashboardClient({
   today,
@@ -127,12 +97,14 @@ export function DashboardClient({
   initialProjects,
   initialNotes,
 }: DashboardProps) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  const fmt = useFormat();
   const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
   const router = useRouter();
   const quickTaskId = useId();
   const quickPriorityId = useId();
 
-  const [greeting, setGreeting] = useState(initialGreeting);
+  const [greeting, setGreeting] = useState<GreetingPeriod>(initialGreeting);
   const [nowMs, setNowMs] = useState(() => Date.parse(`${today}T12:00:00Z`));
   const [tasks, setTasks] = useState(initialTasks);
   const [habits, setHabits] = useState(initialHabits);
@@ -178,6 +150,29 @@ export function DashboardClient({
     setNowMs(Date.now());
   }, [today]);
 
+  function formatLongDate(isoDate: string): string {
+    const [y, m, d] = isoDate.split("-").map(Number);
+    return fmt.date(new Date(y, m - 1, d), {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+  }
+
+  function formatRelativeTime(isoTimestamp: string): string {
+    const diffSec = Math.max(0, Math.floor((nowMs - Date.parse(isoTimestamp)) / 1000));
+    if (Number.isNaN(diffSec)) return "";
+    if (diffSec < 60) return t("time.justNow");
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return t("time.minutesAgo", { count: diffMin });
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return t("time.hoursAgo", { count: diffHr });
+    const diffDays = Math.floor(diffHr / 24);
+    if (diffDays < 7) return t("time.daysAgo", { count: diffDays });
+    return fmt.date(isoTimestamp, { month: "short", day: "numeric" });
+  }
+
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const todayTasks = useMemo(() => {
@@ -199,7 +194,7 @@ export function DashboardClient({
     });
   }, [tasks, today]);
 
-  const doneTodayCount = useMemo(() => todayTasks.filter((t) => t.status === "done").length, [todayTasks]);
+  const doneTodayCount = useMemo(() => todayTasks.filter((task) => task.status === "done").length, [todayTasks]);
 
   // Single O(logs) pass for all habits
   const habitStats = useMemo(() => {
@@ -274,7 +269,7 @@ export function DashboardClient({
     } catch {
       // Targeted single-item rollback
       setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
-      notify("Could not update task. Try again.");
+      notify(t("tasksCard.updateError"));
     }
   }
 
@@ -301,9 +296,9 @@ export function DashboardClient({
         },
       ]);
       setQuickTitle("");
-      notify("Task added for today");
+      notify(t("tasksCard.addedNotice"));
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not add task.");
+      notify(errorText(t, cause, t("tasksCard.addError")));
     } finally {
       setAddingTask(false);
     }
@@ -337,7 +332,7 @@ export function DashboardClient({
           l.habitId === habitId && l.date === today ? { ...l, completed: currentlyCompleted } : l,
         );
       });
-      notify("Could not update habit log. Try again.");
+      notify(t("habitsCard.updateError"));
     }
   }
 
@@ -348,20 +343,16 @@ export function DashboardClient({
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
             <p className="text-xs font-medium tracking-wide text-muted uppercase">{formatLongDate(today)}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{greeting}</h1>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{t(`greeting.${greeting}`)}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <CheckCircle2 className="size-3.5 text-accent-fg" aria-hidden="true" />
                 {/* bdi keeps the numbers in order in a right-to-left layout. */}
-                <bdi>
-                  {doneTodayCount} of {todayTasks.length} tasks done
-                </bdi>
+                <bdi>{t("tasksDoneCount", { done: doneTodayCount, count: todayTasks.length })}</bdi>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
                 <Flame className="size-3.5 text-amber-500" aria-hidden="true" />
-                <bdi>
-                  {habitsDoneCount} of {habits.length} habits completed
-                </bdi>
+                <bdi>{t("habitsDoneCount", { done: habitsDoneCount, count: habits.length })}</bdi>
               </span>
             </div>
           </div>
@@ -373,7 +364,7 @@ export function DashboardClient({
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
             >
               <FilePlus className="size-4" aria-hidden="true" />
-              <span>+ New Note</span>
+              <span>{t("actions.newNote")}</span>
             </button>
             <button
               type="button"
@@ -381,14 +372,14 @@ export function DashboardClient({
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover"
             >
               <ListPlus className="size-4" aria-hidden="true" />
-              <span>+ Quick Task</span>
+              <span>{t("actions.quickTask")}</span>
             </button>
             <Link
               href={`/habits?tab=journal&date=${today}`}
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
             >
               <BookOpen className="size-4" aria-hidden="true" />
-              <span>Open Today&apos;s Journal</span>
+              <span>{t("actions.openJournal")}</span>
             </Link>
             <button
               type="button"
@@ -396,7 +387,7 @@ export function DashboardClient({
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3.5 text-sm font-medium text-accent-fg hover:bg-indigo-500/20"
             >
               <Sparkles className="size-4" aria-hidden="true" />
-              <span>Ask AI</span>
+              <span>{t("actions.askAi")}</span>
             </button>
           </div>
         </div>
@@ -409,16 +400,16 @@ export function DashboardClient({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">Today&apos;s Tasks</h2>
+              <h2 className="text-base font-semibold">{t("tasksCard.title")}</h2>
               <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
-                <bdi>{todayTasks.filter((t) => t.status !== "done").length} left</bdi>
+                <bdi>{t("tasksLeft", { count: todayTasks.filter((task) => task.status !== "done").length })}</bdi>
               </span>
             </div>
             <Link
               href="/tasks"
               className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
-              <span>View all</span>
+              <span>{t("tasksCard.viewAll")}</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
             </Link>
           </div>
@@ -426,14 +417,13 @@ export function DashboardClient({
           <div className="flex-1">
             {todayTasks.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
-                <p className="text-sm text-muted">You&apos;re all clear for today. Add a task below to get started.</p>
+                <p className="text-sm text-muted">{t("tasksCard.empty")}</p>
               </div>
             ) : (
               <ul className="space-y-1.5">
                 {todayTasks.map((task) => {
                   const done = task.status === "done";
                   const overdue = !done && task.dueDate !== null && task.dueDate < today;
-                  const priorityMeta = PRIORITY_STYLES[task.priority];
                   const project = task.projectId ? projectMap.get(task.projectId) : undefined;
 
                   return (
@@ -448,7 +438,11 @@ export function DashboardClient({
                       <button
                         type="button"
                         onClick={() => void toggleTaskDone(task)}
-                        aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
+                        aria-label={
+                          done
+                            ? t("tasksCard.markIncomplete", { title: task.title })
+                            : t("tasksCard.markComplete", { title: task.title })
+                        }
                         aria-pressed={done}
                         className={`${CHECKBOX_HIT_AREA} mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg`}
                       >
@@ -473,18 +467,18 @@ export function DashboardClient({
                         </div>
 
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className={`rounded-md border px-1.5 py-0.5 font-medium ${priorityMeta.className}`}>
-                            {priorityMeta.label}
+                          <span className={`rounded-md border px-1.5 py-0.5 font-medium ${PRIORITY_STYLES[task.priority]}`}>
+                            {t(`common:priority.${task.priority}`)}
                           </span>
                           {task.status === "in_progress" && (
                             <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg">
-                              {STATUS_LABELS.in_progress}
+                              {t("common:status.in_progress")}
                             </span>
                           )}
                           {overdue && task.dueDate && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />
-                              <span>Overdue · {formatShortDate(task.dueDate)}</span>
+                              <span>{t("tasksCard.overdueDate", { date: fmt.shortDate(task.dueDate) })}</span>
                             </span>
                           )}
                           {project && (
@@ -511,7 +505,7 @@ export function DashboardClient({
           {/* Inline Quick-Add Task */}
           <form onSubmit={handleQuickAddTask} className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <label htmlFor={quickTaskId} className="sr-only">
-              Quick add task for today
+              {t("tasksCard.quickAddLabel")}
             </label>
             <input
               id={quickTaskId}
@@ -520,14 +514,14 @@ export function DashboardClient({
               dir="auto"
               autoComplete="off"
               maxLength={300}
-              placeholder="Add a task for today..."
+              placeholder={t("tasksCard.quickAddPlaceholder")}
               value={quickTitle}
               onChange={(event) => setQuickTitle(event.target.value)}
               className="h-10 min-w-0 grow basis-52 rounded-lg border border-line bg-bg px-3 text-sm placeholder:text-muted focus:border-accent"
             />
             <div className="flex items-center gap-2">
               <label htmlFor={quickPriorityId} className="sr-only">
-                Task priority
+                {t("tasksCard.priorityLabel")}
               </label>
               <select
                 id={quickPriorityId}
@@ -536,9 +530,9 @@ export function DashboardClient({
                 onChange={(event) => setQuickPriority(event.target.value as DashboardTask["priority"])}
                 className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
               >
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
+                <option value="high">{t("common:priority.high")}</option>
+                <option value="medium">{t("common:priority.medium")}</option>
+                <option value="low">{t("common:priority.low")}</option>
               </select>
               <button
                 type="submit"
@@ -546,7 +540,7 @@ export function DashboardClient({
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
               >
                 <Plus className="size-4" aria-hidden="true" />
-                <span>Add</span>
+                <span>{t("common:actions.add")}</span>
               </button>
             </div>
           </form>
@@ -557,13 +551,13 @@ export function DashboardClient({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Flame className="size-4 text-amber-500" aria-hidden="true" />
-              <h2 className="text-base font-semibold">Daily Habits</h2>
+              <h2 className="text-base font-semibold">{t("habitsCard.title")}</h2>
             </div>
             <Link
               href="/habits"
               className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
-              <span>Tracker &amp; Journal</span>
+              <span>{t("habitsCard.viewAll")}</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
             </Link>
           </div>
@@ -571,14 +565,14 @@ export function DashboardClient({
           {/* Daily Progress Bar */}
           <div className="mb-4 rounded-xl bg-bg p-3">
             <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-medium text-muted">Today&apos;s progress</span>
+              <span className="font-medium text-muted">{t("habitsCard.progressLabel")}</span>
               <span dir="ltr" className="font-semibold text-fg">
                 {habitsDoneCount} / {habits.length} ({habitPct}%)
               </span>
             </div>
             <div
               role="progressbar"
-              aria-label="Daily habits completion"
+              aria-label={t("habitsCard.progressAria")}
               aria-valuenow={habitPct}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -594,12 +588,12 @@ export function DashboardClient({
           <div className="flex-1">
             {habitStats.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
-                <p className="text-sm text-muted">No habits yet.</p>
+                <p className="text-sm text-muted">{t("habitsCard.empty")}</p>
                 <Link
                   href="/habits"
                   className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
                 >
-                  Create your first habit
+                  {t("habitsCard.createFirst")}
                 </Link>
               </div>
             ) : (
@@ -650,7 +644,7 @@ export function DashboardClient({
                           }`}
                         >
                           <span aria-hidden="true">🔥</span>
-                          <span>{stats.current}d</span>
+                          <bdi>{t("streakDays", { count: stats.current })}</bdi>
                         </span>
                       </button>
                     </li>
@@ -666,25 +660,25 @@ export function DashboardClient({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FolderKanban className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">Active Projects</h2>
+              <h2 className="text-base font-semibold">{t("projectsCard.title")}</h2>
             </div>
             <Link
               href="/projects"
               className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
-              <span>All projects</span>
+              <span>{t("projectsCard.viewAll")}</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
             </Link>
           </div>
 
           {activeProjects.length === 0 ? (
             <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
-              <p className="text-sm text-muted">No active projects right now.</p>
+              <p className="text-sm text-muted">{t("projectsCard.empty")}</p>
               <Link
                 href="/projects"
                 className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
               >
-                Start a project
+                {t("projectsCard.startProject")}
               </Link>
             </div>
           ) : (
@@ -714,7 +708,7 @@ export function DashboardClient({
                               pastTarget ? "font-medium text-rose-700 dark:text-rose-400" : "text-muted"
                             }`}
                           >
-                            Target {formatShortDate(project.targetDate)}
+                            {t("projectsCard.targetDate", { date: fmt.shortDate(project.targetDate) })}
                           </span>
                         )}
                       </div>
@@ -722,7 +716,7 @@ export function DashboardClient({
                       <div className="mt-2.5 flex items-center gap-3">
                         <div
                           role="progressbar"
-                          aria-label={`${project.title} completion`}
+                          aria-label={t("projectsCard.progressAria", { title: project.title })}
                           aria-valuenow={pct}
                           aria-valuemin={0}
                           aria-valuemax={100}
@@ -734,9 +728,7 @@ export function DashboardClient({
                           />
                         </div>
                         <span className="shrink-0 text-xs font-medium text-muted">
-                          <bdi>
-                            {completed}/{total} tasks
-                          </bdi>
+                          <bdi>{t("projectTasksCount", { done: completed, count: total })}</bdi>
                         </span>
                       </div>
                     </Link>
@@ -752,29 +744,31 @@ export function DashboardClient({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Pin className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{showingPinned ? "Pinned Notes" : "Recent Notes"}</h2>
+              <h2 className="text-base font-semibold">
+                {showingPinned ? t("notesCard.pinnedTitle") : t("notesCard.recentTitle")}
+              </h2>
               {!showingPinned && displayedNotes.length > 0 && (
-                <span className="rounded-full bg-bg px-2 py-0.5 text-xs text-muted">No pins yet</span>
+                <span className="rounded-full bg-bg px-2 py-0.5 text-xs text-muted">{t("notesCard.noPinsYet")}</span>
               )}
             </div>
             <Link
               href="/notes"
               className={`${TEXT_LINK_HIT_AREA} inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg`}
             >
-              <span>All notes</span>
+              <span>{t("notesCard.viewAll")}</span>
               <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
             </Link>
           </div>
 
           {displayedNotes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
-              <p className="text-sm text-muted">No notes yet. Create one to start your knowledge base.</p>
+              <p className="text-sm text-muted">{t("notesCard.empty")}</p>
               <button
                 type="button"
                 onClick={() => openOverlay("note")}
                 className={`${TEXT_LINK_HIT_AREA} mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline`}
               >
-                + New Note
+                {t("actions.newNote")}
               </button>
             </div>
           ) : (
@@ -806,7 +800,7 @@ export function DashboardClient({
                         </div>
                       )}
                     </div>
-                    <span className="shrink-0 text-xs text-muted">{formatRelativeTime(note.updatedAt, nowMs)}</span>
+                    <span className="shrink-0 text-xs text-muted">{formatRelativeTime(note.updatedAt)}</span>
                   </Link>
                 </li>
               ))}

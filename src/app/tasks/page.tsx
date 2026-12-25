@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import { TasksWorkspace } from "@/components/tasks/tasks-workspace";
+import { getServerT } from "@/i18n/server";
 import { todayLocal } from "@/lib/date";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
 import { listTasks } from "@/services/tasks";
 
-export const metadata: Metadata = { title: "Tasks" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getServerT("shell");
+  return { title: t("nav.tasks") };
+}
 
 type TasksPageProps = {
   searchParams: Promise<{ id?: string; tag?: string; project?: string; view?: string }>;

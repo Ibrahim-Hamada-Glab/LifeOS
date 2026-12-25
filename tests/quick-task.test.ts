@@ -2,12 +2,20 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { QuickAddDialog } from "@/components/shell/quick-add-dialog";
+import en from "@/i18n/en";
+import { I18nProvider } from "@/i18n/provider";
 
 const shell = vi.hoisted(() => ({ notify: () => {}, quickTaskDueDate: "" }));
 vi.mock("@/components/shell/shell-context", () => ({ useShell: () => shell }));
 
 function dueDateInput(): string {
-  const html = renderToStaticMarkup(createElement(QuickAddDialog, { kind: "task", onClose: () => {} }));
+  const html = renderToStaticMarkup(
+    createElement(I18nProvider, {
+      language: "en",
+      resources: en,
+      children: createElement(QuickAddDialog, { kind: "task", onClose: () => {} }),
+    }),
+  );
   return html.match(/<input[^>]*name="dueDate"[^>]*>/)?.[0] ?? "";
 }
 

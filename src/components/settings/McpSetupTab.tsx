@@ -1,12 +1,16 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import type { McpConfig } from "@/app/api/backup/mcp-config/route";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
 import { apiFetch } from "@/lib/client-api";
 
 const COPIED_MS = 2000;
 
 function Snippet({ label, code }: { label: string; code: string }) {
+  const { t } = useTranslation(["settings", "common"]);
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   useEffect(() => {
@@ -21,6 +25,12 @@ function Snippet({ label, code }: { label: string; code: string }) {
       () => setStatus("failed"),
     );
 
+  const statusLabel = {
+    idle: t("common:actions.copy"),
+    copied: t("common:actions.copied"),
+    failed: t("mcp.copyFailed"),
+  }[status];
+
   return (
     <div className="mt-3 overflow-hidden rounded-lg border border-line bg-bg">
       <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-1.5">
@@ -29,11 +39,11 @@ function Snippet({ label, code }: { label: string; code: string }) {
         </span>
         <button
           type="button"
-          aria-label={`Copy ${label}`}
+          aria-label={t("mcp.copyAria", { label })}
           className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-surface"
           onClick={copy}
         >
-          <span aria-live="polite">{{ idle: "Copy", copied: "Copied", failed: "Copy failed" }[status]}</span>
+          <span aria-live="polite">{statusLabel}</span>
         </button>
       </div>
       <pre dir="ltr" className="overflow-x-auto p-3 text-xs leading-relaxed">
@@ -60,11 +70,16 @@ const Hint = ({ children }: { children: ReactNode }) => (
 
 /** For an MCP server that runs on this computer. */
 function LocalSetup() {
+  const { t } = useTranslation(["settings", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const [config, setConfig] = useState<McpConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<McpConfig>("/api/backup/mcp-config").then(setConfig, (cause: Error) => setError(cause.message));
+    apiFetch<McpConfig>("/api/backup/mcp-config").then(setConfig, (cause) =>
+      setError(errorText(tRef.current, cause, tRef.current("mcp.loadFailed"))),
+    );
   }, []);
 
   if (error) {
@@ -74,7 +89,7 @@ function LocalSetup() {
       </p>
     );
   }
-  if (!config) return <p className="px-1 text-sm text-muted">Loading…</p>;
+  if (!config) return <p className="px-1 text-sm text-muted">{t("common:labels.loading")}</p>;
 
   const { nodePath, serverPath, isBuilt, dbPath } = config;
   const server = { command: nodePath, args: [serverPath], ...(dbPath && { env: { LIFEOS_DB_PATH: dbPath } }) };
@@ -85,30 +100,27 @@ function LocalSetup() {
   return (
     <div className="divide-y divide-line px-1">
       <div className="pb-4">
-        <Hint>
-          Let AI agents on this computer read and update your LifeOS data. If a config file already lists other servers,
-          add only the lifeos entry to its mcpServers.
-        </Hint>
+        <Hint>{t("mcp.localIntro", { app: APP_NAME })}</Hint>
         {!isBuilt && (
           <div role="status">
             <p className="mt-3 text-sm font-medium">
-              <bdi>The MCP server is not built yet. Run this in the LifeOS folder first:</bdi>
+              <bdi>{t("mcp.notBuilt", { app: APP_NAME })}</bdi>
             </p>
-            <Snippet label="Terminal" code="npm run build:mcp" />
+            <Snippet label={t("mcp.terminal")} code="npm run build:mcp" />
           </div>
         )}
       </div>
       <Client title="Claude Desktop">
-        <Hint>Open Settings → Developer → Edit Config, paste this, then restart Claude Desktop.</Hint>
+        <Hint>{t("mcp.claudeDesktopLocal")}</Hint>
         <Snippet label="claude_desktop_config.json" code={json} />
       </Client>
       <Client title="Claude Code">
-        <Hint>Run the command to add LifeOS to every project, or save the file in one project’s folder.</Hint>
-        <Snippet label="Terminal" code={command} />
+        <Hint>{t("mcp.claudeCodeHint", { app: APP_NAME })}</Hint>
+        <Snippet label={t("mcp.terminal")} code={command} />
         <Snippet label=".mcp.json" code={json} />
       </Client>
       <Client title="agy (Antigravity)">
-        <Hint>Save this in .gemini/config/mcp_config.json in your home folder, then restart agy.</Hint>
+        <Hint>{t("mcp.agyLocal")}</Hint>
         <Snippet label="mcp_config.json" code={json} />
       </Client>
     </div>
@@ -120,6 +132,7 @@ const URL_PLACEHOLDER = "https://your-app.vercel.app";
 
 /** For the MCP endpoint of a deployed LifeOS. */
 function RemoteSetup({ origin }: { origin: string }) {
+  const { t } = useTranslation("settings");
   const [key, setKey] = useState("");
   const url = `${origin}/api/mcp`;
   const authorization = `Bearer ${key.trim() || KEY_PLACEHOLDER}`;
@@ -137,19 +150,17 @@ function RemoteSetup({ origin }: { origin: string }) {
   return (
     <div className="divide-y divide-line px-1">
       <div className="pb-4">
-        <Hint>
-          Let AI agents on any computer read and update your deployed LifeOS. If a config file already lists other
-          servers, add only the lifeos entry to its mcpServers.
-        </Hint>
+        <Hint>{t("mcp.remoteIntro", { app: APP_NAME })}</Hint>
         <label htmlFor="mcp-key" className="mt-3 block text-sm font-medium">
-          MCP API key
+          {t("mcp.apiKeyLabel")}
         </label>
         <p id="mcp-key-help" className="mt-1 text-xs text-muted">
-          The MCP_API_KEY you set on Vercel. It only fills in the snippets below and is not saved.
+          {t("mcp.apiKeyHelp")}
         </p>
         <input
           id="mcp-key"
           type="password"
+          dir="ltr"
           autoComplete="off"
           aria-describedby="mcp-key-help"
           placeholder={KEY_PLACEHOLDER}
@@ -157,21 +168,19 @@ function RemoteSetup({ origin }: { origin: string }) {
           onChange={(event) => setKey(event.target.value)}
           className="mt-2 h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm"
         />
-        {origin === URL_PLACEHOLDER && (
-          <Hint>Replace {URL_PLACEHOLDER} with your own address, or open this page there to have it filled in.</Hint>
-        )}
+        {origin === URL_PLACEHOLDER && <Hint>{t("mcp.replaceUrlHint", { url: URL_PLACEHOLDER })}</Hint>}
       </div>
       <Client title="Claude Desktop">
-        <Hint>Open Settings → Developer → Edit Config, paste this, then restart Claude Desktop. It needs Node.js.</Hint>
+        <Hint>{t("mcp.claudeDesktopRemote")}</Hint>
         <Snippet label="claude_desktop_config.json" code={bridge} />
       </Client>
       <Client title="Claude Code">
-        <Hint>Run the command to add LifeOS to every project, or save the file in one project’s folder.</Hint>
-        <Snippet label="Terminal" code={command} />
+        <Hint>{t("mcp.claudeCodeHint", { app: APP_NAME })}</Hint>
+        <Snippet label={t("mcp.terminal")} code={command} />
         <Snippet label=".mcp.json" code={direct} />
       </Client>
       <Client title="agy (Antigravity)">
-        <Hint>Save this in .gemini/config/mcp_config.json in your home folder, then restart agy. It needs Node.js.</Hint>
+        <Hint>{t("mcp.agyRemote")}</Hint>
         <Snippet label="mcp_config.json" code={bridge} />
       </Client>
     </div>
@@ -179,12 +188,13 @@ function RemoteSetup({ origin }: { origin: string }) {
 }
 
 const MODES = [
-  { value: "local", label: "Local" },
-  { value: "remote", label: "Remote (Vercel)" },
+  { value: "local", labelKey: "mcp.modeLocal" },
+  { value: "remote", labelKey: "mcp.modeRemote" },
 ] as const;
 
 /** Ready-to-copy MCP configuration for each supported client. isLocal: the app is opened on its own computer. */
 export function McpSetupTab({ isLocal }: { isLocal: boolean }) {
+  const { t } = useTranslation("settings");
   const [mode, setMode] = useState<(typeof MODES)[number]["value"]>(isLocal ? "local" : "remote");
   const [origin, setOrigin] = useState(URL_PLACEHOLDER);
 
@@ -195,8 +205,8 @@ export function McpSetupTab({ isLocal }: { isLocal: boolean }) {
   return (
     <>
       <fieldset className="mb-4 flex w-fit rounded-lg border border-line bg-bg p-1">
-        <legend className="sr-only">Where LifeOS runs</legend>
-        {MODES.map(({ value, label }) => (
+        <legend className="sr-only">{t("mcp.whereRuns", { app: APP_NAME })}</legend>
+        {MODES.map(({ value, labelKey }) => (
           <label
             key={value}
             className="cursor-pointer rounded-md px-3 py-1.5 text-sm text-muted has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
@@ -208,15 +218,13 @@ export function McpSetupTab({ isLocal }: { isLocal: boolean }) {
               checked={mode === value}
               onChange={() => setMode(value)}
             />
-            {label}
+            {t(labelKey)}
           </label>
         ))}
       </fieldset>
       {mode === "remote" && <RemoteSetup origin={origin} />}
       {mode === "local" && isLocal && <LocalSetup />}
-      {mode === "local" && !isLocal && (
-        <Hint>Open LifeOS on the computer where it is installed to see its local config.</Hint>
-      )}
+      {mode === "local" && !isLocal && <Hint>{t("mcp.openLocally", { app: APP_NAME })}</Hint>}
     </>
   );
 }

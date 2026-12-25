@@ -1,11 +1,14 @@
-export type ShortcutAction = "palette" | "sidebar" | "note" | "task" | "help";
+import type shellEn from "@/i18n/en/shell";
 
-export const SHORTCUTS: { action: ShortcutAction; keys: string[]; label: string }[] = [
-  { action: "palette", keys: ["Ctrl/Cmd", "K"], label: "Open the command palette" },
-  { action: "sidebar", keys: ["Ctrl/Cmd", "\\"], label: "Show or hide the sidebar" },
-  { action: "note", keys: ["Alt", "N"], label: "New note" },
-  { action: "task", keys: ["Alt", "T"], label: "Quick task" },
-  { action: "help", keys: ["?"], label: "Show keyboard shortcuts" },
+export type ShortcutAction = "palette" | "sidebar" | "note" | "task" | "help";
+export type ShortcutLabelKey = `shortcuts.${keyof typeof shellEn.shortcuts}`;
+
+export const SHORTCUTS: { action: ShortcutAction; keys: string[]; labelKey: ShortcutLabelKey }[] = [
+  { action: "palette", keys: ["Ctrl/Cmd", "K"], labelKey: "shortcuts.palette" },
+  { action: "sidebar", keys: ["Ctrl/Cmd", "\\"], labelKey: "shortcuts.sidebar" },
+  { action: "note", keys: ["Alt", "N"], labelKey: "shortcuts.note" },
+  { action: "task", keys: ["Alt", "T"], labelKey: "shortcuts.task" },
+  { action: "help", keys: ["?"], labelKey: "shortcuts.help" },
 ];
 
 const LATIN_LETTER = /^[a-z]$/i;

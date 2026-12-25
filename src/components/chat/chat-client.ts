@@ -9,7 +9,7 @@ import {
   type PublicAiSettings,
   type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
-import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
+import { ApiError, apiErrorFromBody, apiFetch, fetchAll } from "@/lib/client-api";
 import { markRouterCacheStale } from "@/lib/router-cache";
 
 export type NoteOption = {
@@ -177,7 +177,7 @@ export type RefreshSessionListResult = {
   nextState: SessionListState;
   /** Set only when the active chat was confirmed deleted (404) and is still selected. */
   fallbackActiveId?: string | null;
-  error: string;
+  error: unknown;
 };
 
 /** Coordinates monotonic request sequence numbers and re-running an interrupted refresh. */
@@ -256,7 +256,7 @@ export async function refreshSessionList(params: {
 
   const targetActiveId = params.getLatestActiveSessionId();
   if (!targetActiveId || loaded.some((s) => s.id === targetActiveId)) {
-    return { nextState: baseState, error: "" };
+    return { nextState: baseState, error: null };
   }
 
   try {
@@ -266,25 +266,24 @@ export async function refreshSessionList(params: {
       latestActiveId === targetActiveId
         ? toListState(loaded, totalCount, activeDetail)
         : preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState());
-    return { nextState, error: "" };
+    return { nextState, error: null };
   } catch (detailError) {
-    const msg = detailError instanceof Error ? detailError.message : "";
     const latestActiveId = params.getLatestActiveSessionId();
     const stillActive = latestActiveId === targetActiveId;
-    if (/not found/i.test(msg)) {
+    if (detailError instanceof ApiError && detailError.status === 404) {
       return {
         nextState: stillActive
           ? baseState
           : preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
         fallbackActiveId: stillActive ? (loaded[0]?.id ?? null) : undefined,
-        error: "",
+        error: null,
       };
     }
 
     // Transient/500 failure: preserve whichever active session is currently selected and surface the error.
     return {
       nextState: preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
-      error: msg || "Could not verify active chat.",
+      error: detailError,
     };
   }
 }
@@ -478,11 +477,11 @@ export async function streamChatMessage(params: {
 
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new ApiError(failure?.error ?? `Chat request failed (${response.status})`, response.status);
+    throw apiErrorFromBody(failure, `Chat request failed (${response.status})`, response.status);
   }
 
   if (!response.body) {
-    throw new Error("The server returned an empty stream.");
+    throw new Error("Empty chat stream");
   }
 
   for await (const frame of iterateSseFrames(response.body)) {

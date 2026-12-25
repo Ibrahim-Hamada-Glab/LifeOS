@@ -6,9 +6,22 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
+    readonly params?: Record<string, string | number>,
   ) {
     super(message);
   }
+}
+
+export function apiErrorFromBody(failure: unknown, fallbackMessage: string, status: number): ApiError {
+  const body = failure && typeof failure === "object" ? (failure as Record<string, unknown>) : null;
+  const message = typeof body?.error === "string" ? body.error : fallbackMessage;
+  const code = typeof body?.code === "string" ? body.code : undefined;
+  const params =
+    body?.params && typeof body.params === "object" && !Array.isArray(body.params)
+      ? (body.params as Record<string, string | number>)
+      : undefined;
+  return new ApiError(message, status, code, params);
 }
 
 export type ApiFetchInit = {
@@ -41,7 +54,7 @@ export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T>
   );
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new ApiError(failure?.error ?? `Request failed (${response.status})`, response.status);
+    throw apiErrorFromBody(failure, `Request failed (${response.status})`, response.status);
   }
   if (isMutation) {
     markRouterCacheStale(originPath, { forceImmediate: init?.forceRefresh });

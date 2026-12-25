@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SESSION_LIST_LIMIT,
   MAX_SESSION_TITLE,
@@ -35,6 +36,8 @@ import {
 import { ChatThreadView } from "@/components/chat/chat-thread-view";
 import { Modal } from "@/components/modal";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
+import { errorText } from "@/i18n/error-text";
+import { useFormat } from "@/i18n/use-format";
 
 type ChatWorkspaceProps = {
   initialSessions: ChatSessionDTO[];
@@ -45,19 +48,6 @@ type ChatWorkspaceProps = {
   initialContext?: ChatContext;
 };
 
-function formatThreadTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  return sameDay
-    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString([], { month: "short", day: "numeric" });
-}
-
 export function ChatWorkspace({
   initialSessions,
   initialTotalCount,
@@ -66,6 +56,10 @@ export function ChatWorkspace({
   initialSessionId,
   initialContext,
 }: ChatWorkspaceProps) {
+  const { t } = useTranslation(["chat", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const fmt = useFormat();
   const searchId = useId();
   const [listState, setListState] = useState<SessionListState>({
     sessions: initialSessions,
@@ -95,6 +89,24 @@ export function ChatWorkspace({
   const listCoordinatorRef = useRef(createRefreshCoordinator());
 
   const { sessions, totalCount: totalSessionsCount, loadedOffset } = listState;
+
+  const displayTitle = useCallback(
+    (title: string) => (title === "New chat" ? t("newChat") : title),
+    [t],
+  );
+
+  function formatThreadTime(iso: string): string {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const now = new Date();
+    const sameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    return sameDay
+      ? fmt.date(date, { hour: "2-digit", minute: "2-digit" })
+      : fmt.date(date, { month: "short", day: "numeric" });
+  }
 
   // Keep local state in sync when router.refresh() delivers fresh server props.
   useEffect(() => {
@@ -139,10 +151,12 @@ export function ChatWorkspace({
       if (result.fallbackActiveId !== undefined) {
         setActiveSessionId(result.fallbackActiveId);
       }
-      setSidebarError(result.error);
+      setSidebarError(
+        result.error ? errorText(tRef.current, result.error, tRef.current("sidebar.errors.verifyActive")) : "",
+      );
     } catch (cause) {
       if (!coordinator.finishRefresh(token)) return;
-      setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+      setSidebarError(errorText(tRef.current, cause, tRef.current("sidebar.errors.refreshSaved")));
     } finally {
       if (coordinator.isCurrent(token)) {
         setRefreshingSessions(false);
@@ -170,8 +184,10 @@ export function ChatWorkspace({
   const filteredSessions = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     if (!q) return sessions;
-    return sessions.filter((s) => s.title.toLowerCase().includes(q));
-  }, [sessions, filterText]);
+    return sessions.filter(
+      (s) => s.title.toLowerCase().includes(q) || displayTitle(s.title).toLowerCase().includes(q),
+    );
+  }, [sessions, filterText, displayTitle]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -204,7 +220,7 @@ export function ChatWorkspace({
       setListState((prev) => applySessionPage(prev, nextPage, totalCount));
     } catch (cause) {
       if (!coordinator.isCurrent(token)) return;
-      setSidebarError(cause instanceof Error ? cause.message : "Could not load older chats.");
+      setSidebarError(errorText(t, cause, t("sidebar.errors.loadOlder")));
     } finally {
       if (coordinator.isCurrent(token)) {
         setLoadingMoreSessions(false);
@@ -219,7 +235,7 @@ export function ChatWorkspace({
 
   function startRename(session: ChatSessionDTO) {
     setEditingId(session.id);
-    setEditingTitle(session.title);
+    setEditingTitle(displayTitle(session.title));
     setDeletingId(null);
     setSidebarError("");
   }
@@ -241,7 +257,7 @@ export function ChatWorkspace({
       setEditingId(null);
       setSidebarError("");
     } catch (cause) {
-      setSidebarError(cause instanceof Error ? cause.message : "Could not rename chat.");
+      setSidebarError(errorText(t, cause, t("sidebar.errors.rename")));
     }
   }
 
@@ -257,7 +273,7 @@ export function ChatWorkspace({
       setSidebarError("");
       invalidateListRequests();
     } catch (cause) {
-      setSidebarError(cause instanceof Error ? cause.message : "Could not delete chat.");
+      setSidebarError(errorText(t, cause, t("sidebar.errors.delete")));
     } finally {
       setPendingDeleteId(null);
     }
@@ -272,12 +288,12 @@ export function ChatWorkspace({
           className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
         >
           <MessageSquarePlus className="size-4" aria-hidden="true" />
-          <span>New chat</span>
+          <span>{t("newChat")}</span>
         </button>
         {mobileThreadsOpen && (
           <button
             type="button"
-            aria-label="Close threads sidebar"
+            aria-label={t("sidebar.closeThreadsAria")}
             onClick={() => setMobileThreadsOpen(false)}
             className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
           >
@@ -289,7 +305,7 @@ export function ChatWorkspace({
       {sessions.length >= 4 && (
         <search className="shrink-0 border-b border-line p-2.5">
           <label htmlFor={searchId} className="sr-only">
-            Filter saved chats
+            {t("sidebar.filterLabel")}
           </label>
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute start-2.5 size-3.5 text-muted" aria-hidden="true" />
@@ -298,7 +314,7 @@ export function ChatWorkspace({
               type="search"
               value={filterText}
               onChange={(event) => setFilterText(event.target.value)}
-              placeholder="Filter chats…"
+              placeholder={t("sidebar.filterPlaceholder")}
               dir="auto"
               className="h-8 w-full rounded-lg border border-line bg-bg ps-8 pe-2.5 text-xs text-fg placeholder:text-muted focus:border-accent"
             />
@@ -312,16 +328,15 @@ export function ChatWorkspace({
         </p>
       )}
 
-      <nav aria-label="Saved chat threads" className="flex-1 overflow-y-auto p-2">
+      <nav aria-label={t("sidebar.navAria")} className="flex-1 overflow-y-auto p-2">
         {filteredSessions.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-muted">
-            {sessions.length === 0
-              ? "No saved threads yet. Start a conversation and it will be saved here."
-              : "No chats match your filter."}
+            {sessions.length === 0 ? t("sidebar.emptyNone") : t("sidebar.emptyFiltered")}
           </div>
         ) : (
           <ul className="space-y-1">
             {filteredSessions.map((session) => {
+              const title = displayTitle(session.title);
               const selected = session.id === activeSessionId;
               const isEditing = editingId === session.id;
               const isDeleting = deletingId === session.id;
@@ -331,7 +346,7 @@ export function ChatWorkspace({
                   <li key={session.id}>
                     <form onSubmit={submitRename} className="flex items-center gap-1 rounded-lg border border-accent bg-bg p-1">
                       <label htmlFor={`rename-${session.id}`} className="sr-only">
-                        Rename chat thread
+                        {t("sidebar.renameLabel")}
                       </label>
                       <input
                         id={`rename-${session.id}`}
@@ -351,14 +366,14 @@ export function ChatWorkspace({
                       />
                       <button
                         type="submit"
-                        aria-label="Save chat title"
+                        aria-label={t("sidebar.saveTitleAria")}
                         className="grid size-7 place-items-center rounded text-emerald-500 hover:bg-emerald-500/15"
                       >
                         <Check className="size-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
-                        aria-label="Cancel rename"
+                        aria-label={t("sidebar.cancelRenameAria")}
                         onClick={() => setEditingId(null)}
                         className="grid size-7 place-items-center rounded text-muted hover:bg-indigo-500/10 hover:text-fg"
                       >
@@ -390,7 +405,7 @@ export function ChatWorkspace({
                     <MessageSquare className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium" dir="auto">
-                        {session.title}
+                        {title}
                       </span>
                       <span className="block text-[11px] opacity-70">{formatThreadTime(session.updatedAt)}</span>
                     </span>
@@ -404,12 +419,12 @@ export function ChatWorkspace({
                         onClick={() => void confirmDelete(session.id)}
                         className="rounded bg-red-500 px-1.5 py-1 text-[11px] font-medium text-white hover:bg-red-600 disabled:opacity-60"
                       >
-                        {pendingDeleteId === session.id ? "…" : "Delete"}
+                        {pendingDeleteId === session.id ? "…" : t("common:actions.delete")}
                       </button>
                       <button
                         type="button"
                         disabled={pendingDeleteId !== null}
-                        aria-label="Cancel delete"
+                        aria-label={t("sidebar.cancelDeleteAria")}
                         onClick={() => setDeletingId(null)}
                         className="grid size-6 place-items-center rounded text-muted hover:text-fg disabled:opacity-60"
                       >
@@ -420,8 +435,8 @@ export function ChatWorkspace({
                     <div className="flex shrink-0 items-center gap-0.5 pe-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                       <button
                         type="button"
-                        aria-label={`Rename ${session.title}`}
-                        title="Rename"
+                        aria-label={t("sidebar.renameAria", { title })}
+                        title={t("sidebar.renameTitle")}
                         onClick={() => startRename(session)}
                         className="grid size-7 place-items-center rounded text-muted hover:bg-bg/70 hover:text-fg"
                       >
@@ -430,8 +445,8 @@ export function ChatWorkspace({
                       <button
                         type="button"
                         disabled={pendingDeleteId !== null}
-                        aria-label={`Delete ${session.title}`}
-                        title="Delete"
+                        aria-label={t("sidebar.deleteAria", { title })}
+                        title={t("common:actions.delete")}
                         onClick={() => {
                           setDeletingId(session.id);
                           setEditingId(null);
@@ -456,10 +471,10 @@ export function ChatWorkspace({
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs font-medium text-muted hover:border-accent hover:text-fg disabled:opacity-60"
             >
               {loadingMoreSessions
-                ? "Loading older chats…"
+                ? t("sidebar.loadingOlder")
                 : refreshingSessions
-                  ? "Refreshing chats…"
-                  : `Load older chats (${totalSessionsCount - loadedOffset} more)`}
+                  ? t("sidebar.refreshing")
+                  : t("sidebar.loadOlderMore", { count: totalSessionsCount - loadedOffset })}
             </button>
           </div>
         )}
@@ -469,13 +484,13 @@ export function ChatWorkspace({
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-5.5rem)] min-h-[28rem] max-w-6xl overflow-hidden rounded-xl border border-line bg-bg shadow-xs sm:h-[calc(100dvh-7.5rem)]">
-      <aside aria-label="Chat history" className="hidden w-64 shrink-0 border-e border-line lg:block">
+      <aside aria-label={t("sidebar.historyAria")} className="hidden w-64 shrink-0 border-e border-line lg:block">
         {sidebarContent}
       </aside>
 
       {mobileThreadsOpen && (
         <Modal
-          label="Chat threads"
+          label={t("sidebar.threadsModalLabel")}
           onClose={() => setMobileThreadsOpen(false)}
           className="drawer me-auto h-dvh max-h-none w-72 max-w-[85vw] border-e border-line bg-surface"
         >
@@ -488,14 +503,14 @@ export function ChatWorkspace({
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              aria-label="Open chat threads"
+              aria-label={t("sidebar.openThreadsAria")}
               onClick={() => setMobileThreadsOpen(true)}
               className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
             >
               <PanelLeft className="size-5 rtl:-scale-x-100" aria-hidden="true" />
             </button>
             <h1 className="truncate text-sm font-semibold text-fg" dir="auto">
-              {activeSession ? activeSession.title : "New conversation"}
+              {activeSession ? displayTitle(activeSession.title) : t("newConversation")}
             </h1>
           </div>
 
@@ -504,10 +519,10 @@ export function ChatWorkspace({
               type="button"
               onClick={() => setSlideOverOpen(true)}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
-              title="Open slide-over panel (Ctrl/Cmd + J)"
+              title={t("sidebar.slideOverTitle")}
             >
               <PanelRightOpen className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Slide-over</span>
+              <span className="hidden sm:inline">{t("sidebar.slideOver")}</span>
               <kbd className="hidden font-sans text-[11px] opacity-75 md:inline">Ctrl J</kbd>
             </button>
 
@@ -517,7 +532,7 @@ export function ChatWorkspace({
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
             >
               <Settings className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">AI Settings</span>
+              <span className="hidden sm:inline">{t("sidebar.aiSettings")}</span>
             </button>
           </div>
         </header>
@@ -532,14 +547,14 @@ export function ChatWorkspace({
 
       {settingsOpen && (
         <Modal
-          label="AI Assistant Settings"
+          label={t("sidebar.aiSettingsModalLabel")}
           onClose={() => setSettingsOpen(false)}
           className="mx-auto mt-[6vh] max-h-[88dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-2xl"
         >
           <div className="mb-3 flex items-center justify-end">
             <button
               type="button"
-              aria-label="Close AI settings"
+              aria-label={t("sidebar.closeAiSettingsAria")}
               onClick={() => setSettingsOpen(false)}
               className="grid size-8 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
             >

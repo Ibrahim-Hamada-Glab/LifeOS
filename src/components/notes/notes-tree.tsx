@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 export type NoteSummary = {
   id: string;
@@ -63,6 +64,7 @@ export function NotesTree({
   onSelect: (id: string) => void;
   onCreatePage: (parentId: string | null) => void;
 }) {
+  const { t } = useTranslation("notes");
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
@@ -74,7 +76,7 @@ export function NotesTree({
       if (!query) return true;
       return (
         p.title.toLowerCase().includes(query) ||
-        p.tags.some((t) => t.toLowerCase().includes(query))
+        p.tags.some((tag) => tag.toLowerCase().includes(query))
       );
     });
   }, [pages, activeTag, query]);
@@ -111,7 +113,7 @@ export function NotesTree({
             <button
               type="button"
               onClick={() => toggleExpand(page.id)}
-              aria-label={isExpanded ? `Collapse ${page.title}` : `Expand ${page.title}`}
+              aria-label={isExpanded ? t("tree.collapseAria", { title: page.title }) : t("tree.expandAria", { title: page.title })}
               className="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-surface hover:text-fg"
             >
               {isExpanded ? (
@@ -157,8 +159,8 @@ export function NotesTree({
               event.stopPropagation();
               onCreatePage(page.id);
             }}
-            aria-label={`Add subpage inside ${page.title}`}
-            title="Add subpage"
+            aria-label={t("tree.addSubpageAria", { title: page.title })}
+            title={t("tree.addSubpageTitle")}
             className="grid size-6 shrink-0 place-items-center rounded text-muted opacity-0 transition-opacity hover:bg-surface hover:text-accent-fg group-focus-within:opacity-100 group-hover:opacity-100"
           >
             <Plus className="size-3.5" aria-hidden="true" />
@@ -177,21 +179,21 @@ export function NotesTree({
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-line p-3">
-        <h2 className="text-sm font-semibold">Pages</h2>
+        <h2 className="text-sm font-semibold">{t("tree.pagesHeading")}</h2>
         <button
           type="button"
           onClick={() => onCreatePage(null)}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
         >
           <FilePlus className="size-3.5" aria-hidden="true" />
-          <span>New page</span>
+          <span>{t("tree.newPage")}</span>
         </button>
       </div>
 
       <div className="space-y-2 border-b border-line p-3">
         <search>
           <label className="relative block">
-            <span className="sr-only">Filter notes</span>
+            <span className="sr-only">{t("tree.filterAria")}</span>
             <Search
               className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
               aria-hidden="true"
@@ -201,7 +203,7 @@ export function NotesTree({
               dir="auto"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              placeholder="Filter pages..."
+              placeholder={t("tree.filterPlaceholder")}
               className="h-8 w-full rounded-lg border border-line bg-bg ps-8 pe-2.5 text-xs outline-none placeholder:text-muted focus:border-accent"
             />
           </label>
@@ -210,12 +212,12 @@ export function NotesTree({
         {activeTag && (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs text-accent-fg">
             <span className="truncate" dir="auto">
-              Tag: #{activeTag}
+              {t("tree.tagFilter", { tag: activeTag })}
             </span>
             <button
               type="button"
               onClick={onClearTag}
-              aria-label={`Clear tag filter ${activeTag}`}
+              aria-label={t("tree.clearTagAria", { tag: activeTag })}
               className="rounded p-0.5 hover:bg-indigo-500/20"
             >
               <X className="size-3" aria-hidden="true" />
@@ -227,7 +229,9 @@ export function NotesTree({
       <div className="flex-1 space-y-4 overflow-y-auto p-2">
         {favorites.length > 0 && !query && (
           <div>
-            <p className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted uppercase">Pinned</p>
+            <p className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted uppercase">
+              {t("tree.pinnedHeading")}
+            </p>
             <ul className="space-y-0.5">
               {favorites.map((page) => (
                 <li key={`fav-${page.id}`}>
@@ -255,14 +259,14 @@ export function NotesTree({
 
         <div>
           <p className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted uppercase">
-            All pages ({visiblePages.length})
+            {t("tree.allPagesCount", { count: visiblePages.length })}
           </p>
           {tree.length === 0 ? (
             <p className="px-2 py-4 text-xs text-muted">
-              {pages.length === 0 ? "No notes yet. Click New page to start." : "No pages match your filter."}
+              {pages.length === 0 ? t("tree.emptyNone") : t("tree.emptyFiltered")}
             </p>
           ) : (
-            <ul role="tree" aria-label="Notes hierarchy" className="space-y-0.5">
+            <ul role="tree" aria-label={t("tree.hierarchyAria")} className="space-y-0.5">
               {tree.map((node) => renderNode(node, 0))}
             </ul>
           )}

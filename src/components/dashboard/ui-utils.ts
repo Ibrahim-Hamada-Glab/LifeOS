@@ -1,4 +1,6 @@
-import { apiFetch } from "@/lib/client-api";
+import { formatShortIsoDate } from "@/i18n/format";
+import { DEFAULT_LANGUAGE, type Language } from "@/i18n/languages";
+import { apiErrorFromBody, apiFetch } from "@/lib/client-api";
 import { markRouterCacheStale } from "@/lib/router-cache";
 
 export const DEFAULT_ACCENT = "#6366F1";
@@ -14,15 +16,16 @@ export const ACCENT_SWATCHES = [
   "#14B8A6",
 ] as const;
 
-export function greetingForHour(hour: number): string {
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
+export type GreetingPeriod = "morning" | "afternoon" | "evening";
+
+export function greetingForHour(hour: number): GreetingPeriod {
+  if (hour < 12) return "morning";
+  if (hour < 18) return "afternoon";
+  return "evening";
 }
 
-export function formatShortDate(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(y, m - 1, d));
+export function formatShortDate(isoDate: string, language: Language = DEFAULT_LANGUAGE): string {
+  return formatShortIsoDate(language, isoDate);
 }
 
 export type TagOption = {
@@ -56,7 +59,7 @@ export async function apiRequest<T>(
   });
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Request failed (${response.status})`);
+    throw apiErrorFromBody(failure, `Request failed (${response.status})`, response.status);
   }
   markRouterCacheStale(originPath, { forceImmediate: init.forceRefresh });
   return response.json();
@@ -76,7 +79,7 @@ export async function registerTag(name: string): Promise<TagOption | null> {
   if (response.status === 409) return null;
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Could not register tag (${response.status})`);
+    throw apiErrorFromBody(failure, `Could not register tag (${response.status})`, response.status);
   }
   markRouterCacheStale(originPath);
   return response.json();

@@ -56,6 +56,7 @@ import {
 import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
 import { chatMessages } from "@/db/schema";
+import { ApiError } from "@/lib/client-api";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@/lib/limits";
 import { onImmediateRouterRefresh } from "@/lib/router-cache";
 import { listHabitLogs } from "@/services/habits";
@@ -226,7 +227,7 @@ describe("URL, link safety, and pure helpers", () => {
       loadPage: async () => page0,
       loadSessionDetail: async () => ({ session: older }),
     });
-    expect(repinned.error).toBe("");
+    expect(repinned.error).toBeNull();
     expect(repinned.fallbackActiveId).toBeUndefined();
     expect(repinned.nextState).toMatchObject({ loadedOffset: 2, pinnedSessionId: "s-old" });
     expect(repinned.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old"]);
@@ -237,10 +238,10 @@ describe("URL, link safety, and pure helpers", () => {
       getLatestActiveSessionId: () => "s-old",
       loadPage: async () => page0,
       loadSessionDetail: async () => {
-        throw new Error("Chat session not found");
+        throw new ApiError("Chat session not found", 404, "notFound");
       },
     });
-    expect(deletedFallback.error).toBe("");
+    expect(deletedFallback.error).toBeNull();
     expect(deletedFallback.fallbackActiveId).toBe("s-1");
     expect(deletedFallback.nextState.pinnedSessionId).toBeNull();
 
@@ -259,23 +260,24 @@ describe("URL, link safety, and pure helpers", () => {
       loadPage: async () => page0,
       loadSessionDetail: async () => {
         currentActive = "s-old-2";
-        throw new Error("Chat session not found");
+        throw new ApiError("Chat session not found", 404, "notFound");
       },
     });
     expect(switchedDuringAwait.fallbackActiveId).toBeUndefined();
     expect(switchedDuringAwait.nextState.pinnedSessionId).toBe("s-old-2");
     expect(switchedDuringAwait.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
 
-    // 4. Non-404 error (500/network) preserves active chat in sidebar and returns the error message
+    // 4. Non-404 error (500/network) preserves active chat in sidebar and returns the cause
+    const err500 = new ApiError("Request failed (500)", 500);
     const serverErr = await refreshSessionList({
       getLatestState: () => prevState,
       getLatestActiveSessionId: () => "s-old",
       loadPage: async () => page0,
       loadSessionDetail: async () => {
-        throw new Error("Request failed (500)");
+        throw err500;
       },
     });
-    expect(serverErr.error).toBe("Request failed (500)");
+    expect(serverErr.error).toBe(err500);
     expect(serverErr.fallbackActiveId).toBeUndefined();
     expect(serverErr.nextState.pinnedSessionId).toBe("s-old");
     expect(serverErr.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old"]);
@@ -291,23 +293,24 @@ describe("URL, link safety, and pure helpers", () => {
         return { session: older };
       },
     });
-    expect(switchedOnSuccess.error).toBe("");
+    expect(switchedOnSuccess.error).toBeNull();
     expect(switchedOnSuccess.fallbackActiveId).toBeUndefined();
     expect(switchedOnSuccess.nextState.pinnedSessionId).toBe("s-old-2");
     expect(switchedOnSuccess.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
 
     // 6. Switching to another older chat when detail request fails with 500 preserves the newly active chat + error
     let activeOn500: string | null = "s-old";
+    const switchedErr500 = new ApiError("Request failed (500)", 500);
     const switchedOn500 = await refreshSessionList({
       getLatestState: () => prevWithTwoOlder,
       getLatestActiveSessionId: () => activeOn500,
       loadPage: async () => page0,
       loadSessionDetail: async () => {
         activeOn500 = "s-old-2";
-        throw new Error("Request failed (500)");
+        throw switchedErr500;
       },
     });
-    expect(switchedOn500.error).toBe("Request failed (500)");
+    expect(switchedOn500.error).toBe(switchedErr500);
     expect(switchedOn500.fallbackActiveId).toBeUndefined();
     expect(switchedOn500.nextState.pinnedSessionId).toBe("s-old-2");
     expect(switchedOn500.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
@@ -449,7 +452,7 @@ describe("AI settings and env key host scoping", () => {
       expect((await getAiSettings()).apiKey).toBe("sk-ant-saved-123456");
 
       // Phase 1 app settings stay untouched
-      expect(await getSettings()).toEqual({ theme: "dark", direction: "ltr", sidebarCollapsed: false });
+      expect(await getSettings()).toEqual({ theme: "dark", language: "en", sidebarCollapsed: false });
     } finally {
       if (prevOpenAiEnv === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = prevOpenAiEnv;

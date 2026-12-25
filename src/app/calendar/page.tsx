@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import { CalendarWorkspace, type CalendarJournalSummary } from "@/components/calendar/calendar-workspace";
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
+import { getServerT } from "@/i18n/server";
 import { addDays, toLocalDate, todayLocal } from "@/lib/date";
 import { listJournalEntries } from "@/services/journal";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
-export const metadata: Metadata = { title: "Calendar" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getServerT("shell");
+  return { title: t("nav.calendar") };
+}
 
 function initialMonthWindow(todayIso: string): { from: string; to: string } {
   const [y, m] = todayIso.split("-").map(Number);

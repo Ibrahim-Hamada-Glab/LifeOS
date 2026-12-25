@@ -79,7 +79,7 @@ async function isInSubtree(pageId: string, candidateId: string): Promise<boolean
 
 export async function updatePage(id: string, patch: z.infer<typeof updatePageSchema>) {
   if (patch.parentId && (await isInSubtree(id, patch.parentId))) {
-    throw new InvalidInputError("A page cannot be moved inside itself or one of its subpages");
+    throw new InvalidInputError("A page cannot be moved inside itself or one of its subpages", "pageCycle");
   }
   const scope = await getScope();
   await assertLinked(scope, projects, patch.projectId);

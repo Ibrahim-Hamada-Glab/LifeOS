@@ -15,14 +15,14 @@ function isFromAnotherSite(request: Request): boolean {
 
 export const POST = handle(async (request) => {
   if (isFromAnotherSite(request)) {
-    return Response.json({ error: "Uploads from other websites are not allowed" }, { status: 403 });
+    return Response.json({ error: "Uploads from other websites are not allowed", code: "crossSiteUpload" }, { status: 403 });
   }
   if (!request.headers.get("content-type")?.startsWith("multipart/form-data")) {
     throw new InvalidInputError("Send the image as multipart/form-data");
   }
   // Checked before the body is read into memory.
   if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES + FORM_OVERHEAD_BYTES) {
-    throw new InvalidInputError(MAX_IMAGE_MESSAGE);
+    throw new InvalidInputError(MAX_IMAGE_MESSAGE, "imageTooLarge");
   }
   const file = (await request.formData()).get("file");
   if (!(file instanceof Blob)) throw new InvalidInputError("Add the image in a field named file");

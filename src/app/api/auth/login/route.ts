@@ -13,7 +13,7 @@ export const POST = handle(async (request) => {
   const { password } = await readBody(request, loginSchema);
   if (!isCorrectPassword(password)) {
     await wait(WRONG_PASSWORD_DELAY_MS);
-    return Response.json({ error: "Wrong password" }, { status: 401 });
+    return Response.json({ error: "Wrong password", code: "wrongPassword" }, { status: 401 });
   }
   return Response.json({ ok: true }, { headers: { "Set-Cookie": sessionCookie(createSession(), SESSION_SECONDS) } });
 });

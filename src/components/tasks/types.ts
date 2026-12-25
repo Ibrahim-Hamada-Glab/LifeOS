@@ -27,34 +27,36 @@ export type TaskTagOption = {
   color: string;
 };
 
-export const KANBAN_COLUMNS: { id: TaskStatus; label: string; dotClass: string }[] = [
-  { id: "todo", label: "To Do", dotClass: "bg-slate-400" },
-  { id: "in_progress", label: "Doing", dotClass: "bg-indigo-500" },
-  { id: "done", label: "Done", dotClass: "bg-emerald-500" },
+export type StatusLabelKey = `status.${TaskStatus}`;
+export type PriorityLabelKey = `priority.${TaskPriority}`;
+
+export const KANBAN_COLUMNS: { id: TaskStatus; labelKey: StatusLabelKey; dotClass: string }[] = [
+  { id: "todo", labelKey: "status.todo", dotClass: "bg-slate-400" },
+  { id: "in_progress", labelKey: "status.in_progress", dotClass: "bg-indigo-500" },
+  { id: "done", labelKey: "status.done", dotClass: "bg-emerald-500" },
 ];
 
-export const STATUS_LABELS: Record<TaskStatus, string> = {
-  todo: "To Do",
-  in_progress: "Doing",
-  done: "Done",
+export const STATUS_LABEL_KEYS: Record<TaskStatus, StatusLabelKey> = {
+  todo: "status.todo",
+  in_progress: "status.in_progress",
+  done: "status.done",
 };
 
-export const PRIORITY_META: Record<TaskPriority, { label: string; badgeClass: string; dotClass: string }> = {
-  high: {
-    label: "High",
-    badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
-    dotClass: "bg-rose-500",
-  },
-  medium: {
-    label: "Medium",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-    dotClass: "bg-amber-500",
-  },
-  low: {
-    label: "Low",
-    badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-    dotClass: "bg-sky-500",
-  },
-};
-
-export { formatShortDate as formatShortDueDate } from "@/components/dashboard/ui-utils";
+export const PRIORITY_META: Record<TaskPriority, { labelKey: PriorityLabelKey; badgeClass: string; dotClass: string }> =
+  {
+    high: {
+      labelKey: "priority.high",
+      badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300",
+      dotClass: "bg-rose-500",
+    },
+    medium: {
+      labelKey: "priority.medium",
+      badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+      dotClass: "bg-amber-500",
+    },
+    low: {
+      labelKey: "priority.low",
+      badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+      dotClass: "bg-sky-500",
+    },
+  };
