@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
+import { extractJournalPreview, type JournalEntryItem, type JournalSummaryItem } from "@/components/habits/daily-journal";
 import { HabitsWorkspace } from "@/components/habits/habits-workspace";
 import { todayLocal } from "@/lib/date";
+import { NotFoundError } from "@/services/errors";
 import { listHabitLogs, listHabits } from "@/services/habits";
-import { listJournalEntries } from "@/services/journal";
+import { getJournalEntry, listJournalEntries } from "@/services/journal";
 
 export const metadata: Metadata = { title: "Habits & Journal" };
+
+const RECENT_JOURNAL_LIMIT = 30;
 
 type HabitsPageProps = {
   searchParams: Promise<{ tab?: string; date?: string }>;
@@ -18,7 +22,24 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
 
   const habits = listHabits();
   const logs = listHabitLogs();
-  const journals = listJournalEntries();
+
+  // Load only the active date's full journal entry + compact previews for the recent sidebar
+  let initialActiveJournal: JournalEntryItem | null = null;
+  try {
+    initialActiveJournal = getJournalEntry(initialDate);
+  } catch (error) {
+    if (!(error instanceof NotFoundError)) throw error;
+  }
+
+  const initialRecentJournals: JournalSummaryItem[] = listJournalEntries()
+    .slice(0, RECENT_JOURNAL_LIMIT)
+    .map((entry) => ({
+      id: entry.id,
+      date: entry.date,
+      mood: entry.mood,
+      preview: extractJournalPreview(entry.content),
+      updatedAt: entry.updatedAt,
+    }));
 
   return (
     <HabitsWorkspace
@@ -27,7 +48,8 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
       initialJournalDate={initialDate}
       initialHabits={habits}
       initialLogs={logs}
-      initialJournals={journals}
+      initialActiveJournal={initialActiveJournal}
+      initialRecentJournals={initialRecentJournals}
     />
   );
 }

@@ -85,12 +85,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const { settings, saveSettings, openOverlay, toggleChat } = useShell();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [resultsQuery, setResultsQuery] = useState("");
   const [tags, setTags] = useState<TagRecord[]>([]);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(0);
 
   const text = query.trim();
-  const normalizedQuery = text.replace(/^#/, "").toLowerCase();
+  const searchTerm = text.replace(/^#/, "");
+  const normalizedQuery = searchTerm.toLowerCase();
   const isTagPrefix = text.startsWith("#");
 
   // Load tags once when Command Palette mounts
@@ -111,9 +113,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   // Debounced global full-text search across notes, tasks, projects, habits, journal
   useEffect(() => {
     let stale = false;
-    const searchTerm = text.replace(/^#/, "");
     if (!searchTerm) {
       setResults([]);
+      setResultsQuery("");
       setFailed(false);
       return;
     }
@@ -125,6 +127,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         );
         if (stale) return;
         setResults(found);
+        setResultsQuery(searchTerm);
         setFailed(false);
       } catch {
         if (!stale) setFailed(true);
@@ -135,7 +138,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       stale = true;
       clearTimeout(timer);
     };
-  }, [text]);
+  }, [searchTerm]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const goTo = (href: string) => () => {
@@ -248,7 +251,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         return entries;
       });
 
-    const matchedResults: PaletteItem[] = results.map((result) => {
+    // Only surface search results once they match the current query so Enter never runs stale results
+    const freshResults = resultsQuery === searchTerm ? results : [];
+    const matchedResults: PaletteItem[] = freshResults.map((result) => {
       const meta = RESULT_META[result.type];
       return {
         id: `${result.type}-${result.id}`,
@@ -274,7 +279,21 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     }
 
     return [...matchedResults, ...matchedTags, ...matchedActions];
-  }, [text, normalizedQuery, isTagPrefix, results, tags, settings, router, onClose, saveSettings, openOverlay, toggleChat]);
+  }, [
+    text,
+    searchTerm,
+    resultsQuery,
+    normalizedQuery,
+    isTagPrefix,
+    results,
+    tags,
+    settings,
+    router,
+    onClose,
+    saveSettings,
+    openOverlay,
+    toggleChat,
+  ]);
 
   const activeIndex = items.length > 0 ? Math.min(active, items.length - 1) : 0;
 
@@ -371,7 +390,13 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
       {items.length === 0 && !failed && (
         <p className="px-5 py-6 text-center text-sm text-muted">
-          Nothing matches &ldquo;<bdi>{text}</bdi>&rdquo;.
+          {searchTerm && resultsQuery !== searchTerm ? (
+            "Searching..."
+          ) : (
+            <>
+              Nothing matches &ldquo;<bdi>{text}</bdi>&rdquo;.
+            </>
+          )}
         </p>
       )}
       {failed && (

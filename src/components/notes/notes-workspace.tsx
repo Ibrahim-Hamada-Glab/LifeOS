@@ -10,12 +10,15 @@ import {
   PanelLeftOpen,
   Pin,
   Plus,
+  RotateCcw,
   Smile,
   Tag as TagIcon,
   Trash2,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { registerTag } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
@@ -62,6 +65,19 @@ function collectDescendants(pages: readonly NoteSummary[], rootId: string): Set<
   return result;
 }
 
+function sendKeepalivePatch(pageId: string, body: Record<string, unknown>) {
+  try {
+    void fetch(`/api/pages/${pageId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true,
+    });
+  } catch {
+    // Best-effort flush during page unload
+  }
+}
+
 export function NotesWorkspace({
   initialPages,
   initialSelected,
@@ -75,6 +91,7 @@ export function NotesWorkspace({
   initialTags: NoteTagOption[];
   initialTagFilter: string | null;
 }) {
+  const router = useRouter();
   const { notify } = useShell();
 
   const [pages, setPages] = useState<NoteSummary[]>(initialPages);
@@ -106,19 +123,12 @@ export function NotesWorkspace({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPayloadRef = useRef<{ id: string; body: Record<string, unknown> } | null>(null);
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+  const selectionSeqRef = useRef(0);
 
-  useEffect(() => {
-    setPages(initialPages);
-  }, [initialPages]);
-  useEffect(() => {
-    setProjects(initialProjects);
-  }, [initialProjects]);
-  useEffect(() => {
-    setAllTags(initialTags);
-  }, [initialTags]);
-  useEffect(() => {
-    setActiveTag(initialTagFilter);
-  }, [initialTagFilter]);
+  useEffect(() => setPages(initialPages), [initialPages]);
+  useEffect(() => setProjects(initialProjects), [initialProjects]);
+  useEffect(() => setAllTags(initialTags), [initialTags]);
+  useEffect(() => setActiveTag(initialTagFilter), [initialTagFilter]);
   useEffect(() => {
     if (!initialSelected || initialSelected.id === activePageIdRef.current) return;
     activePageIdRef.current = initialSelected.id;
@@ -134,8 +144,10 @@ export function NotesWorkspace({
   }, [initialSelected]);
 
   const persistPatch = useCallback(
-    async (pageId: string, body: Record<string, unknown>) => {
-      setSaveStatus("saving");
+    async (pageId: string, body: Record<string, unknown>, isAutosave = false): Promise<boolean> => {
+      if (activePageIdRef.current === pageId) {
+        setSaveStatus("saving");
+      }
       try {
         const updated = await apiFetch<FullNote>(`/api/pages/${pageId}`, {
           method: "PATCH",
@@ -158,28 +170,39 @@ export function NotesWorkspace({
           ),
         );
         if (activePageIdRef.current === pageId) {
-          setSaveStatus("saved");
+          // Do not mark saved if an unsaved or previously failed autosave payload still exists
+          if (pendingPayloadRef.current?.id === pageId) {
+            setSaveStatus((prev) => (prev === "error" ? "error" : "unsaved"));
+          } else {
+            setSaveStatus("saved");
+          }
         }
+        return true;
       } catch (cause) {
+        // Restore failed autosave payload so edits are never silently discarded (merging newer edits on top)
+        if (isAutosave) {
+          const newer = pendingPayloadRef.current?.id === pageId ? pendingPayloadRef.current.body : {};
+          pendingPayloadRef.current = { id: pageId, body: { ...body, ...newer } };
+        }
         if (activePageIdRef.current === pageId) {
           setSaveStatus("error");
         }
         notify(cause instanceof Error ? cause.message : "Could not save note.");
+        return false;
       }
     },
     [notify],
   );
 
-  const flushPendingSave = useCallback(async () => {
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     const pending = pendingPayloadRef.current;
-    if (pending) {
-      pendingPayloadRef.current = null;
-      await persistPatch(pending.id, pending.body);
-    }
+    if (!pending) return true;
+    pendingPayloadRef.current = null;
+    return persistPatch(pending.id, pending.body, true);
   }, [persistPatch]);
 
   const scheduleAutoSave = useCallback(
@@ -197,39 +220,74 @@ export function NotesWorkspace({
         const current = pendingPayloadRef.current;
         if (!current) return;
         pendingPayloadRef.current = null;
-        void persistPatch(current.id, current.body);
+        void persistPatch(current.id, current.body, true);
       }, 450);
     },
     [persistPatch],
   );
 
-  // Flush unsaved edits when leaving page
+  // Flush unsaved edits with keepalive on unmount, pagehide, or tab hide so debounce window never loses data
   useEffect(() => {
+    const flushBestEffort = () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const pending = pendingPayloadRef.current;
+      if (pending) {
+        pendingPayloadRef.current = null;
+        sendKeepalivePatch(pending.id, pending.body);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushBestEffort();
+    };
+
+    window.addEventListener("pagehide", flushBestEffort);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      window.removeEventListener("pagehide", flushBestEffort);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      flushBestEffort();
     };
   }, []);
 
-  const syncUrl = useCallback((pageId: string | null) => {
+  const syncUrl = useCallback((pageId: string | null, tagOverride?: string | null) => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
     if (pageId) url.searchParams.set("id", pageId);
     else url.searchParams.delete("id");
+    if (tagOverride !== undefined) {
+      if (tagOverride) url.searchParams.set("tag", tagOverride);
+      else url.searchParams.delete("tag");
+    }
     window.history.replaceState(null, "", url.toString());
   }, []);
+
+  const handleClearTag = useCallback(() => {
+    setActiveTag(null);
+    const params = new URLSearchParams();
+    if (selectedId) params.set("id", selectedId);
+    const qs = params.toString();
+    router.replace(qs ? `/notes?${qs}` : "/notes", { scroll: false });
+  }, [router, selectedId]);
 
   const selectPage = useCallback(
     async (id: string) => {
       if (id === activePageIdRef.current) return;
-      await flushPendingSave();
+      const seq = (selectionSeqRef.current += 1);
+
+      const flushed = await flushPendingSave();
+      if (!flushed || seq !== selectionSeqRef.current) return;
+
       setEmojiOpen(false);
       setLoadingPage(true);
-      setSelectedId(id);
-      activePageIdRef.current = id;
-      syncUrl(id);
       try {
         const full = await apiFetch<FullNote>(`/api/pages/${id}`);
-        if (activePageIdRef.current !== id) return;
+        if (seq !== selectionSeqRef.current) return;
+        activePageIdRef.current = id;
+        setSelectedId(id);
         setTitle(full.title);
         setIcon(full.icon);
         setIsFavorite(full.isFavorite);
@@ -238,17 +296,22 @@ export function NotesWorkspace({
         setPageTags(full.tags);
         setBlocks(markdownToBlocks(full.content));
         setSaveStatus("saved");
+        syncUrl(id);
       } catch {
-        notify("Could not load note.");
+        if (seq === selectionSeqRef.current) {
+          notify("Could not load note. Kept your current note open.");
+        }
       } finally {
-        if (activePageIdRef.current === id) setLoadingPage(false);
+        if (seq === selectionSeqRef.current) setLoadingPage(false);
       }
     },
     [flushPendingSave, notify, syncUrl],
   );
 
   async function createNewPage(targetParentId: string | null) {
-    await flushPendingSave();
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
+    const seq = (selectionSeqRef.current += 1);
     try {
       const created = await apiFetch<FullNote>("/api/pages", {
         method: "POST",
@@ -259,6 +322,7 @@ export function NotesWorkspace({
           content: "",
         },
       });
+      if (seq !== selectionSeqRef.current) return;
       const summary: NoteSummary = {
         id: created.id,
         parentId: created.parentId,
@@ -305,7 +369,10 @@ export function NotesWorkspace({
 
       if (activePageIdRef.current === deletedId) {
         pendingPayloadRef.current = null;
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
         if (remaining.length > 0) {
           activePageIdRef.current = null;
           await selectPage(remaining[0].id);
@@ -382,16 +449,14 @@ export function NotesWorkspace({
     setTagDraft("");
     void persistPatch(selectedId, { tags: nextTags });
 
-    // Register tag globally if new
     if (!allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
       try {
-        const created = await apiFetch<NoteTagOption>("/api/tags", {
-          method: "POST",
-          body: { name },
-        });
-        setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-      } catch {
-        // Ignore 409 conflict if already created concurrently
+        const created = await registerTag(name);
+        if (created) {
+          setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        }
+      } catch (cause) {
+        notify(cause instanceof Error ? cause.message : "Tag saved on note, but could not register globally.");
       }
     }
   }
@@ -425,7 +490,6 @@ export function NotesWorkspace({
     [pages, selectedId],
   );
 
-  // Breadcrumb trail for current nested page
   const breadcrumbs = useMemo(() => {
     if (!selectedSummary) return [];
     const byId = new Map(pages.map((p) => [p.id, p]));
@@ -456,7 +520,7 @@ export function NotesWorkspace({
             pages={pages}
             selectedId={selectedId}
             activeTag={activeTag}
-            onClearTag={() => setActiveTag(null)}
+            onClearTag={handleClearTag}
             onSelect={(id) => void selectPage(id)}
             onCreatePage={(pId) => void createNewPage(pId)}
           />
@@ -511,11 +575,15 @@ export function NotesWorkspace({
 
           {selectedId && (
             <div className="flex items-center gap-1.5">
-              {/* Auto-save indicator */}
+              {/* Auto-save indicator + Retry on error */}
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs text-muted"
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                  saveStatus === "error"
+                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    : "bg-bg text-muted"
+                }`}
               >
                 {saveStatus === "saving" && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
                 {saveStatus === "saved" && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
@@ -528,6 +596,16 @@ export function NotesWorkspace({
                         ? "Save failed"
                         : "Saved"}
                 </span>
+                {saveStatus === "error" && (
+                  <button
+                    type="button"
+                    onClick={() => void flushPendingSave()}
+                    className="ms-1 inline-flex items-center gap-0.5 font-semibold underline hover:no-underline"
+                  >
+                    <RotateCcw className="size-3" aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                )}
               </span>
 
               <button
@@ -733,6 +811,7 @@ export function NotesWorkspace({
                   <input
                     type="text"
                     dir="auto"
+                    maxLength={51}
                     list="note-tag-suggestions"
                     aria-label="Add tag"
                     placeholder="+ Add tag"
@@ -754,7 +833,11 @@ export function NotesWorkspace({
             </div>
 
             {/* Rich Block Editor */}
-            <BlockEditor blocks={blocks} onChange={handleBlocksChange} />
+            <BlockEditor
+              blocks={blocks}
+              onChange={handleBlocksChange}
+              onBlur={() => void flushPendingSave()}
+            />
           </div>
         )}
       </section>

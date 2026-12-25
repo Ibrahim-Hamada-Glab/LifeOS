@@ -6,6 +6,7 @@ import { Modal } from "@/components/modal";
 import type { TaskItem, TaskPriority, TaskProjectOption, TaskStatus, TaskTagOption } from "./types";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-accent";
+const MAX_TAG_LENGTH = 50;
 
 export function TaskEditModal({
   task,
@@ -44,9 +45,21 @@ export function TaskEditModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
 
+  function normalizeTag(raw: string): string {
+    return raw.trim().replace(/^#/, "").trim();
+  }
+
   function addTag(raw: string) {
-    const clean = raw.trim().replace(/^#/, "");
-    if (!clean || clean.length > 50) return;
+    const clean = normalizeTag(raw);
+    if (!clean) {
+      setTagDraft("");
+      return;
+    }
+    if (clean.length > MAX_TAG_LENGTH) {
+      setError(`Tags must be at most ${MAX_TAG_LENGTH} characters.`);
+      return;
+    }
+    setError("");
     if (!tags.includes(clean)) {
       setTags((prev) => [...prev, clean]);
       void onEnsureTag(clean);
@@ -69,10 +82,17 @@ export function TaskEditModal({
       setError("Title is required.");
       return;
     }
+
+    const pendingTag = normalizeTag(tagDraft);
+    if (pendingTag.length > MAX_TAG_LENGTH) {
+      setError(`Tags must be at most ${MAX_TAG_LENGTH} characters.`);
+      return;
+    }
+
     setSaving(true);
     setError("");
-    const finalTags = tagDraft.trim() ? [...new Set([...tags, tagDraft.trim().replace(/^#/, "")])] : tags;
-    if (tagDraft.trim()) void onEnsureTag(tagDraft.trim().replace(/^#/, ""));
+    const finalTags = pendingTag ? [...new Set([...tags, pendingTag])] : tags;
+    if (pendingTag) void onEnsureTag(pendingTag);
     try {
       await onSave(task.id, {
         title: trimmed,
@@ -247,6 +267,7 @@ export function TaskEditModal({
                 id={tagInputId}
                 type="text"
                 dir="auto"
+                maxLength={MAX_TAG_LENGTH + 1}
                 list="task-modal-tags"
                 value={tagDraft}
                 onChange={(event) => setTagDraft(event.target.value)}
@@ -254,7 +275,7 @@ export function TaskEditModal({
                 placeholder="Type tag & press Enter"
                 className="h-7 min-w-[110px] flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted"
               />
-              {tagDraft.trim() && (
+              {normalizeTag(tagDraft) && (
                 <button
                   type="button"
                   onClick={() => addTag(tagDraft)}

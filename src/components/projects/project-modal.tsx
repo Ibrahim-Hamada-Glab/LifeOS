@@ -2,6 +2,7 @@
 
 import { Trash2, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { ACCENT_SWATCHES, DEFAULT_ACCENT } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
 
 export type ProjectStatus = "active" | "on_hold" | "completed" | "archived";
@@ -15,17 +16,6 @@ export type ProjectItem = {
   targetDate: string | null;
   createdAt: string;
 };
-
-const PROJECT_COLORS = [
-  "#6366F1",
-  "#0EA5E9",
-  "#10B981",
-  "#F59E0B",
-  "#F43F5E",
-  "#8B5CF6",
-  "#EC4899",
-  "#14B8A6",
-];
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-accent";
 
@@ -59,7 +49,7 @@ export function ProjectModal({
   const [description, setDescription] = useState(project?.description ?? "");
   const [status, setStatus] = useState<ProjectStatus>(project?.status ?? "active");
   const [targetDate, setTargetDate] = useState(project?.targetDate ?? "");
-  const [color, setColor] = useState(project?.color ?? "#6366F1");
+  const [color, setColor] = useState(project?.color ?? DEFAULT_ACCENT);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +70,7 @@ export function ProjectModal({
           description,
           status,
           targetDate: targetDate || null,
-          color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#6366F1",
+          color: /^#[0-9a-f]{6}$/i.test(color) ? color : DEFAULT_ACCENT,
         },
         project?.id,
       );
@@ -197,7 +187,7 @@ export function ProjectModal({
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            {PROJECT_COLORS.map((swatch) => (
+            {ACCENT_SWATCHES.map((swatch) => (
               <button
                 key={swatch}
                 type="button"

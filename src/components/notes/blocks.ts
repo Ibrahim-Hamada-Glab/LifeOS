@@ -16,6 +16,7 @@ export type EditorBlock = {
   text: string;
   checked?: boolean;
   language?: string;
+  indent?: number;
 };
 
 export type SlashCommand = {
@@ -106,6 +107,10 @@ export function makeBlockId(): string {
   return `blk-${Date.now().toString(36)}-${blockSeq}`;
 }
 
+export function isListType(type: BlockType): boolean {
+  return type === "bullet" || type === "numbered" || type === "checklist";
+}
+
 export function createBlock(type: BlockType = "paragraph", text = "", extra?: Partial<EditorBlock>): EditorBlock {
   return {
     id: makeBlockId(),
@@ -113,11 +118,24 @@ export function createBlock(type: BlockType = "paragraph", text = "", extra?: Pa
     text,
     ...(type === "checklist" ? { checked: false } : {}),
     ...(type === "code" ? { language: "" } : {}),
+    ...(isListType(type) ? { indent: 0 } : {}),
     ...extra,
   };
 }
 
-/** Parses standard Markdown into structured editor blocks. */
+function leadingSpacesToIndent(leading: string): number {
+  const spaces = leading.replace(/\t/g, "  ").length;
+  return Math.floor(spaces / 2);
+}
+
+const BLOCK_START_RE =
+  /^(?:#{1,3}(?:\s|$)|`{3,}|>(?:\s|$)|\s*[-*+](?:\s|$)|\s*\d+\.(?:\s|$)|(-{3,}|\*{3,}|_{3,})\s*$)/;
+
+function isListStartLine(line: string): boolean {
+  return /^\s*(?:[-*+](?:\s|$)|\d+\.(?:\s|$))/.test(line);
+}
+
+/** Parses standard Markdown into structured editor blocks, preserving nested lists, multi-line items, and nested code fences. */
 export function markdownToBlocks(markdown: string): EditorBlock[] {
   const normalized = markdown.replace(/\r\n/g, "\n");
   if (!normalized.trim()) {
@@ -131,23 +149,24 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Skip empty lines between blocks
     if (line.trim() === "") {
       i += 1;
       continue;
     }
 
-    // Fenced code block
-    const fenceMatch = line.match(/^```(.*)$/);
+    // Fenced code block (supports 3+ backticks so code containing ``` round-trips safely)
+    const fenceMatch = line.match(/^(`{3,})(.*)$/);
     if (fenceMatch) {
-      const language = fenceMatch[1].trim();
+      const fenceLen = fenceMatch[1].length;
+      const language = fenceMatch[2].trim();
+      const closeRe = new RegExp(`^\`{${fenceLen},}\\s*$`);
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i].startsWith("```")) {
+      while (i < lines.length && !closeRe.test(lines[i])) {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length && lines[i].startsWith("```")) i += 1;
+      if (i < lines.length && closeRe.test(lines[i])) i += 1;
       blocks.push(createBlock("code", codeLines.join("\n"), { language }));
       continue;
     }
@@ -159,54 +178,95 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Headings
-    const h3 = line.match(/^###\s+(.*)$/);
+    // Headings (allow empty heading markers like "#" so trailing empty headings round-trip)
+    const h3 = line.match(/^###(?:\s+(.*)|\s*)$/);
     if (h3) {
-      blocks.push(createBlock("h3", h3[1]));
+      blocks.push(createBlock("h3", h3[1] ?? ""));
       i += 1;
       continue;
     }
-    const h2 = line.match(/^##\s+(.*)$/);
+    const h2 = line.match(/^##(?:\s+(.*)|\s*)$/);
     if (h2) {
-      blocks.push(createBlock("h2", h2[1]));
+      blocks.push(createBlock("h2", h2[1] ?? ""));
       i += 1;
       continue;
     }
-    const h1 = line.match(/^#\s+(.*)$/);
+    const h1 = line.match(/^#(?:\s+(.*)|\s*)$/);
     if (h1) {
-      blocks.push(createBlock("h1", h1[1]));
+      blocks.push(createBlock("h1", h1[1] ?? ""));
       i += 1;
       continue;
     }
 
-    // Checklist
-    const checkMatch = line.match(/^\s*[-*+]\s+\[([ xX])\]\s?(.*)$/);
+    // Checklist (preserves indentation & indented continuation lines)
+    const checkMatch = line.match(/^(\s*)[-*+]\s+\[([ xX])\](?:\s+(.*)|\s*)$/);
     if (checkMatch) {
-      blocks.push(createBlock("checklist", checkMatch[2], { checked: checkMatch[1].toLowerCase() === "x" }));
+      const indent = leadingSpacesToIndent(checkMatch[1]);
+      const contPrefixLen = (indent + 1) * 2;
+      const itemLines = [checkMatch[3] ?? ""];
       i += 1;
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !isListStartLine(lines[i]) &&
+        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
+      ) {
+        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
+        i += 1;
+      }
+      blocks.push(
+        createBlock("checklist", itemLines.join("\n"), {
+          checked: checkMatch[2].toLowerCase() === "x",
+          indent,
+        }),
+      );
       continue;
     }
 
-    // Bullet list
-    const bulletMatch = line.match(/^\s*[-*+]\s+(.*)$/);
+    // Bullet list (preserves indentation, empty items, & indented continuation lines)
+    const bulletMatch = line.match(/^(\s*)[-*+](?:\s+(.*)|\s*)$/);
     if (bulletMatch) {
-      blocks.push(createBlock("bullet", bulletMatch[1]));
+      const indent = leadingSpacesToIndent(bulletMatch[1]);
+      const contPrefixLen = (indent + 1) * 2;
+      const itemLines = [bulletMatch[2] ?? ""];
       i += 1;
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !isListStartLine(lines[i]) &&
+        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
+      ) {
+        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
+        i += 1;
+      }
+      blocks.push(createBlock("bullet", itemLines.join("\n"), { indent }));
       continue;
     }
 
-    // Numbered list
-    const numMatch = line.match(/^\s*\d+\.\s+(.*)$/);
+    // Numbered list (preserves indentation, empty items, & indented continuation lines)
+    const numMatch = line.match(/^(\s*)\d+\.(?:\s+(.*)|\s*)$/);
     if (numMatch) {
-      blocks.push(createBlock("numbered", numMatch[1]));
+      const indent = leadingSpacesToIndent(numMatch[1]);
+      const contPrefixLen = (indent + 1) * 2;
+      const itemLines = [numMatch[2] ?? ""];
       i += 1;
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !isListStartLine(lines[i]) &&
+        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
+      ) {
+        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
+        i += 1;
+      }
+      blocks.push(createBlock("numbered", itemLines.join("\n"), { indent }));
       continue;
     }
 
     // Quote (group consecutive > lines)
-    if (/^>\s?/.test(line)) {
+    if (/^>(?:\s|$)/.test(line)) {
       const quoteLines: string[] = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) {
+      while (i < lines.length && /^>(?:\s|$)/.test(lines[i])) {
         quoteLines.push(lines[i].replace(/^>\s?/, ""));
         i += 1;
       }
@@ -217,11 +277,7 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
     // Regular paragraph (group consecutive plain lines)
     const paraLines: string[] = [line];
     i += 1;
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !/^(#{1,3}\s+|```|>\s?|[-*+]\s+|\d+\.\s+|(-{3,}|\*{3,}|_{3,})\s*$)/.test(lines[i])
-    ) {
+    while (i < lines.length && lines[i].trim() !== "" && !BLOCK_START_RE.test(lines[i])) {
       paraLines.push(lines[i]);
       i += 1;
     }
@@ -231,50 +287,87 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
   return blocks.length > 0 ? blocks : [createBlock("paragraph", "")];
 }
 
-/** Serializes editor blocks back into clean, searchable Markdown. */
+function longestBacktickRun(text: string): number {
+  const matches = text.match(/`+/g);
+  if (!matches) return 0;
+  let max = 0;
+  for (const m of matches) {
+    if (m.length > max) max = m.length;
+  }
+  return max;
+}
+
+function formatListLines(prefix: string, text: string, indent: number): string {
+  const basePad = "  ".repeat(indent);
+  const contPad = "  ".repeat(indent + 1);
+  const lines = text.split("\n");
+  const first = lines[0] ? `${basePad}${prefix} ${lines[0]}` : `${basePad}${prefix}`;
+  if (lines.length === 1) return first;
+  return [first, ...lines.slice(1).map((line) => `${contPad}${line}`)].join("\n");
+}
+
+/** Serializes editor blocks back into clean, round-trip-safe Markdown. */
 export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
   const out: string[] = [];
-  let numberedCounter = 0;
+  const numberedCounters = new Map<number, number>();
 
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i];
     const prev = i > 0 ? blocks[i - 1] : null;
+    const indent = Math.max(0, block.indent ?? 0);
 
     if (block.type === "numbered") {
-      numberedCounter = prev?.type === "numbered" ? numberedCounter + 1 : 1;
-    } else {
-      numberedCounter = 0;
+      // Reset counters deeper than current indent; reset current indent if previous block wasn't a list
+      if (!prev || !isListType(prev.type)) {
+        numberedCounters.clear();
+      } else {
+        for (const level of [...numberedCounters.keys()]) {
+          if (level > indent) numberedCounters.delete(level);
+        }
+      }
+      const nextNum = (numberedCounters.get(indent) ?? 0) + 1;
+      numberedCounters.set(indent, nextNum);
+    } else if (!isListType(block.type)) {
+      numberedCounters.clear();
     }
 
     let chunk = "";
     switch (block.type) {
-      case "h1":
-        chunk = `# ${block.text}`;
+      case "h1": {
+        const clean = block.text.replace(/\n+/g, " ");
+        chunk = clean ? `# ${clean}` : "#";
         break;
-      case "h2":
-        chunk = `## ${block.text}`;
+      }
+      case "h2": {
+        const clean = block.text.replace(/\n+/g, " ");
+        chunk = clean ? `## ${clean}` : "##";
         break;
-      case "h3":
-        chunk = `### ${block.text}`;
+      }
+      case "h3": {
+        const clean = block.text.replace(/\n+/g, " ");
+        chunk = clean ? `### ${clean}` : "###";
         break;
+      }
       case "bullet":
-        chunk = `- ${block.text}`;
+        chunk = formatListLines("-", block.text, indent);
         break;
       case "numbered":
-        chunk = `${numberedCounter}. ${block.text}`;
+        chunk = formatListLines(`${numberedCounters.get(indent) ?? 1}.`, block.text, indent);
         break;
       case "checklist":
-        chunk = `- [${block.checked ? "x" : " "}] ${block.text}`;
+        chunk = formatListLines(`- [${block.checked ? "x" : " "}]`, block.text, indent);
         break;
       case "quote":
         chunk = block.text
           .split("\n")
-          .map((l) => `> ${l}`)
+          .map((l) => (l ? `> ${l}` : ">"))
           .join("\n");
         break;
-      case "code":
-        chunk = `\`\`\`${block.language?.trim() ?? ""}\n${block.text}\n\`\`\``;
+      case "code": {
+        const fence = "`".repeat(Math.max(3, longestBacktickRun(block.text) + 1));
+        chunk = `${fence}${block.language?.trim() ?? ""}\n${block.text}\n${fence}`;
         break;
+      }
       case "divider":
         chunk = "---";
         break;
@@ -283,13 +376,12 @@ export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
         break;
     }
 
-    const isList = (t: BlockType | undefined) => t === "bullet" || t === "numbered" || t === "checklist";
-    const joiner = prev && isList(prev.type) && prev.type === block.type ? "\n" : "\n\n";
+    const joiner = prev && isListType(prev.type) && isListType(block.type) ? "\n" : "\n\n";
     if (out.length > 0) out.push(joiner);
     out.push(chunk);
   }
 
-  return out.join("").trimEnd();
+  return out.join("").replace(/\n+$/, "");
 }
 
 /** Detects inline Markdown prefix shortcuts at the start of a paragraph block. */

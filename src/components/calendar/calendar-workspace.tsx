@@ -8,10 +8,13 @@ import {
   ChevronRight,
   Circle,
   ExternalLink,
+  Loader2,
   Plus,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { formatShortDate } from "@/components/dashboard/ui-utils";
+import { extractJournalPreview, type JournalEntryItem } from "@/components/habits/daily-journal";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { addDays, toLocalDate } from "@/lib/date";
@@ -19,21 +22,18 @@ import { addDays, toLocalDate } from "@/lib/date";
 export type CalendarTask = {
   id: string;
   title: string;
-  description: string;
   status: "todo" | "in_progress" | "done";
   priority: "low" | "medium" | "high";
   dueDate: string | null;
-  tags: string[];
   projectId: string | null;
   order: number;
 };
 
-export type CalendarJournal = {
+export type CalendarJournalSummary = {
   id: string;
   date: string;
-  content: string;
+  preview: string;
   mood: string | null;
-  updatedAt: string;
 };
 
 export type CalendarProject = {
@@ -80,7 +80,7 @@ function getMonthGridDates(anchorIso: string): { iso: string; inMonth: boolean; 
   const year = anchor.getFullYear();
   const month = anchor.getMonth();
   const firstOfMonth = new Date(year, month, 1);
-  const startOffset = firstOfMonth.getDay(); // 0 = Sunday
+  const startOffset = firstOfMonth.getDay();
   const gridStart = new Date(year, month, 1 - startOffset);
 
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -133,26 +133,17 @@ function formatFullDate(iso: string): string {
   }).format(parseIsoDate(iso));
 }
 
-function formatShortDate(iso: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(parseIsoDate(iso));
-}
-
-function stripMarkdownPreview(content: string): string {
-  return content
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/\n+/g, " ")
-    .trim();
-}
-
 export function CalendarWorkspace({
   today,
+  initialRange,
   initialTasks,
   initialJournals,
   initialProjects,
 }: {
   today: string;
+  initialRange: { from: string; to: string };
   initialTasks: CalendarTask[];
-  initialJournals: CalendarJournal[];
+  initialJournals: CalendarJournalSummary[];
   initialProjects: CalendarProject[];
 }) {
   const { notify } = useShell();
@@ -161,21 +152,100 @@ export function CalendarWorkspace({
   const addProjectId = useId();
 
   const [tasks, setTasks] = useState<CalendarTask[]>(initialTasks);
-  const [journals, setJournals] = useState<CalendarJournal[]>(initialJournals);
+  const [journals, setJournals] = useState<CalendarJournalSummary[]>(initialJournals);
   const [projects, setProjects] = useState<CalendarProject[]>(initialProjects);
 
   const [view, setView] = useState<CalendarViewMode>("month");
   const [cursorDate, setCursorDate] = useState(today);
   const [selectedDate, setSelectedDate] = useState(today);
+  const [loadingRange, setLoadingRange] = useState(false);
 
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskPriority, setNewTaskPriority] = useState<CalendarTask["priority"]>("medium");
   const [newTaskProject, setNewTaskProject] = useState("");
   const [adding, setAdding] = useState(false);
 
-  useEffect(() => setTasks(initialTasks), [initialTasks]);
+  const loadedRangeRef = useRef<{ from: string; to: string }>(initialRange);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    setTasks(initialTasks);
+    loadedRangeRef.current = initialRange;
+  }, [initialTasks, initialRange]);
   useEffect(() => setJournals(initialJournals), [initialJournals]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
+
+  const monthCells = useMemo(() => getMonthGridDates(cursorDate), [cursorDate]);
+  const weekDays = useMemo(() => getWeekDates(cursorDate), [cursorDate]);
+
+  const visibleBounds = useMemo(() => {
+    if (view === "month") {
+      return { from: monthCells[0].iso, to: monthCells[monthCells.length - 1].iso };
+    }
+    return { from: weekDays[0].iso, to: weekDays[weekDays.length - 1].iso };
+  }, [view, monthCells, weekDays]);
+
+  const ensureRangeLoaded = useCallback(
+    async (from: string, to: string) => {
+      const current = loadedRangeRef.current;
+      if (from >= current.from && to <= current.to) return;
+
+      const seq = (fetchSeqRef.current += 1);
+      setLoadingRange(true);
+      try {
+        const [fetchedTasks, fetchedJournals] = await Promise.all([
+          apiFetch<CalendarTask[]>(`/api/tasks?${new URLSearchParams({ dueFrom: from, dueTo: to })}`),
+          apiFetch<JournalEntryItem[]>(`/api/journal?${new URLSearchParams({ from, to })}`),
+        ]);
+        if (seq !== fetchSeqRef.current) return;
+
+        setTasks((prev) => {
+          const byId = new Map(prev.map((t) => [t.id, t]));
+          for (const t of fetchedTasks) {
+            byId.set(t.id, {
+              id: t.id,
+              title: t.title,
+              status: t.status,
+              priority: t.priority,
+              dueDate: t.dueDate,
+              projectId: t.projectId,
+              order: t.order,
+            });
+          }
+          return [...byId.values()];
+        });
+
+        setJournals((prev) => {
+          const byDate = new Map(prev.map((j) => [j.date, j]));
+          for (const entry of fetchedJournals) {
+            byDate.set(entry.date, {
+              id: entry.id,
+              date: entry.date,
+              preview: extractJournalPreview(entry.content),
+              mood: entry.mood,
+            });
+          }
+          return [...byDate.values()];
+        });
+
+        loadedRangeRef.current = {
+          from: from < current.from ? from : current.from,
+          to: to > current.to ? to : current.to,
+        };
+      } catch {
+        if (seq === fetchSeqRef.current) {
+          notify("Could not load calendar items for this range.");
+        }
+      } finally {
+        if (seq === fetchSeqRef.current) setLoadingRange(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    void ensureRangeLoaded(visibleBounds.from, visibleBounds.to);
+  }, [visibleBounds.from, visibleBounds.to, ensureRangeLoaded]);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
@@ -191,17 +261,14 @@ export function CalendarWorkspace({
   }, [tasks]);
 
   const journalByDate = useMemo(() => {
-    const map = new Map<string, CalendarJournal>();
+    const map = new Map<string, CalendarJournalSummary>();
     for (const entry of journals) {
-      if (entry.content.trim() || entry.mood) {
+      if (entry.preview.length > 0 || entry.mood) {
         map.set(entry.date, entry);
       }
     }
     return map;
   }, [journals]);
-
-  const monthCells = useMemo(() => getMonthGridDates(cursorDate), [cursorDate]);
-  const weekDays = useMemo(() => getWeekDates(cursorDate), [cursorDate]);
 
   const headerRangeLabel = useMemo(() => {
     if (view === "month") return formatMonthTitle(cursorDate);
@@ -230,17 +297,32 @@ export function CalendarWorkspace({
   }
 
   async function toggleTask(task: CalendarTask) {
+    const previousStatus = task.status;
     const nextStatus: CalendarTask["status"] = task.status === "done" ? "todo" : "done";
-    const previous = tasks;
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
     try {
       const updated = await apiFetch<CalendarTask>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                id: updated.id,
+                title: updated.title,
+                status: updated.status,
+                priority: updated.priority,
+                dueDate: updated.dueDate,
+                projectId: updated.projectId,
+                order: updated.order,
+              }
+            : t,
+        ),
+      );
     } catch {
-      setTasks(previous);
+      // Targeted single-item rollback
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: previousStatus } : t)));
       notify("Could not update task.");
     }
   }
@@ -260,7 +342,18 @@ export function CalendarWorkspace({
           projectId: newTaskProject || null,
         },
       });
-      setTasks((prev) => [...prev, created]);
+      setTasks((prev) => [
+        ...prev,
+        {
+          id: created.id,
+          title: created.title,
+          status: created.status,
+          priority: created.priority,
+          dueDate: created.dueDate,
+          projectId: created.projectId,
+          order: created.order,
+        },
+      ]);
       setNewTaskTitle("");
       notify(`Task scheduled for ${formatShortDate(selectedDate)}`);
     } catch (cause) {
@@ -345,7 +438,10 @@ export function CalendarWorkspace({
         {/* Calendar Surface */}
         <section className="overflow-hidden rounded-2xl border border-line bg-surface">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-            <h2 className="text-base font-semibold">{headerRangeLabel}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold">{headerRangeLabel}</h2>
+              {loadingRange && <Loader2 className="size-3.5 animate-spin text-muted" aria-hidden="true" />}
+            </div>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1">
                 <span className="size-2 rounded-full bg-rose-500" aria-hidden="true" /> High
@@ -559,7 +655,7 @@ export function CalendarWorkspace({
 
             {selectedDayJournal ? (
               <p dir="auto" className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted">
-                {stripMarkdownPreview(selectedDayJournal.content) || "Mood logged for this day."}
+                {selectedDayJournal.preview || "Mood logged for this day."}
               </p>
             ) : (
               <p className="mt-2 text-xs text-muted">No journal entry for this date yet.</p>

@@ -198,7 +198,7 @@ function KanbanColumn({
   today: string;
   projectMap: Map<string, TaskProjectOption>;
   onEdit: (task: TaskItem) => void;
-  onQuickAdd: (status: TaskStatus, title: string) => Promise<void>;
+  onQuickAdd: (status: TaskStatus, title: string) => Promise<boolean>;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `column:${status}`,
@@ -215,9 +215,11 @@ function KanbanColumn({
     if (!trimmed || busy) return;
     setBusy(true);
     try {
-      await onQuickAdd(status, trimmed);
-      setDraft("");
-      setAdding(false);
+      const ok = await onQuickAdd(status, trimmed);
+      if (ok) {
+        setDraft("");
+        setAdding(false);
+      }
     } finally {
       setBusy(false);
     }
@@ -318,9 +320,9 @@ export function KanbanBoard({
   tasks: TaskItem[];
   today: string;
   projectMap: Map<string, TaskProjectOption>;
-  onMoveTask: (taskId: string, nextStatus: TaskStatus, targetIndex: number) => Promise<void>;
+  onMoveTask: (taskId: string, nextStatus: TaskStatus, beforeTaskId: string | null) => Promise<void>;
   onEditTask: (task: TaskItem) => void;
-  onQuickAdd: (status: TaskStatus, title: string) => Promise<void>;
+  onQuickAdd: (status: TaskStatus, title: string) => Promise<boolean>;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overStatus, setOverStatus] = useState<TaskStatus | null>(null);
@@ -369,25 +371,26 @@ export function KanbanBoard({
     const targetStatus = resolveColumn(overId) ?? overStatus;
     if (!targetStatus) return;
 
-    const fullDest = columns[targetStatus];
+    const visibleDest = columns[targetStatus];
     const dragged = tasks.find((t) => t.id === draggedId);
-    const targetList = fullDest.filter((t) => t.id !== draggedId);
-    let targetIndex = targetList.length;
+    const destWithoutDragged = visibleDest.filter((t) => t.id !== draggedId);
 
+    // Resolve the anchor task ID immediately after the drop slot so filtered drops place accurately in full column
+    let beforeTaskId: string | null = null;
     if (!overId.startsWith("column:")) {
-      const idxInFiltered = targetList.findIndex((t) => t.id === overId);
+      const idxInFiltered = destWithoutDragged.findIndex((t) => t.id === overId);
       if (idxInFiltered >= 0) {
+        let insertSlot = idxInFiltered;
         if (dragged && dragged.status === targetStatus) {
-          const oldIdx = fullDest.findIndex((t) => t.id === draggedId);
-          const overOrigIdx = fullDest.findIndex((t) => t.id === overId);
-          targetIndex = oldIdx < overOrigIdx ? idxInFiltered + 1 : idxInFiltered;
-        } else {
-          targetIndex = idxInFiltered;
+          const oldIdx = visibleDest.findIndex((t) => t.id === draggedId);
+          const overOrigIdx = visibleDest.findIndex((t) => t.id === overId);
+          if (oldIdx < overOrigIdx) insertSlot = idxInFiltered + 1;
         }
+        beforeTaskId = destWithoutDragged[insertSlot]?.id ?? null;
       }
     }
 
-    void onMoveTask(draggedId, targetStatus, targetIndex);
+    void onMoveTask(draggedId, targetStatus, beforeTaskId);
   }
 
   return (

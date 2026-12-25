@@ -24,10 +24,13 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import {
   createBlock,
   detectMarkdownShortcut,
+  isListType,
   SLASH_COMMANDS,
   type BlockType,
   type EditorBlock,
 } from "./blocks";
+
+const MAX_LIST_INDENT = 4;
 
 const BLOCK_ICONS: Record<BlockType, LucideIcon> = {
   paragraph: Type,
@@ -52,6 +55,7 @@ function AutoTextarea({
   onChange,
   onKeyDown,
   onFocus,
+  onBlur,
   placeholder,
   className,
   ariaLabel,
@@ -62,6 +66,7 @@ function AutoTextarea({
   onChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onFocus?: () => void;
+  onBlur?: () => void;
   placeholder?: string;
   className: string;
   ariaLabel: string;
@@ -89,6 +94,7 @@ function AutoTextarea({
       placeholder={placeholder}
       value={value}
       onFocus={onFocus}
+      onBlur={onBlur}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       className={`w-full resize-none overflow-hidden bg-transparent outline-none placeholder:text-muted/60 ${className}`}
@@ -165,9 +171,11 @@ type SlashState = {
 export function BlockEditor({
   blocks,
   onChange,
+  onBlur,
 }: {
   blocks: EditorBlock[];
   onChange: (next: EditorBlock[]) => void;
+  onBlur?: () => void;
 }) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
@@ -214,8 +222,8 @@ export function BlockEditor({
     onChange(blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
   }
 
-  function insertBlockAfter(index: number, type: BlockType = "paragraph", text = "") {
-    const fresh = createBlock(type, text);
+  function insertBlockAfter(index: number, type: BlockType = "paragraph", text = "", extra?: Partial<EditorBlock>) {
+    const fresh = createBlock(type, text, extra);
     const next = [...blocks.slice(0, index + 1), fresh, ...blocks.slice(index + 1)];
     onChange(next);
     if (type !== "divider") {
@@ -226,7 +234,9 @@ export function BlockEditor({
 
   function removeBlockAt(index: number) {
     if (blocks.length <= 1) {
-      onChange([createBlock("paragraph", "")]);
+      const fresh = createBlock("paragraph", "");
+      onChange([fresh]);
+      pendingFocusRef.current = { id: fresh.id, caret: "start" };
       return;
     }
     const prev = blocks[Math.max(0, index - 1)];
@@ -251,7 +261,16 @@ export function BlockEditor({
     if (!block) return;
 
     if (commandType === "divider") {
-      const dividerBlock = { ...block, type: "divider" as const, text: "" };
+      // Preserve existing text when triggered from the "+" gutter button on a non-empty block
+      if (slash?.triggeredByButton && block.text.trim() !== "") {
+        const dividerBlock = createBlock("divider", "");
+        const after = createBlock("paragraph", "");
+        onChange([...blocks.slice(0, blockIndex + 1), dividerBlock, after, ...blocks.slice(blockIndex + 1)]);
+        pendingFocusRef.current = { id: after.id, caret: "start" };
+        setSlash(null);
+        return;
+      }
+      const dividerBlock = { ...block, type: "divider" as const, text: "", indent: undefined };
       const after = createBlock("paragraph", "");
       const next = [...blocks.slice(0, blockIndex), dividerBlock, after, ...blocks.slice(blockIndex + 1)];
       onChange(next);
@@ -273,6 +292,7 @@ export function BlockEditor({
               text: cleanedText,
               checked: commandType === "checklist" ? Boolean(b.checked) : undefined,
               language: commandType === "code" ? (b.language ?? "") : undefined,
+              indent: isListType(commandType) ? (b.indent ?? 0) : undefined,
             }
           : b,
       ),
@@ -303,22 +323,31 @@ export function BlockEditor({
                   text: shortcut.remainder,
                   checked: shortcut.type === "checklist" ? Boolean(shortcut.checked) : undefined,
                   language: shortcut.type === "code" ? "" : undefined,
+                  indent: isListType(shortcut.type) ? 0 : undefined,
                 }
               : b,
           ),
         );
+        // Preserve focus across wrapper DOM remount when changing block type
+        pendingFocusRef.current = { id: block.id, caret: "end" };
         setSlash(null);
         return;
       }
     }
 
-    updateBlock(block.id, { text: value });
+    // Keep headings single-line so Shift+Enter cannot break Markdown heading round-trips
+    const nextValue =
+      block.type === "h1" || block.type === "h2" || block.type === "h3"
+        ? value.replace(/\r?\n/g, " ")
+        : value;
+
+    updateBlock(block.id, { text: nextValue });
 
     // Slash command menu detection when starting block with /
-    if (block.type !== "code" && value.startsWith("/") && !value.includes("\n") && !value.includes(" ")) {
+    if (block.type !== "code" && nextValue.startsWith("/") && !nextValue.includes("\n") && !nextValue.includes(" ")) {
       setSlash({
         blockId: block.id,
-        query: value.slice(1),
+        query: nextValue.slice(1),
         selectedIndex: 0,
         triggeredByButton: false,
       });
@@ -360,6 +389,19 @@ export function BlockEditor({
       }
     }
 
+    // Tab / Shift+Tab indents or outdents list items
+    if (isListType(block.type) && event.key === "Tab") {
+      event.preventDefault();
+      const currentIndent = block.indent ?? 0;
+      const nextIndent = event.shiftKey
+        ? Math.max(0, currentIndent - 1)
+        : Math.min(MAX_LIST_INDENT, currentIndent + 1);
+      if (nextIndent !== currentIndent) {
+        updateBlock(block.id, { indent: nextIndent });
+      }
+      return;
+    }
+
     // Code block allows normal Enter for newlines; Ctrl/Cmd+Enter or Shift+Enter exits to next block
     if (block.type === "code") {
       if (event.key === "Tab") {
@@ -380,32 +422,41 @@ export function BlockEditor({
       if (event.key === "Backspace" && block.text === "") {
         event.preventDefault();
         updateBlock(block.id, { type: "paragraph", language: undefined });
+        pendingFocusRef.current = { id: block.id, caret: "start" };
         return;
       }
       return;
     }
 
+    // Headings always stay single-line (even with Shift+Enter)
+    const isHeading = block.type === "h1" || block.type === "h2" || block.type === "h3";
+
     // Standard Enter (IME-safe) splits/adds next block
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && (!event.shiftKey || isHeading)) {
       event.preventDefault();
       if (isImeEnter(event)) return;
 
-      // Exiting an empty list/checklist/quote block turns it back into a paragraph
-      if (
-        block.text.trim() === "" &&
-        (block.type === "bullet" || block.type === "numbered" || block.type === "checklist" || block.type === "quote")
-      ) {
-        updateBlock(block.id, { type: "paragraph", checked: undefined });
+      // Exiting an empty list/checklist/quote block outdents or turns it back into a paragraph
+      if (block.text.trim() === "" && (isListType(block.type) || block.type === "quote")) {
+        if (isListType(block.type) && (block.indent ?? 0) > 0) {
+          updateBlock(block.id, { indent: (block.indent ?? 0) - 1 });
+        } else {
+          updateBlock(block.id, { type: "paragraph", checked: undefined, indent: undefined });
+          pendingFocusRef.current = { id: block.id, caret: "start" };
+        }
         return;
       }
 
       const el = event.currentTarget;
       const before = block.text.slice(0, el.selectionStart);
       const after = block.text.slice(el.selectionEnd);
-      const nextType: BlockType =
-        block.type === "bullet" || block.type === "numbered" || block.type === "checklist" ? block.type : "paragraph";
+      const nextType: BlockType = isListType(block.type) ? block.type : "paragraph";
 
-      const fresh = createBlock(nextType, after);
+      const fresh = createBlock(
+        nextType,
+        after,
+        isListType(nextType) ? { indent: block.indent ?? 0 } : undefined,
+      );
       const updated = blocks.map((b, idx) => (idx === index ? { ...b, text: before } : b));
       updated.splice(index + 1, 0, fresh);
       onChange(updated);
@@ -415,9 +466,15 @@ export function BlockEditor({
 
     // Backspace at empty block
     if (event.key === "Backspace" && block.text === "") {
+      if (isListType(block.type) && (block.indent ?? 0) > 0) {
+        event.preventDefault();
+        updateBlock(block.id, { indent: (block.indent ?? 0) - 1 });
+        return;
+      }
       if (block.type !== "paragraph") {
         event.preventDefault();
-        updateBlock(block.id, { type: "paragraph", checked: undefined });
+        updateBlock(block.id, { type: "paragraph", checked: undefined, indent: undefined });
+        pendingFocusRef.current = { id: block.id, caret: "start" };
         return;
       }
       if (blocks.length > 1) {
@@ -463,6 +520,7 @@ export function BlockEditor({
         type,
         checked: type === "checklist" ? false : undefined,
         language: type === "code" ? "" : undefined,
+        indent: isListType(type) ? 0 : undefined,
       });
       pendingFocusRef.current = { id: current.id, caret: "end" };
       return;
@@ -480,16 +538,27 @@ export function BlockEditor({
     insertBlockAfter(idx, type, "");
   }
 
-  // Compute sequential indices for numbered list blocks
+  // Compute sequential indices for numbered list blocks, scoped per indent level
   const numberedIndices = useMemo(() => {
     const map = new Map<string, number>();
-    let n = 0;
+    const counters = new Map<number, number>();
     for (let i = 0; i < blocks.length; i += 1) {
-      if (blocks[i].type === "numbered") {
-        n = i > 0 && blocks[i - 1].type === "numbered" ? n + 1 : 1;
-        map.set(blocks[i].id, n);
-      } else {
-        n = 0;
+      const block = blocks[i];
+      const prev = i > 0 ? blocks[i - 1] : null;
+      const indent = Math.max(0, block.indent ?? 0);
+      if (block.type === "numbered") {
+        if (!prev || !isListType(prev.type)) {
+          counters.clear();
+        } else {
+          for (const lvl of [...counters.keys()]) {
+            if (lvl > indent) counters.delete(lvl);
+          }
+        }
+        const n = (counters.get(indent) ?? 0) + 1;
+        counters.set(indent, n);
+        map.set(block.id, n);
+      } else if (!isListType(block.type)) {
+        counters.clear();
       }
     }
     return map;
@@ -554,6 +623,11 @@ export function BlockEditor({
       {mode === "preview" ? (
         <article className="space-y-3 rounded-xl border border-line bg-surface/50 p-5">
           {blocks.map((block) => {
+            const indentStyle =
+              isListType(block.type) && (block.indent ?? 0) > 0
+                ? { marginInlineStart: `${(block.indent ?? 0) * 1.5}rem` }
+                : undefined;
+
             switch (block.type) {
               case "h1":
                 return (
@@ -575,25 +649,37 @@ export function BlockEditor({
                 );
               case "bullet":
                 return (
-                  <div key={block.id} className="flex items-start gap-2.5 ps-2 text-sm leading-relaxed">
+                  <div
+                    key={block.id}
+                    style={indentStyle}
+                    className="flex items-start gap-2.5 ps-2 text-sm leading-relaxed"
+                  >
                     <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                    <p dir="auto" className="flex-1">
+                    <p dir="auto" className="flex-1 whitespace-pre-wrap">
                       {renderInlineMarkdown(block.text)}
                     </p>
                   </div>
                 );
               case "numbered":
                 return (
-                  <div key={block.id} className="flex items-start gap-2.5 ps-2 text-sm leading-relaxed">
+                  <div
+                    key={block.id}
+                    style={indentStyle}
+                    className="flex items-start gap-2.5 ps-2 text-sm leading-relaxed"
+                  >
                     <span className="shrink-0 font-medium text-muted">{numberedIndices.get(block.id)}.</span>
-                    <p dir="auto" className="flex-1">
+                    <p dir="auto" className="flex-1 whitespace-pre-wrap">
                       {renderInlineMarkdown(block.text)}
                     </p>
                   </div>
                 );
               case "checklist":
                 return (
-                  <div key={block.id} className="flex items-start gap-2.5 ps-1 text-sm leading-relaxed">
+                  <div
+                    key={block.id}
+                    style={indentStyle}
+                    className="flex items-start gap-2.5 ps-1 text-sm leading-relaxed"
+                  >
                     <button
                       type="button"
                       onClick={() => updateBlock(block.id, { checked: !block.checked })}
@@ -607,7 +693,7 @@ export function BlockEditor({
                     >
                       {block.checked && <Check className="size-3.5 stroke-[3]" aria-hidden="true" />}
                     </button>
-                    <p dir="auto" className={`flex-1 ${block.checked ? "text-muted line-through" : ""}`}>
+                    <p dir="auto" className={`flex-1 whitespace-pre-wrap ${block.checked ? "text-muted line-through" : ""}`}>
                       {renderInlineMarkdown(block.text)}
                     </p>
                   </div>
@@ -617,7 +703,7 @@ export function BlockEditor({
                   <blockquote
                     key={block.id}
                     dir="auto"
-                    className="border-s-4 border-accent/60 ps-4 text-sm italic text-muted"
+                    className="whitespace-pre-wrap border-s-4 border-accent/60 ps-4 text-sm italic text-muted"
                   >
                     {renderInlineMarkdown(block.text)}
                   </blockquote>
@@ -651,6 +737,10 @@ export function BlockEditor({
           {blocks.map((block, index) => {
             const isSlashOpen = slash?.blockId === block.id;
             const listNum = numberedIndices.get(block.id);
+            const indentStyle =
+              isListType(block.type) && (block.indent ?? 0) > 0
+                ? { marginInlineStart: `${(block.indent ?? 0) * 1.5}rem` }
+                : undefined;
 
             return (
               <Fragment key={block.id}>
@@ -693,7 +783,7 @@ export function BlockEditor({
                   </div>
 
                   {/* Block Content */}
-                  <div className="relative min-w-0 flex-1">
+                  <div className="relative min-w-0 flex-1" style={indentStyle}>
                     {block.type === "divider" ? (
                       <div className="flex items-center gap-2 py-2.5">
                         <hr className="flex-1 border-line" />
@@ -708,6 +798,7 @@ export function BlockEditor({
                             placeholder="language (e.g. ts, sql, bash)"
                             value={block.language ?? ""}
                             onChange={(event) => updateBlock(block.id, { language: event.target.value })}
+                            onBlur={onBlur}
                             className="w-44 bg-transparent font-mono text-xs text-muted outline-none placeholder:text-muted/60"
                           />
                           <span className="text-[11px] text-muted">Shift+Enter for next block</span>
@@ -718,6 +809,7 @@ export function BlockEditor({
                           placeholder="Write code..."
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
+                          onBlur={onBlur}
                           onChange={(value) => handleBlockTextChange(block, index, value)}
                           onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                           inputRef={(el) => {
@@ -747,6 +839,7 @@ export function BlockEditor({
                           placeholder="To-do item..."
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
+                          onBlur={onBlur}
                           onChange={(value) => handleBlockTextChange(block, index, value)}
                           onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                           inputRef={(el) => {
@@ -764,6 +857,7 @@ export function BlockEditor({
                           placeholder="List item..."
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
+                          onBlur={onBlur}
                           onChange={(value) => handleBlockTextChange(block, index, value)}
                           onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                           inputRef={(el) => {
@@ -783,6 +877,7 @@ export function BlockEditor({
                           placeholder="List item..."
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
+                          onBlur={onBlur}
                           onChange={(value) => handleBlockTextChange(block, index, value)}
                           onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                           inputRef={(el) => {
@@ -799,6 +894,7 @@ export function BlockEditor({
                           placeholder="Quote..."
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
+                          onBlur={onBlur}
                           onChange={(value) => handleBlockTextChange(block, index, value)}
                           onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                           inputRef={(el) => {
@@ -832,6 +928,7 @@ export function BlockEditor({
                         }
                         value={block.text}
                         onFocus={() => setActiveBlockId(block.id)}
+                        onBlur={onBlur}
                         onChange={(value) => handleBlockTextChange(block, index, value)}
                         onKeyDown={(event) => handleBlockKeyDown(block, index, event)}
                         inputRef={(el) => {

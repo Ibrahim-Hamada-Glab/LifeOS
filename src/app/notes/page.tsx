@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { NotesWorkspace, type FullNote } from "@/components/notes/notes-workspace";
+import { NotFoundError } from "@/services/errors";
 import { getPage, listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
@@ -22,7 +23,8 @@ export default async function NotesPage({ searchParams }: NotesPageProps) {
   if (candidateId) {
     try {
       initialSelected = getPage(candidateId);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
       if (pages[0]) {
         initialSelected = getPage(pages[0].id);
       }

@@ -18,18 +18,17 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { computeHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
+import { formatShortDate, greetingForHour } from "@/components/dashboard/ui-utils";
+import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 
 export type DashboardTask = {
   id: string;
   title: string;
-  description: string;
   status: "todo" | "in_progress" | "done";
   priority: "low" | "medium" | "high";
   dueDate: string | null;
-  tags: string[];
   projectId: string | null;
   order: number;
 };
@@ -44,7 +43,6 @@ export type DashboardHabit = {
 export type DashboardProject = {
   id: string;
   title: string;
-  description: string;
   color: string;
   status: "active" | "on_hold" | "completed" | "archived";
   targetDate: string | null;
@@ -86,12 +84,6 @@ const PRIORITY_STYLES: Record<DashboardTask["priority"], { label: string; classN
   },
 };
 
-function getGreetingForHour(hour: number): string {
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-}
-
 function formatLongDate(isoDate: string): string {
   const [y, m, d] = isoDate.split("-").map(Number);
   return new Intl.DateTimeFormat("en-US", {
@@ -100,11 +92,6 @@ function formatLongDate(isoDate: string): string {
     day: "numeric",
     year: "numeric",
   }).format(new Date(y, m - 1, d));
-}
-
-function formatShortDate(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(y, m - 1, d));
 }
 
 function formatRelativeTime(isoTimestamp: string, nowMs: number): string {
@@ -145,7 +132,6 @@ export function DashboardClient({
   const [quickPriority, setQuickPriority] = useState<DashboardTask["priority"]>("medium");
   const [addingTask, setAddingTask] = useState(false);
 
-  // Sync with router.refresh() updates (e.g. after QuickAddDialog submits)
   useEffect(() => setTasks(initialTasks), [initialTasks]);
   useEffect(() => setHabits(initialHabits), [initialHabits]);
   useEffect(() => setHabitLogs(initialHabitLogs), [initialHabitLogs]);
@@ -153,13 +139,12 @@ export function DashboardClient({
   useEffect(() => setNotes(initialNotes), [initialNotes]);
 
   useEffect(() => {
-    setGreeting(getGreetingForHour(new Date().getHours()));
+    setGreeting(greetingForHour(new Date().getHours()));
     setNowMs(Date.now());
   }, []);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
-  // Tasks due today (any status) + overdue incomplete tasks
   const todayTasks = useMemo(() => {
     const relevant = tasks.filter((task) => {
       if (!task.dueDate) return false;
@@ -181,27 +166,40 @@ export function DashboardClient({
 
   const doneTodayCount = useMemo(() => todayTasks.filter((t) => t.status === "done").length, [todayTasks]);
 
-  const habitStats = useMemo(
-    () =>
-      habits.map((habit) => ({
-        habit,
-        stats: computeHabitStreaks(habitLogs, habit.id, today),
-      })),
-    [habits, habitLogs, today],
-  );
+  // Single O(logs) pass for all habits
+  const habitStats = useMemo(() => {
+    const byId = computeAllHabitStreaks(
+      habitLogs,
+      habits.map((h) => h.id),
+      today,
+    );
+    return habits.map((habit) => ({
+      habit,
+      stats: byId.get(habit.id) ?? { current: 0, best: 0, totalCompleted: 0, completedToday: false },
+    }));
+  }, [habits, habitLogs, today]);
 
   const habitsDoneCount = useMemo(() => habitStats.filter((item) => item.stats.completedToday).length, [habitStats]);
   const habitPct = habits.length > 0 ? Math.round((habitsDoneCount / habits.length) * 100) : 0;
 
+  // Single O(tasks) pass grouping counts by projectId
   const activeProjects = useMemo(() => {
+    const countsByProject = new Map<string, { total: number; completed: number }>();
+    for (const task of tasks) {
+      if (!task.projectId) continue;
+      const entry = countsByProject.get(task.projectId) ?? { total: 0, completed: 0 };
+      entry.total += 1;
+      if (task.status === "done") entry.completed += 1;
+      countsByProject.set(task.projectId, entry);
+    }
+
     return projects
       .filter((project) => project.status === "active")
       .slice(0, 5)
       .map((project) => {
-        const linked = tasks.filter((t) => t.projectId === project.id);
-        const completed = linked.filter((t) => t.status === "done").length;
-        const pct = linked.length > 0 ? Math.round((completed / linked.length) * 100) : 0;
-        return { project, total: linked.length, completed, pct };
+        const counts = countsByProject.get(project.id) ?? { total: 0, completed: 0 };
+        const pct = counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0;
+        return { project, total: counts.total, completed: counts.completed, pct };
       });
   }, [projects, tasks]);
 
@@ -213,17 +211,32 @@ export function DashboardClient({
   const showingPinned = pinnedNotes.length > 0;
 
   async function toggleTaskDone(task: DashboardTask) {
+    const previousStatus = task.status;
     const nextStatus: DashboardTask["status"] = task.status === "done" ? "todo" : "done";
-    const previous = tasks;
     setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
       const updated = await apiFetch<DashboardTask>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((list) => list.map((item) => (item.id === task.id ? updated : item)));
+      setTasks((list) =>
+        list.map((item) =>
+          item.id === task.id
+            ? {
+                id: updated.id,
+                title: updated.title,
+                status: updated.status,
+                priority: updated.priority,
+                dueDate: updated.dueDate,
+                projectId: updated.projectId,
+                order: updated.order,
+              }
+            : item,
+        ),
+      );
     } catch {
-      setTasks(previous);
+      // Targeted single-item rollback
+      setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
       notify("Could not update task. Try again.");
     }
   }
@@ -238,7 +251,18 @@ export function DashboardClient({
         method: "POST",
         body: { title: trimmed, dueDate: today, priority: quickPriority },
       });
-      setTasks((list) => [...list, created]);
+      setTasks((list) => [
+        ...list,
+        {
+          id: created.id,
+          title: created.title,
+          status: created.status,
+          priority: created.priority,
+          dueDate: created.dueDate,
+          projectId: created.projectId,
+          order: created.order,
+        },
+      ]);
       setQuickTitle("");
       notify("Task added for today");
     } catch (cause) {
@@ -249,8 +273,10 @@ export function DashboardClient({
   }
 
   async function toggleHabitToday(habitId: string, currentlyCompleted: boolean) {
+    const existing = habitLogs.find((l) => l.habitId === habitId && l.date === today);
+    const hadEntry = Boolean(existing);
     const nextCompleted = !currentlyCompleted;
-    const previous = habitLogs;
+
     setHabitLogs((logs) => {
       const idx = logs.findIndex((l) => l.habitId === habitId && l.date === today);
       if (idx >= 0) {
@@ -265,7 +291,15 @@ export function DashboardClient({
         body: { habitId, date: today, completed: nextCompleted },
       });
     } catch {
-      setHabitLogs(previous);
+      // Targeted single-item rollback
+      setHabitLogs((logs) => {
+        if (!hadEntry) {
+          return logs.filter((l) => !(l.habitId === habitId && l.date === today));
+        }
+        return logs.map((l) =>
+          l.habitId === habitId && l.date === today ? { ...l, completed: currentlyCompleted } : l,
+        );
+      });
       notify("Could not update habit log. Try again.");
     }
   }
@@ -375,7 +409,7 @@ export function DashboardClient({
                     >
                       <button
                         type="button"
-                        onClick={() => toggleTaskDone(task)}
+                        onClick={() => void toggleTaskDone(task)}
                         aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
                         aria-pressed={done}
                         className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
@@ -531,7 +565,7 @@ export function DashboardClient({
                     <li key={habit.id}>
                       <button
                         type="button"
-                        onClick={() => toggleHabitToday(habit.id, checked)}
+                        onClick={() => void toggleHabitToday(habit.id, checked)}
                         aria-pressed={checked}
                         className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition-colors ${
                           checked

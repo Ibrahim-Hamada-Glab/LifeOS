@@ -16,9 +16,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { addDays, toLocalDate } from "@/lib/date";
-import { DailyJournal, type JournalEntryItem } from "./daily-journal";
+import {
+  DailyJournal,
+  extractJournalPreview,
+  type JournalEntryItem,
+  type JournalSummaryItem,
+} from "./daily-journal";
 import { HabitModal, type HabitItem } from "./habit-modal";
-import { computeHabitStreaks, type HabitLogLike } from "./streak";
+import { computeAllHabitStreaks, type HabitLogLike } from "./streak";
 
 type ActiveTab = "habits" | "journal";
 type GridPeriod = "week" | "month";
@@ -30,7 +35,6 @@ function parseIso(iso: string): Date {
 
 function getWeekDays(anchorIso: string): { iso: string; dayShort: string; dayNum: number }[] {
   const anchor = parseIso(anchorIso);
-  // Start week on Monday or Sunday — use Sunday-Saturday consistent with Calendar
   const start = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - anchor.getDay());
   const fmt = new Intl.DateTimeFormat("en-US", { weekday: "short" });
   return Array.from({ length: 7 }, (_, i) => {
@@ -62,21 +66,23 @@ export function HabitsWorkspace({
   initialJournalDate,
   initialHabits,
   initialLogs,
-  initialJournals,
+  initialActiveJournal,
+  initialRecentJournals,
 }: {
   today: string;
   initialTab: ActiveTab;
   initialJournalDate: string;
   initialHabits: HabitItem[];
   initialLogs: HabitLogLike[];
-  initialJournals: JournalEntryItem[];
+  initialActiveJournal: JournalEntryItem | null;
+  initialRecentJournals: JournalSummaryItem[];
 }) {
   const { notify } = useShell();
 
   const [tab, setTab] = useState<ActiveTab>(initialTab);
   const [habits, setHabits] = useState<HabitItem[]>(initialHabits);
   const [logs, setLogs] = useState<HabitLogLike[]>(initialLogs);
-  const [journals, setJournals] = useState<JournalEntryItem[]>(initialJournals);
+  const [recentJournals, setRecentJournals] = useState<JournalSummaryItem[]>(initialRecentJournals);
 
   const [period, setPeriod] = useState<GridPeriod>("week");
   const [cursorDate, setCursorDate] = useState(today);
@@ -85,7 +91,7 @@ export function HabitsWorkspace({
 
   useEffect(() => setHabits(initialHabits), [initialHabits]);
   useEffect(() => setLogs(initialLogs), [initialLogs]);
-  useEffect(() => setJournals(initialJournals), [initialJournals]);
+  useEffect(() => setRecentJournals(initialRecentJournals), [initialRecentJournals]);
   useEffect(() => setTab(initialTab), [initialTab]);
 
   const completedSet = useMemo(() => {
@@ -96,13 +102,10 @@ export function HabitsWorkspace({
     return set;
   }, [logs]);
 
-  const streakByHabit = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof computeHabitStreaks>>();
-    for (const habit of habits) {
-      map.set(habit.id, computeHabitStreaks(logs, habit.id, today));
-    }
-    return map;
-  }, [habits, logs, today]);
+  const streakByHabit = useMemo(
+    () => computeAllHabitStreaks(logs, habits.map((h) => h.id), today),
+    [habits, logs, today],
+  );
 
   const weekDays = useMemo(() => getWeekDays(cursorDate), [cursorDate]);
   const monthDays = useMemo(() => getMonthDays(cursorDate), [cursorDate]);
@@ -130,9 +133,13 @@ export function HabitsWorkspace({
   }, [habits, streakByHabit]);
 
   async function toggleLog(habitId: string, date: string) {
-    const key = `${habitId}:${date}`;
-    const nextCompleted = !completedSet.has(key);
-    const previous = logs;
+    // Disallow checking off future dates
+    if (date > today) return;
+
+    const existing = logs.find((l) => l.habitId === habitId && l.date === date);
+    const hadEntry = Boolean(existing);
+    const prevCompleted = existing?.completed ?? false;
+    const nextCompleted = !prevCompleted;
 
     setLogs((prev) => {
       const idx = prev.findIndex((l) => l.habitId === habitId && l.date === date);
@@ -148,7 +155,15 @@ export function HabitsWorkspace({
         body: { habitId, date, completed: nextCompleted },
       });
     } catch {
-      setLogs(previous);
+      // Targeted single-item rollback so concurrent toggles on other habits/dates stay intact
+      setLogs((prev) => {
+        if (!hadEntry) {
+          return prev.filter((l) => !(l.habitId === habitId && l.date === date));
+        }
+        return prev.map((l) =>
+          l.habitId === habitId && l.date === date ? { ...l, completed: prevCompleted } : l,
+        );
+      });
       notify("Could not save habit check-off.");
     }
   }
@@ -183,10 +198,17 @@ export function HabitsWorkspace({
   }
 
   const handleEntrySaved = useCallback((saved: JournalEntryItem) => {
-    setJournals((prev) => {
+    const summaryItem: JournalSummaryItem = {
+      id: saved.id,
+      date: saved.date,
+      preview: extractJournalPreview(saved.content),
+      mood: saved.mood,
+      updatedAt: saved.updatedAt,
+    };
+    setRecentJournals((prev) => {
       const idx = prev.findIndex((e) => e.date === saved.date);
-      if (idx >= 0) return prev.map((e, i) => (i === idx ? saved : e));
-      return [saved, ...prev];
+      if (idx >= 0) return prev.map((e, i) => (i === idx ? summaryItem : e));
+      return [summaryItem, ...prev];
     });
   }, []);
 
@@ -256,7 +278,8 @@ export function HabitsWorkspace({
           key={initialJournalDate}
           today={today}
           initialDate={initialJournalDate}
-          entries={journals}
+          initialActiveEntry={initialActiveJournal}
+          recentEntries={recentJournals}
           onEntrySaved={handleEntrySaved}
         />
       ) : (
@@ -447,7 +470,8 @@ export function HabitsWorkspace({
                           </th>
 
                           {weekDays.map((day) => {
-                            const done = completedSet.has(`${habit.id}:${day.iso}`);
+                            const isFuture = day.iso > today;
+                            const done = !isFuture && completedSet.has(`${habit.id}:${day.iso}`);
                             const isToday = day.iso === today;
                             return (
                               <td
@@ -456,10 +480,17 @@ export function HabitsWorkspace({
                               >
                                 <button
                                   type="button"
+                                  disabled={isFuture}
                                   onClick={() => void toggleLog(habit.id, day.iso)}
                                   aria-pressed={done}
-                                  aria-label={`${habit.title} on ${day.iso}: ${done ? "completed" : "not completed"}`}
-                                  className="mx-auto grid size-8 place-items-center rounded-lg border transition-all hover:scale-105 sm:size-9 sm:rounded-xl"
+                                  aria-label={
+                                    isFuture
+                                      ? `${habit.title} on ${day.iso}: future date`
+                                      : `${habit.title} on ${day.iso}: ${done ? "completed" : "not completed"}`
+                                  }
+                                  className={`mx-auto grid size-8 place-items-center rounded-lg border transition-all sm:size-9 sm:rounded-xl ${
+                                    isFuture ? "cursor-not-allowed opacity-35" : "hover:scale-105"
+                                  }`}
                                   style={
                                     done
                                       ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }
@@ -559,15 +590,23 @@ export function HabitsWorkspace({
                           </th>
 
                           {monthDays.map((day) => {
-                            const done = completedSet.has(`${habit.id}:${day.iso}`);
+                            const isFuture = day.iso > today;
+                            const done = !isFuture && completedSet.has(`${habit.id}:${day.iso}`);
                             return (
                               <td key={day.iso} className="px-0.5 py-1.5 text-center">
                                 <button
                                   type="button"
+                                  disabled={isFuture}
                                   onClick={() => void toggleLog(habit.id, day.iso)}
                                   aria-pressed={done}
-                                  aria-label={`${habit.title} on ${day.iso}: ${done ? "completed" : "not completed"}`}
-                                  className="mx-auto grid size-6 place-items-center rounded-md border transition-colors"
+                                  aria-label={
+                                    isFuture
+                                      ? `${habit.title} on ${day.iso}: future date`
+                                      : `${habit.title} on ${day.iso}: ${done ? "completed" : "not completed"}`
+                                  }
+                                  className={`mx-auto grid size-6 place-items-center rounded-md border transition-colors ${
+                                    isFuture ? "cursor-not-allowed opacity-30" : ""
+                                  }`}
                                   style={
                                     done
                                       ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }

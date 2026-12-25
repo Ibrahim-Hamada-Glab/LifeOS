@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, Sparkles, Sun, Trophy } from "lucide-react";
+import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkles, Sun, Trophy } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
@@ -15,13 +15,15 @@ export type JournalEntryItem = {
   updatedAt: string;
 };
 
-const MOODS = [
-  "😊 Great",
-  "🙂 Good",
-  "😐 Okay",
-  "😔 Low",
-  "😤 Stressed",
-] as const;
+export type JournalSummaryItem = {
+  id: string;
+  date: string;
+  preview: string;
+  mood: string | null;
+  updatedAt: string;
+};
+
+const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
 
 type SaveState = "saved" | "saving" | "unsaved" | "error";
 
@@ -42,15 +44,34 @@ function formatShortDate(iso: string): string {
   );
 }
 
+export function extractJournalPreview(content: string): string {
+  return content.replace(/^#{1,3}\s+.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+function sendKeepaliveJournalPut(payload: { date: string; content: string; mood: string | null }) {
+  try {
+    void fetch(`/api/journal/${payload.date}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: payload.content, mood: payload.mood }),
+      keepalive: true,
+    });
+  } catch {
+    // Best-effort flush during page unload
+  }
+}
+
 export function DailyJournal({
   today,
   initialDate,
-  entries,
+  initialActiveEntry,
+  recentEntries,
   onEntrySaved,
 }: {
   today: string;
   initialDate: string;
-  entries: JournalEntryItem[];
+  initialActiveEntry: JournalEntryItem | null;
+  recentEntries: JournalSummaryItem[];
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
   const { notify } = useShell();
@@ -60,52 +81,64 @@ export function DailyJournal({
   const winsId = useId();
 
   const [selectedDate, setSelectedDate] = useState(initialDate);
+  const [loadingDate, setLoadingDate] = useState(false);
 
-  const entryMap = useMemo(() => new Map(entries.map((e) => [e.date, e])), [entries]);
-
-  const initialEntry = entryMap.get(initialDate);
-  const [sections, setSections] = useState<JournalSections>(() =>
-    parseGuidedJournal(initialEntry?.content ?? ""),
+  // Cache full entries by date as they are loaded or saved
+  const fullCacheRef = useRef<Map<string, JournalEntryItem | null>>(
+    new Map([[initialDate, initialActiveEntry]]),
   );
-  const [mood, setMood] = useState<string | null>(initialEntry?.mood ?? null);
+
+  const [sections, setSections] = useState<JournalSections>(() =>
+    parseGuidedJournal(initialActiveEntry?.content ?? ""),
+  );
+  const [mood, setMood] = useState<string | null>(initialActiveEntry?.mood ?? null);
   const [saveState, setSaveState] = useState<SaveState>("saved");
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<{ date: string; content: string; mood: string | null } | null>(null);
   const activeDateRef = useRef(initialDate);
+  const switchSeqRef = useRef(0);
 
   const persistEntry = useCallback(
-    async (payload: { date: string; content: string; mood: string | null }) => {
-      setSaveState("saving");
+    async (payload: { date: string; content: string; mood: string | null }): Promise<boolean> => {
+      if (activeDateRef.current === payload.date) {
+        setSaveState("saving");
+      }
       try {
         const saved = await apiFetch<JournalEntryItem>(`/api/journal/${payload.date}`, {
           method: "PUT",
           body: { content: payload.content, mood: payload.mood },
         });
+        fullCacheRef.current.set(saved.date, saved);
         onEntrySaved(saved);
         if (activeDateRef.current === payload.date) {
-          setSaveState("saved");
+          setSaveState(pendingRef.current?.date === payload.date ? "unsaved" : "saved");
         }
+        return true;
       } catch (cause) {
+        // Restore failed payload unless newer edits for the same date already superseded it
+        if (!pendingRef.current || pendingRef.current.date !== payload.date) {
+          pendingRef.current = payload;
+        }
         if (activeDateRef.current === payload.date) {
           setSaveState("error");
         }
         notify(cause instanceof Error ? cause.message : "Could not save journal entry.");
+        return false;
       }
     },
     [notify, onEntrySaved],
   );
 
-  const flushPending = useCallback(async () => {
+  const flushPending = useCallback(async (): Promise<boolean> => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     const pending = pendingRef.current;
-    if (pending) {
-      pendingRef.current = null;
-      await persistEntry(pending);
-    }
+    if (!pending) return true;
+    pendingRef.current = null;
+    return persistEntry(pending);
   }, [persistEntry]);
 
   const scheduleSave = useCallback(
@@ -126,22 +159,73 @@ export function DailyJournal({
     [persistEntry],
   );
 
+  // Flush unsaved journal text with keepalive on unmount, pagehide, or tab hide
   useEffect(() => {
+    const flushBestEffort = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      const pending = pendingRef.current;
+      if (pending) {
+        pendingRef.current = null;
+        sendKeepaliveJournalPut(pending);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") flushBestEffort();
+    };
+
+    window.addEventListener("pagehide", flushBestEffort);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      window.removeEventListener("pagehide", flushBestEffort);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      flushBestEffort();
     };
   }, []);
 
   const switchDate = useCallback(
     async (nextDate: string) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || nextDate === activeDateRef.current) return;
-      await flushPending();
+      const seq = (switchSeqRef.current += 1);
+
+      const flushed = await flushPending();
+      if (!flushed || seq !== switchSeqRef.current) return;
+
+      let loaded: JournalEntryItem | null = null;
+      if (fullCacheRef.current.has(nextDate)) {
+        loaded = fullCacheRef.current.get(nextDate) ?? null;
+      } else {
+        setLoadingDate(true);
+        try {
+          const response = await fetch(`/api/journal/${nextDate}`);
+          if (response.status === 404) {
+            loaded = null;
+          } else if (!response.ok) {
+            const failure = await response.json().catch(() => null);
+            throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
+          } else {
+            loaded = await response.json();
+          }
+          fullCacheRef.current.set(nextDate, loaded);
+        } catch (cause) {
+          if (seq === switchSeqRef.current) {
+            notify(cause instanceof Error ? cause.message : "Could not load journal entry.");
+            setLoadingDate(false);
+          }
+          return;
+        } finally {
+          if (seq === switchSeqRef.current) setLoadingDate(false);
+        }
+      }
+
+      if (seq !== switchSeqRef.current) return;
       activeDateRef.current = nextDate;
       setSelectedDate(nextDate);
-
-      const existing = entryMap.get(nextDate);
-      setSections(parseGuidedJournal(existing?.content ?? ""));
-      setMood(existing?.mood ?? null);
+      setSections(parseGuidedJournal(loaded?.content ?? ""));
+      setMood(loaded?.mood ?? null);
       setSaveState("saved");
 
       if (typeof window !== "undefined") {
@@ -151,7 +235,7 @@ export function DailyJournal({
         window.history.replaceState(null, "", url.toString());
       }
     },
-    [entryMap, flushPending],
+    [flushPending, notify],
   );
 
   function updateSection(key: keyof JournalSections, value: string) {
@@ -172,13 +256,13 @@ export function DailyJournal({
     void persistEntry({ date: selectedDate, content, mood: nextMood });
   }
 
-  const recentEntries = useMemo(
+  const visibleRecentEntries = useMemo(
     () =>
-      entries
-        .filter((e) => e.content.trim().length > 0 || e.mood !== null)
+      recentEntries
+        .filter((e) => e.preview.length > 0 || e.mood !== null)
         .sort((a, b) => b.date.localeCompare(a.date))
         .slice(0, 14),
-    [entries],
+    [recentEntries],
   );
 
   return (
@@ -199,19 +283,35 @@ export function DailyJournal({
             <span
               role="status"
               aria-live="polite"
-              className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs text-muted"
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                saveState === "error"
+                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  : "bg-bg text-muted"
+              }`}
             >
-              {saveState === "saving" && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
-              {saveState === "saved" && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
+              {(saveState === "saving" || loadingDate) && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+              {saveState === "saved" && !loadingDate && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
               <span>
-                {saveState === "saving"
-                  ? "Saving..."
-                  : saveState === "unsaved"
-                    ? "Editing..."
-                    : saveState === "error"
-                      ? "Save failed"
-                      : "Saved"}
+                {loadingDate
+                  ? "Loading..."
+                  : saveState === "saving"
+                    ? "Saving..."
+                    : saveState === "unsaved"
+                      ? "Editing..."
+                      : saveState === "error"
+                        ? "Save failed"
+                        : "Saved"}
               </span>
+              {saveState === "error" && (
+                <button
+                  type="button"
+                  onClick={() => void flushPending()}
+                  className="ms-1 inline-flex items-center gap-0.5 font-semibold underline hover:no-underline"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              )}
             </span>
 
             <div className="inline-flex items-center rounded-xl border border-line bg-bg p-0.5">
@@ -341,17 +441,16 @@ export function DailyJournal({
       {/* Recent Journal Entries Sidebar */}
       <aside className="rounded-2xl border border-line bg-surface p-4">
         <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted uppercase">
-          Recent Entries ({recentEntries.length})
+          Recent Entries ({visibleRecentEntries.length})
         </h3>
-        {recentEntries.length === 0 ? (
+        {visibleRecentEntries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted">
             Your saved journal entries will appear here as you write.
           </p>
         ) : (
           <ul className="space-y-1.5">
-            {recentEntries.map((entry) => {
+            {visibleRecentEntries.map((entry) => {
               const active = entry.date === selectedDate;
-              const preview = entry.content.replace(/^#{1,3}\s+.*$/gm, "").trim();
               return (
                 <li key={entry.id}>
                   <button
@@ -370,9 +469,9 @@ export function DailyJournal({
                       </span>
                       {entry.mood && <span>{entry.mood.split(" ")[0]}</span>}
                     </div>
-                    {preview && (
+                    {entry.preview && (
                       <p dir="auto" className="mt-1 line-clamp-2 text-[11px] text-muted">
-                        {preview}
+                        {entry.preview}
                       </p>
                     )}
                   </button>

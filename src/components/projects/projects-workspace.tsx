@@ -191,7 +191,7 @@ export function ProjectsWorkspace({
   }
 
   async function handleQuickStatusChange(project: ProjectItem, status: ProjectStatus) {
-    const previous = projects;
+    const previousStatus = project.status;
     setProjects((prev) => prev.map((p) => (p.id === project.id ? { ...p, status } : p)));
     try {
       const updated = await apiFetch<ProjectItem>(`/api/projects/${project.id}`, {
@@ -200,14 +200,14 @@ export function ProjectsWorkspace({
       });
       setProjects((prev) => prev.map((p) => (p.id === project.id ? updated : p)));
     } catch {
-      setProjects(previous);
+      setProjects((prev) => prev.map((p) => (p.id === project.id ? { ...p, status: previousStatus } : p)));
       notify("Could not update project status.");
     }
   }
 
   async function toggleLinkedTask(task: ProjectTaskSummary) {
+    const previousStatus = task.status;
     const nextStatus: ProjectTaskSummary["status"] = task.status === "done" ? "todo" : "done";
-    const previous = tasks;
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
     try {
       const updated = await apiFetch<ProjectTaskSummary>(`/api/tasks/${task.id}`, {
@@ -216,7 +216,7 @@ export function ProjectsWorkspace({
       });
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
     } catch {
-      setTasks(previous);
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: previousStatus } : t)));
       notify("Could not update task.");
     }
   }

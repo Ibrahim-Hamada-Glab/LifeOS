@@ -57,7 +57,4 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; badgeClass: st
   },
 };
 
-export function formatShortDueDate(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(y, m - 1, d));
-}
+export { formatShortDate as formatShortDueDate } from "@/components/dashboard/ui-utils";

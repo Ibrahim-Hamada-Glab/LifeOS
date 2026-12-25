@@ -2,6 +2,7 @@
 
 import { Trash2, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { ACCENT_SWATCHES, DEFAULT_ACCENT } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
 
 export type HabitItem = {
@@ -13,16 +14,6 @@ export type HabitItem = {
 };
 
 const HABIT_EMOJIS = ["💧", "📖", "🏃", "🧘", "✍️", "💪", "🥗", "😴", "🧠", "🎸", "🌿", "☀️"];
-const HABIT_COLORS = [
-  "#6366F1",
-  "#0EA5E9",
-  "#10B981",
-  "#F59E0B",
-  "#F43F5E",
-  "#8B5CF6",
-  "#EC4899",
-  "#14B8A6",
-];
 
 export function HabitModal({
   habit,
@@ -41,7 +32,7 @@ export function HabitModal({
 
   const [title, setTitle] = useState(habit?.title ?? "");
   const [icon, setIcon] = useState(habit?.icon ?? "✨");
-  const [color, setColor] = useState(habit?.color ?? "#6366F1");
+  const [color, setColor] = useState(habit?.color ?? DEFAULT_ACCENT);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -60,7 +51,7 @@ export function HabitModal({
         {
           title: trimmed,
           icon: icon.trim() ? icon.trim() : null,
-          color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#6366F1",
+          color: /^#[0-9a-f]{6}$/i.test(color) ? color : DEFAULT_ACCENT,
         },
         habit?.id,
       );
@@ -165,7 +156,7 @@ export function HabitModal({
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            {HABIT_COLORS.map((swatch) => (
+            {ACCENT_SWATCHES.map((swatch) => (
               <button
                 key={swatch}
                 type="button"

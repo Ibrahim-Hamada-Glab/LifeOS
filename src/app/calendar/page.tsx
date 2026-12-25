@@ -1,21 +1,52 @@
 import type { Metadata } from "next";
-import { CalendarWorkspace } from "@/components/calendar/calendar-workspace";
-import { todayLocal } from "@/lib/date";
+import { CalendarWorkspace, type CalendarJournalSummary } from "@/components/calendar/calendar-workspace";
+import { extractJournalPreview } from "@/components/habits/daily-journal";
+import { addDays, toLocalDate, todayLocal } from "@/lib/date";
 import { listJournalEntries } from "@/services/journal";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
 export const metadata: Metadata = { title: "Calendar" };
 
+function initialMonthWindow(todayIso: string): { from: string; to: string } {
+  const [y, m] = todayIso.split("-").map(Number);
+  const firstOfMonth = toLocalDate(new Date(y, m - 1, 1));
+  const lastOfMonth = toLocalDate(new Date(y, m, 0));
+  return {
+    from: addDays(firstOfMonth, -7),
+    to: addDays(lastOfMonth, 7),
+  };
+}
+
 export default function CalendarPage() {
   const today = todayLocal();
-  const tasks = listTasks();
-  const journals = listJournalEntries();
+  const { from, to } = initialMonthWindow(today);
+
+  const tasks = listTasks({ dueFrom: from, dueTo: to }).map(
+    ({ id, title, status, priority, dueDate, projectId, order }) => ({
+      id,
+      title,
+      status,
+      priority,
+      dueDate,
+      projectId,
+      order,
+    }),
+  );
+
+  const journals: CalendarJournalSummary[] = listJournalEntries({ from, to }).map((entry) => ({
+    id: entry.id,
+    date: entry.date,
+    preview: extractJournalPreview(entry.content),
+    mood: entry.mood,
+  }));
+
   const projects = listProjects().map(({ id, title, color }) => ({ id, title, color }));
 
   return (
     <CalendarWorkspace
       today={today}
+      initialRange={{ from, to }}
       initialTasks={tasks}
       initialJournals={journals}
       initialProjects={projects}

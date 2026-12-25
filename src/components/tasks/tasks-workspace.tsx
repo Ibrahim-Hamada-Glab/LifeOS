@@ -14,9 +14,11 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { registerTag } from "@/components/dashboard/ui-utils";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { KanbanBoard } from "./kanban-board";
+import { reorderKanbanColumn } from "./kanban-order";
 import { TaskEditModal } from "./task-modal";
 import {
   formatShortDueDate,
@@ -125,7 +127,8 @@ export function TasksWorkspace({
       if (dateScope === "overdue" && !(task.dueDate !== null && task.dueDate < today && task.status !== "done")) {
         return false;
       }
-      if (statusFilter !== "all" && task.status !== statusFilter) return false;
+      // Only apply statusFilter in List view so hidden filters never hide Kanban columns
+      if (view === "list" && statusFilter !== "all" && task.status !== statusFilter) return false;
       if (priorityFilter !== "all" && task.priority !== priorityFilter) return false;
       if (projectFilter && task.projectId !== projectFilter) return false;
       if (tagFilter && !task.tags.includes(tagFilter)) return false;
@@ -139,7 +142,7 @@ export function TasksWorkspace({
       }
       return true;
     });
-  }, [tasks, dateScope, today, statusFilter, priorityFilter, projectFilter, tagFilter, searchQuery]);
+  }, [tasks, dateScope, today, view, statusFilter, priorityFilter, projectFilter, tagFilter, searchQuery]);
 
   const editingTask = useMemo(
     () => (editingTaskId ? tasks.find((t) => t.id === editingTaskId) ?? null : null),
@@ -150,16 +153,15 @@ export function TasksWorkspace({
     async (name: string) => {
       if (allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) return;
       try {
-        const created = await apiFetch<TaskTagOption>("/api/tags", {
-          method: "POST",
-          body: { name },
-        });
-        setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-      } catch {
-        // Ignore 409 conflict
+        const created = await registerTag(name);
+        if (created) {
+          setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        }
+      } catch (cause) {
+        notify(cause instanceof Error ? cause.message : "Could not register tag globally.");
       }
     },
-    [allTags],
+    [allTags, notify],
   );
 
   async function handleQuickAdd(event: FormEvent<HTMLFormElement>) {
@@ -188,7 +190,7 @@ export function TasksWorkspace({
     }
   }
 
-  async function handleColumnQuickAdd(status: TaskStatus, title: string) {
+  async function handleColumnQuickAdd(status: TaskStatus, title: string): Promise<boolean> {
     try {
       const created = await apiFetch<TaskItem>("/api/tasks", {
         method: "POST",
@@ -201,8 +203,10 @@ export function TasksWorkspace({
       });
       setTasks((prev) => [...prev, created]);
       notify("Task added");
+      return true;
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "Could not add task.");
+      return false;
     }
   }
 
@@ -222,9 +226,16 @@ export function TasksWorkspace({
     notify("Task deleted");
   }
 
-  async function toggleDone(task: TaskItem) {
-    const nextStatus: TaskStatus = task.status === "done" ? "todo" : "done";
-    const previous = tasks;
+  async function handleInlineDelete(id: string) {
+    try {
+      await handleDeleteTask(id);
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "Could not delete task.");
+    }
+  }
+
+  async function updateTaskStatus(task: TaskItem, nextStatus: TaskStatus, errorMsg: string) {
+    const previousStatus = task.status;
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
     try {
       const updated = await apiFetch<TaskItem>(`/api/tasks/${task.id}`, {
@@ -233,71 +244,66 @@ export function TasksWorkspace({
       });
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
     } catch {
-      setTasks(previous);
-      notify("Could not update task.");
+      // Targeted single-item rollback so concurrent updates to other tasks are never reverted
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: previousStatus } : t)));
+      notify(errorMsg);
     }
   }
 
-  async function cycleStatus(task: TaskItem) {
+  function toggleDone(task: TaskItem) {
+    const nextStatus: TaskStatus = task.status === "done" ? "todo" : "done";
+    void updateTaskStatus(task, nextStatus, "Could not update task.");
+  }
+
+  function cycleStatus(task: TaskItem) {
     const order: TaskStatus[] = ["todo", "in_progress", "done"];
     const nextStatus = order[(order.indexOf(task.status) + 1) % order.length];
-    const previous = tasks;
-    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
-    try {
-      const updated = await apiFetch<TaskItem>(`/api/tasks/${task.id}`, {
-        method: "PATCH",
-        body: { status: nextStatus },
-      });
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
-    } catch {
-      setTasks(previous);
-      notify("Could not update task status.");
-    }
+    void updateTaskStatus(task, nextStatus, "Could not update task status.");
   }
 
-  async function handleMoveKanbanTask(taskId: string, nextStatus: TaskStatus, targetIndex: number) {
-    const previous = tasks;
-    const moving = tasks.find((t) => t.id === taskId);
-    if (!moving) return;
+  async function handleMoveKanbanTask(taskId: string, nextStatus: TaskStatus, beforeTaskId: string | null) {
+    const movingOrig = tasks.find((t) => t.id === taskId);
+    if (!movingOrig) return;
 
-    // Build the updated order for the destination column
-    const destWithoutMoving = tasks
-      .filter((t) => t.status === nextStatus && t.id !== taskId)
-      .sort((a, b) => a.order - b.order);
+    const { nextTasks, patches } = reorderKanbanColumn(tasks, taskId, nextStatus, beforeTaskId);
+    if (patches.length === 0) return;
 
-    const clamped = Math.max(0, Math.min(targetIndex, destWithoutMoving.length));
-    const reorderedDest = [
-      ...destWithoutMoving.slice(0, clamped),
-      { ...moving, status: nextStatus },
-      ...destWithoutMoving.slice(clamped),
-    ].map((t, idx) => ({ ...t, order: idx }));
-
-    const changedOrderMap = new Map(reorderedDest.map((t) => [t.id, t]));
-    setTasks((prev) => prev.map((t) => changedOrderMap.get(t.id) ?? t));
+    setTasks(nextTasks);
 
     try {
-      // Persist moved task status + new orders for changed items
-      const patches = reorderedDest.filter((t) => {
-        const orig = previous.find((p) => p.id === t.id);
-        return !orig || orig.status !== t.status || orig.order !== t.order;
-      });
-      await Promise.all(
-        patches.map((t) =>
-          apiFetch<TaskItem>(`/api/tasks/${t.id}`, {
+      const results = await Promise.all(
+        patches.map((p) =>
+          apiFetch<TaskItem>(`/api/tasks/${p.id}`, {
             method: "PATCH",
-            body: { status: t.status, order: t.order },
+            body: { status: p.status, order: p.order },
           }),
         ),
       );
+      const savedById = new Map(results.map((r) => [r.id, r]));
+      setTasks((prev) => prev.map((t) => savedById.get(t.id) ?? t));
     } catch {
-      setTasks(previous);
-      notify("Could not move task. Reverted changes.");
+      // For a single-card patch revert that card; for multi-card rebalance re-sync authoritative state from SQLite
+      if (patches.length === 1) {
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, status: movingOrig.status, order: movingOrig.order } : t,
+          ),
+        );
+      } else {
+        try {
+          const fresh = await apiFetch<TaskItem[]>("/api/tasks");
+          setTasks(fresh);
+        } catch {
+          // Leave current state if refresh also failed
+        }
+      }
+      notify("Could not save new task order.");
     }
   }
 
   const hasActiveFilters =
     dateScope !== "all" ||
-    statusFilter !== "all" ||
+    (view === "list" && statusFilter !== "all") ||
     priorityFilter !== "all" ||
     Boolean(projectFilter) ||
     Boolean(tagFilter) ||
@@ -579,7 +585,7 @@ export function TasksWorkspace({
                   >
                     <button
                       type="button"
-                      onClick={() => void toggleDone(task)}
+                      onClick={() => toggleDone(task)}
                       aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
                       aria-pressed={done}
                       className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
@@ -641,7 +647,7 @@ export function TasksWorkspace({
 
                       <button
                         type="button"
-                        onClick={() => void cycleStatus(task)}
+                        onClick={() => cycleStatus(task)}
                         title="Click to cycle status"
                         className={`rounded-md border px-2 py-0.5 font-medium ${
                           task.status === "done"
@@ -684,7 +690,7 @@ export function TasksWorkspace({
 
                       <button
                         type="button"
-                        onClick={() => void handleDeleteTask(task.id)}
+                        onClick={() => void handleInlineDelete(task.id)}
                         aria-label={`Delete "${task.title}"`}
                         className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
                       >
