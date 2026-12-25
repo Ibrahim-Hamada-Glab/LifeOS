@@ -161,11 +161,12 @@ function registerTools(server: McpServer) {
   server.registerTool(
     "list_projects",
     {
-      description: "List projects with their task progress, optionally filtered by status.",
-      inputSchema: z.strictObject({ status: z.enum(PROJECT_STATUSES).optional() }),
+      description: "List projects with their task progress one page at a time, optionally filtered by status.",
+      inputSchema: z.strictObject({ status: z.enum(PROJECT_STATUSES).optional(), ...pagingInput }),
       annotations: READ,
     },
-    (filter) => reply(() => listProjectsWithProgress(filter)),
+    ({ status, ...page }) =>
+      reply(() => readPage(page, (paging) => listProjectsWithProgress({ status, ...paging }))),
   );
   server.registerTool(
     "create_project",

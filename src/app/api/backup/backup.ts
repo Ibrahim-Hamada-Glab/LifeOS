@@ -75,19 +75,15 @@ const isLocalSetting = (key: unknown) => key === SEEDED_KEY || String(key).start
 
 export function exportBackup(): Backup {
   // One transaction, so a write by another process cannot land between two tables.
-  const data = getDb().transaction((tx) =>
-    Object.fromEntries(
+  const { schemaVersion, data } = getDb().transaction((tx) => ({
+    // Counted in the database: the files on disk may already be newer than the open database.
+    schemaVersion: tx.get<{ applied: number }>(sql`SELECT count(*) AS applied FROM __drizzle_migrations`).applied,
+    data: Object.fromEntries(
       TABLES.map(({ name, table }) => [name, tx.all<Backup["data"][string][number]>(sql`SELECT * FROM ${table}`)]),
     ),
-  );
+  }));
   data[SETTINGS] = data[SETTINGS].filter((row) => !isLocalSetting(row.key));
-  return {
-    app: "lifeos",
-    version: FORMAT_VERSION,
-    schemaVersion: readMigrations().length,
-    exportedAt: new Date().toISOString(),
-    data,
-  };
+  return { app: "lifeos", version: FORMAT_VERSION, schemaVersion, exportedAt: new Date().toISOString(), data };
 }
 
 /** Fills a database that has the backup's own schema. Names are checked, as they end up in SQL. */
@@ -122,12 +118,15 @@ export function upgradeBackup({ schemaVersion, data }: Backup, migrations = read
   }
   const sqlite = new Database(":memory:");
   try {
-    // As in src/db/client.ts, table rebuilds must not cascade. Links are checked on the real import.
+    // Table rebuilds must not cascade, and links are checked on the real import. As in
+    // src/db/client.ts, the transaction makes SQLite ignore migrations that change this pragma.
     sqlite.pragma("foreign_keys = OFF");
     const migrate = (steps: Migrations) => steps.forEach((step) => step.sql.forEach((statement) => sqlite.exec(statement)));
-    migrate(migrations.slice(0, schemaVersion));
-    sqlite.transaction(() => loadRows(sqlite, data))();
-    migrate(migrations.slice(schemaVersion));
+    sqlite.transaction(() => {
+      migrate(migrations.slice(0, schemaVersion));
+      loadRows(sqlite, data);
+      migrate(migrations.slice(schemaVersion));
+    })();
 
     const db = drizzle(sqlite, { schema });
     const rows = Object.fromEntries(TABLES.map(({ name, table }) => [name, db.select().from(table).all()]));

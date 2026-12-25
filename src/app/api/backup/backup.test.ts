@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { beforeAll, expect, it } from "vitest";
 import { getDb } from "@/db/client";
@@ -100,6 +101,20 @@ it("runs newer migrations on an older backup", () => {
   backup.schemaVersion = 1;
   backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
   expect(upgradeBackup(backup, migrations).journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+});
+
+it("loads child rows before their parents after a migration that rebuilt a table", () => {
+  // Drizzle ends every table rebuild with this pragma.
+  const migrations = [...readMigrationFiles({ migrationsFolder: "drizzle" }), { sql: ["PRAGMA foreign_keys=ON;"] }];
+  const backup = { ...exported(), schemaVersion: migrations.length };
+  expect(upgradeBackup(backup, migrations).chatMessages).toHaveLength(1);
+});
+
+it("labels an export with the version of the open database, not of the files on disk", () => {
+  const { schemaVersion } = exported();
+  getDb().run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('test', 0)`);
+  expect(exported().schemaVersion).toBe(schemaVersion + 1);
+  getDb().run(sql`DELETE FROM __drizzle_migrations WHERE hash = 'test'`);
 });
 
 it("keeps the current data when an import is rejected", async () => {

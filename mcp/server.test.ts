@@ -66,6 +66,14 @@ describe("tools", () => {
     expect((await callRaw("list_tasks", { limit: 501 })).isError).toBe(true);
   });
 
+  it("lists projects one page at a time", async () => {
+    for (const title of ["P1", "P2", "P3"]) await call("create_project", { title, status: "on_hold" });
+    const first = await call("list_projects", { status: "on_hold", limit: 2 });
+    expect(first).toMatchObject({ items: [{ progress: { total: 0 } }, {}], nextOffset: 2 });
+    const last = await call("list_projects", { status: "on_hold", limit: 2, offset: 2 });
+    expect(last).toMatchObject({ items: [{}], nextOffset: null });
+  });
+
   it("tracks project progress as tasks are completed", async () => {
     const project = await call("create_project", { title: "Launch" });
     const first = await call("create_task", { title: "A", projectId: project.id, dueDate: "2020-01-01" });
