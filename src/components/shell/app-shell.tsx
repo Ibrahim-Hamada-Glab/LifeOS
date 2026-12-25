@@ -95,8 +95,9 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
       <div className="flex min-w-0 flex-1 flex-col">
         {isGuest && <GuestSession />}
         <TopBar />
-        {/* relative keeps visually hidden labels inside this scroll area, so the page gets no second scrollbar. */}
-        <main id={MAIN_ID} tabIndex={-1} className="relative flex-1 overflow-y-auto p-4 outline-none sm:p-8">
+        {/* relative keeps visually hidden labels inside this scroll area, so the page gets no second scrollbar.
+            No tabIndex: a click on blank space would focus main, and chat and notes would not return focus. */}
+        <main id={MAIN_ID} className="relative flex-1 overflow-y-auto p-4 sm:p-8">
           {children}
         </main>
       </div>
