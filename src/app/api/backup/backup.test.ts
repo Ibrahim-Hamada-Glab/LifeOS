@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { beforeAll, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions, settings } from "@/db/schema";
@@ -10,7 +11,7 @@ import { createPage, listPages, updatePage } from "@/services/pages";
 import { getSettings, updateSettings } from "@/services/settings";
 import { createTag } from "@/services/tags";
 import { createTask, listTasks } from "@/services/tasks";
-import { backupSchema, clearAllData, exportBackup, importBackup } from "./backup";
+import { backupSchema, clearAllData, exportBackup, importBackup, upgradeBackup, type Backup } from "./backup";
 import { DELETE, GET, POST } from "./route";
 
 const context = { params: Promise.resolve({}) };
@@ -38,12 +39,26 @@ beforeAll(() => {
     .run();
 });
 
+const saveAiSettings = (value: string) =>
+  getDb()
+    .insert(settings)
+    .values(["aiApiKey", "aiBaseUrl"].map((key) => ({ key, value: JSON.stringify(value) })))
+    .run();
+const aiSettings = () =>
+  getDb()
+    .select()
+    .from(settings)
+    .all()
+    .filter((row) => row.key.startsWith("ai"))
+    .map((row) => JSON.parse(row.value));
+
 it("restores an identical copy after a clear, over HTTP", async () => {
   const before = await (await GET(new Request(URL_), context)).json();
   expect((await DELETE(new Request(URL_, { method: "DELETE" }), context)).status).toBe(200);
   expect(listPages()).toEqual([]);
   expect((await post(before)).status).toBe(200);
   expect(exported().data).toEqual(before.data);
+  expect(getSettings().theme).toBe("light");
 });
 
 it("restores more rows than fit in one insert", () => {
@@ -54,28 +69,59 @@ it("restores more rows than fit in one insert", () => {
   expect(listTasks()).toHaveLength(1201);
 });
 
-it("clears settings but keeps the marker that stops starter data from returning", () => {
+it("clears settings and AI keys but keeps the marker that stops starter data from returning", () => {
   const backup = exported();
+  saveAiSettings("secret");
   clearAllData();
   expect(getSettings().theme).toBe("dark");
   expect(getDb().select().from(settings).all().map((row) => row.key)).toEqual(["seededAt"]);
   importBackup(backup);
 });
 
+it("never exports AI settings, and keeps the local ones on import", () => {
+  saveAiSettings("local");
+  const backup = exported();
+  expect(JSON.stringify(backup)).not.toContain("aiApiKey");
+  backup.data.settings.push({ key: "aiApiKey", value: '"from file"' });
+  importBackup(backup);
+  expect(aiSettings()).toEqual(["local", "local"]);
+});
+
+it("runs newer migrations on an older backup", () => {
+  const [first, ...rest] = readMigrationFiles({ migrationsFolder: "drizzle" });
+  // Pretend the first version called the mood column "feeling" and a later one renamed it.
+  const migrations = [
+    { sql: first.sql.map((statement) => statement.replace("`mood`", "`feeling`")) },
+    ...rest,
+    { sql: ["ALTER TABLE journalEntries RENAME COLUMN feeling TO mood"] },
+  ];
+  const backup = exported();
+  const { mood: _mood, ...entry } = backup.data.journalEntries[0];
+  backup.schemaVersion = 1;
+  backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
+  expect(upgradeBackup(backup, migrations).journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+});
+
 it("keeps the current data when an import is rejected", async () => {
   createTask({ title: "Keep me" });
   const before = exported();
-  const reject = async (change: (data: typeof before.data) => void) => {
+  const reject = async (change: (backup: Backup) => void, message: RegExp) => {
     const bad = structuredClone(before);
-    change(bad.data);
-    expect((await post(bad)).status).toBe(400);
+    change(bad);
+    const response = await post(bad);
+    expect((await response.json()).error).toMatch(message);
+    expect(response.status).toBe(400);
     expect(exported().data).toEqual(before.data);
   };
-  await reject((data) => (data.pages[0].parentId = "missing"));
-  await reject((data) => (data.tasks[0].status = "unknown"));
-  await reject((data) => (data.tasks[0].dueDate = "tomorrow"));
-  await reject((data) => (data.pages[0].surprise = 1));
-  await reject((data) => data.settings.push({ key: "direction", value: '"sideways"' }));
-  await reject((data) => delete (data as Record<string, unknown>).habits);
+  await reject(({ data }) => (data.pages[0].parentId = "missing"), /linked item/);
+  await reject(({ data }) => (data.tasks[0].status = "unknown"), /status/);
+  await reject(({ data }) => (data.tasks[0].dueDate = "tomorrow"), /dueDate/);
+  await reject(({ data }) => (data.tasks[0].title = null), /invalid rows/);
+  await reject(({ data }) => data.tasks.push(data.tasks[0]), /invalid rows/);
+  await reject(({ data }) => (data.pages[0]['x") --'] = 1), /unknown column/);
+  await reject(({ data }) => (data.surprise = []), /unknown table/);
+  await reject(({ data }) => delete data.habits, /missing a table: habits/);
+  await reject(({ data }) => data.settings.push({ key: "direction", value: '"sideways"' }), /direction/);
+  await reject((backup) => (backup.schemaVersion = 99), /newer version/);
   expect((await post({ hello: "world" })).status).toBe(400);
 });

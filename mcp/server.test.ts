@@ -50,7 +50,20 @@ describe("tools", () => {
     await call("update_note", { id: note.id, content: "two" });
     expect(await call("get_note", { id: note.id })).toMatchObject({ title: "Zebra plan", content: "two" });
     expect(await call("search_all", { query: "zebra" })).toMatchObject([{ type: "page", id: note.id }]);
-    expect((await call("list_notes")).map((n: { id: string }) => n.id)).toContain(note.id);
+    expect((await call("list_notes")).items.map((n: { id: string }) => n.id)).toContain(note.id);
+  });
+
+  it("lists tasks one page at a time", async () => {
+    const project = await call("create_project", { title: "Paging" });
+    for (const title of ["1", "2", "3"]) await call("create_task", { title, projectId: project.id });
+    const list = async (args: Record<string, unknown>) => {
+      const { items, nextOffset } = await call("list_tasks", { projectId: project.id, ...args });
+      return { titles: items.map((task: { title: string }) => task.title), nextOffset };
+    };
+    expect(await list({ limit: 2 })).toEqual({ titles: ["1", "2"], nextOffset: 2 });
+    expect(await list({ limit: 2, offset: 2 })).toEqual({ titles: ["3"], nextOffset: null });
+    expect(await list({ limit: 3 })).toEqual({ titles: ["1", "2", "3"], nextOffset: null });
+    expect((await callRaw("list_tasks", { limit: 501 })).isError).toBe(true);
   });
 
   it("tracks project progress as tasks are completed", async () => {

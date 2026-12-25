@@ -17,8 +17,7 @@ If `npm install` fails while compiling `better-sqlite3`, run `npm install --igno
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` | Check types |
-| `npm test` | Test the services |
-| `npx vitest run --config mcp/vitest.config.mts` | Test the MCP server and backups |
+| `npm test` | Run all tests |
 | `npm run build:mcp` | Build the MCP server to `mcp/server.mjs` |
 | `npm run mcp` | Run the MCP server from source |
 
@@ -32,7 +31,7 @@ The `lifeos` MCP server lets AI agents on your computer read and update your dat
 npm run build:mcp
 ```
 
-**2. Add it to your client.** Replace both paths below with absolute paths on your computer. On Windows, write each `\` as `\\` in JSON files. If the file already lists other servers, add only the `lifeos` entry.
+**2. Add it to your client.** The Settings page shows this config with your own paths, ready to copy. To write it by hand, replace both paths below with absolute paths on your computer. On Windows, write each `\` as `\\` in JSON files. If the file already lists other servers, add only the `lifeos` entry.
 
 ```json
 {
@@ -78,7 +77,9 @@ Resources: `lifeos://today`, `lifeos://projects` and `lifeos://notes/{id}`. No t
 
 ## Back up your data
 
-`/api/backup` exports everything as one JSON file, restores it, or clears all data.
+On the Settings page you can export everything as one JSON file, restore it, or clear all data.
 
 - **Import replaces everything** you have now. If the file is not valid, nothing changes.
-- The export includes your settings and chats, so keep the file private.
+- Backups from older versions of LifeOS are upgraded when you import them.
+- The export includes your chats, so keep the file private.
+- AI settings, including API keys, are never exported. Importing keeps the ones on this computer, and clearing deletes them. Keys are stored as plain text in `data/lifeos.db`, so do not share that file.

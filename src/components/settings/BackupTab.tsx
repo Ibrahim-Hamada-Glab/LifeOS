@@ -75,7 +75,7 @@ export function BackupTab() {
     setPending(null);
     void run(async () => {
       const init =
-        action.kind === "import" ? { method: "POST", body: action.backup } : { method: "DELETE", body: {} };
+        action.kind === "import" ? { method: "POST", body: action.backup } : { method: "DELETE" };
       await apiFetch("/api/backup", init);
       window.location.reload(); // Every loaded view is now out of date.
     });
@@ -86,13 +86,13 @@ export function BackupTab() {
       <div className="divide-y divide-line px-1">
         <Row
           title="Export all data"
-          description="Download everything as one JSON file. It includes your settings and chats, so keep it private."
+          description="Download everything except AI settings and API keys as one JSON file. It includes your chats, so keep it private."
         >
           <button type="button" className={BUTTON} disabled={busy} onClick={exportData}>
             Export JSON
           </button>
         </Row>
-        <Row title="Import data" description="Restore a LifeOS export. It replaces everything you have now.">
+        <Row title="Import data" description="Restore a LifeOS export. It replaces everything you have now except your AI settings.">
           <input
             ref={fileInput}
             type="file"
@@ -105,7 +105,7 @@ export function BackupTab() {
             Import JSON
           </button>
         </Row>
-        <Row title="Clear all data" description="Delete all content and reset settings. Export a backup first.">
+        <Row title="Clear all data" description="Delete all content, settings and saved API keys. Export a backup first.">
           <button type="button" className={DANGER_BUTTON} disabled={busy} onClick={() => setPending({ kind: "clear" })}>
             Clear all data
           </button>
@@ -130,8 +130,8 @@ export function BackupTab() {
           <p className="mt-2 text-sm break-words text-muted">
             <bdi>
               {pending.kind === "import"
-                ? `Everything in LifeOS will be replaced with ${pending.fileName}.`
-                : "All notes, tasks, projects, habits, journal entries, tags, chats and settings will be deleted."}{" "}
+                ? `Everything in LifeOS except your AI settings will be replaced with ${pending.fileName}.`
+                : "All notes, tasks, projects, habits, journal entries, tags, chats, settings and saved API keys will be deleted."}{" "}
               This cannot be undone.
             </bdi>
           </p>

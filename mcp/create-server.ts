@@ -2,6 +2,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { z } from "zod";
 import { PROJECT_STATUSES } from "@/db/schema";
 import { todayLocal } from "@/lib/date";
+import { MAX_LIST_LIMIT } from "@/lib/limits";
 import { NotFoundError } from "@/services/errors";
 import { setHabitLog } from "@/services/habits";
 import { saveJournalEntry, saveJournalSchema } from "@/services/journal";
@@ -36,6 +37,19 @@ const MARKDOWN_TYPE = "text/markdown";
 
 const noInput = z.strictObject({});
 const dateInput = dateSchema.optional().describe("YYYY-MM-DD. Defaults to today.");
+
+/** Smaller than the web default, because every row uses up the agent's context. */
+const DEFAULT_PAGE = 50;
+const pagingInput = {
+  limit: z.number().int().min(1).max(MAX_LIST_LIMIT).default(DEFAULT_PAGE),
+  offset: z.number().int().min(0).default(0).describe("Send the previous nextOffset to get the next page."),
+};
+
+/** Reads one extra row to learn whether another page follows. */
+function readPage<T>({ limit, offset }: { limit: number; offset: number }, list: (paging: { limit: number; offset: number }) => T[]) {
+  const rows = list({ limit: limit + 1, offset });
+  return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+}
 
 const toJson = (value: unknown) => JSON.stringify(value, null, 2);
 
@@ -79,11 +93,11 @@ function registerTools(server: McpServer) {
   server.registerTool(
     "list_notes",
     {
-      description: "List all notes without their content, favorites first. Use get_note to read one.",
-      inputSchema: noInput,
+      description: "List notes without their content, favorites first, one page at a time. Use get_note to read one.",
+      inputSchema: z.strictObject(pagingInput),
       annotations: READ,
     },
-    () => reply(listPages),
+    (paging) => reply(() => readPage(paging, listPages)),
   );
   server.registerTool(
     "get_note",
@@ -117,11 +131,12 @@ function registerTools(server: McpServer) {
   server.registerTool(
     "list_tasks",
     {
-      description: "List tasks, optionally filtered by status, project and due date range (YYYY-MM-DD).",
-      inputSchema: z.strictObject(taskFilterSchema.shape),
+      description: "List tasks one page at a time, optionally filtered by status, project and due date range (YYYY-MM-DD). open: true leaves out finished tasks.",
+      inputSchema: z.strictObject({ ...taskFilterSchema.shape, ...pagingInput, open: z.boolean().optional() }),
       annotations: READ,
     },
-    (filter) => reply(() => listTasks(filter)),
+    ({ limit, offset, ...filter }) =>
+      reply(() => readPage({ limit, offset }, (paging) => listTasks({ ...filter, ...paging }))),
   );
   server.registerTool(
     "create_task",
@@ -150,8 +165,7 @@ function registerTools(server: McpServer) {
       inputSchema: z.strictObject({ status: z.enum(PROJECT_STATUSES).optional() }),
       annotations: READ,
     },
-    ({ status }) =>
-      reply(() => listProjectsWithProgress().filter((project) => !status || project.status === status)),
+    (filter) => reply(() => listProjectsWithProgress(filter)),
   );
   server.registerTool(
     "create_project",
