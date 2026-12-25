@@ -164,10 +164,27 @@ function isListStartLine(line: string): boolean {
   return /^\s*(?:[-*+](?:\s|$)|\d+\.(?:\s|$))/.test(line);
 }
 
+function countTrailingBackslashes(text: string): number {
+  let count = 0;
+  for (let idx = text.length - 1; idx >= 0 && text[idx] === "\\"; idx -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function unescapeEvenTrailingBackslashes(text: string): string {
+  const count = countTrailingBackslashes(text);
+  if (count >= 2 && count % 2 === 0) {
+    return text.slice(0, text.length - count) + "\\".repeat(count / 2);
+  }
+  return text;
+}
+
 /**
  * Reads continuation lines belonging to a single list item (checklist, bullet, or numbered).
- * Supports both hard-break `\` continuations (which preserve blank lines and `- `/`1. ` prefixes
- * inserted via Shift+Enter) and standard indented plain continuation lines from external Markdown.
+ * Uses odd/even trailing backslash parity so literal trailing `\` (encoded as even `\\`) never
+ * swallows a nested child list item, while multi-line Shift+Enter continuations (odd `\`)
+ * preserve blank lines and `- `/`1. ` prefixes losslessly.
  */
 function readListContinuationLines(
   lines: readonly string[],
@@ -181,11 +198,13 @@ function readListContinuationLines(
 
   while (i < lines.length) {
     const prevLine = itemLines[itemLines.length - 1];
+    const trail = countTrailingBackslashes(prevLine);
     const rawNext = lines[i].replace(/\t/g, "  ");
 
-    if (prevLine.endsWith("\\") && rawNext.startsWith(contPad)) {
-      // Explicit Shift+Enter hard-break continuation: consume unconditionally even if blank or starts with `- ` / `1. `
-      itemLines[itemLines.length - 1] = prevLine.slice(0, -1);
+    if (trail % 2 === 1 && rawNext.startsWith(contPad)) {
+      // Explicit Shift+Enter hard-break continuation (2k + 1 trailing backslashes -> k literal backslashes)
+      itemLines[itemLines.length - 1] =
+        prevLine.slice(0, prevLine.length - trail) + "\\".repeat((trail - 1) / 2);
       itemLines.push(rawNext.slice(contPad.length));
       i += 1;
       continue;
@@ -196,6 +215,7 @@ function readListContinuationLines(
       !isListStartLine(rawNext) &&
       leadingSpacesToIndent(rawNext.match(/^(\s*)/)?.[1] ?? "") > indent
     ) {
+      itemLines[itemLines.length - 1] = unescapeEvenTrailingBackslashes(prevLine);
       itemLines.push(rawNext.slice(contPad.length));
       i += 1;
       continue;
@@ -204,6 +224,8 @@ function readListContinuationLines(
     break;
   }
 
+  const lastIdx = itemLines.length - 1;
+  itemLines[lastIdx] = unescapeEvenTrailingBackslashes(itemLines[lastIdx]);
   return { text: itemLines.join("\n"), nextIndex: i };
 }
 
@@ -339,20 +361,29 @@ function longestBacktickRun(text: string): number {
   return max;
 }
 
+function escapeListLine(line: string, isContinuation: boolean): string {
+  const trail = countTrailingBackslashes(line);
+  const body = trail > 0 ? line.slice(0, line.length - trail) : line;
+  // Double trailing backslashes (2k); append 1 extra `\` on non-last lines (2k + 1) as hard-break marker
+  const encodedTrail = "\\".repeat(trail * 2 + (isContinuation ? 1 : 0));
+  return `${body}${encodedTrail}`;
+}
+
 function formatListLines(prefix: string, text: string, indent: number): string {
   const basePad = "  ".repeat(indent);
   const contPad = "  ".repeat(indent + 1);
   const lines = text.split("\n");
   if (lines.length === 1) {
-    return lines[0] ? `${basePad}${prefix} ${lines[0]}` : `${basePad}${prefix}`;
+    const encoded = escapeListLine(lines[0], false);
+    return encoded ? `${basePad}${prefix} ${encoded}` : `${basePad}${prefix}`;
   }
   return lines
     .map((line, idx) => {
-      const suffix = idx < lines.length - 1 ? "\\" : "";
+      const encoded = escapeListLine(line, idx < lines.length - 1);
       if (idx === 0) {
-        return `${basePad}${prefix} ${line}${suffix}`;
+        return `${basePad}${prefix} ${encoded}`;
       }
-      return `${contPad}${line}${suffix}`;
+      return `${contPad}${encoded}`;
     })
     .join("\n");
 }

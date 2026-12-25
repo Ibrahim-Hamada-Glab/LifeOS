@@ -12,6 +12,7 @@ import {
   Plus,
   Repeat,
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
@@ -73,6 +74,7 @@ export function HabitsWorkspace({
   initialActiveJournal: JournalEntryItem | null;
   initialRecentJournals: JournalSummaryItem[];
 }) {
+  const searchParams = useSearchParams();
   const { notify } = useShell();
 
   const [tab, setTab] = useState<ActiveTab>(initialTab);
@@ -93,7 +95,8 @@ export function HabitsWorkspace({
   useEffect(() => setHabits(initialHabits), [initialHabits]);
   useEffect(() => setLogs(initialLogs), [initialLogs]);
   useEffect(() => setRecentJournals(initialRecentJournals), [initialRecentJournals]);
-  useEffect(() => setTab(initialTab), [initialTab]);
+  const urlTab: ActiveTab = searchParams.get("tab") === "journal" ? "journal" : "habits";
+  useEffect(() => setTab(urlTab), [urlTab]);
   useEffect(() => {
     if (!journalCacheRef.current.has(initialJournalDate)) {
       journalCacheRef.current.set(initialJournalDate, initialActiveJournal);
@@ -231,8 +234,12 @@ export function HabitsWorkspace({
     setTab(next);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
-      if (next === "journal") url.searchParams.set("tab", "journal");
-      else url.searchParams.delete("tab");
+      if (next === "journal") {
+        url.searchParams.set("tab", "journal");
+      } else {
+        url.searchParams.delete("tab");
+        url.searchParams.delete("date");
+      }
       window.history.replaceState(null, "", url.toString());
     }
   }
@@ -284,6 +291,7 @@ export function HabitsWorkspace({
         <DailyJournal
           today={today}
           initialDate={initialJournalDate}
+          isActive={tab === "journal"}
           journalCacheRef={journalCacheRef}
           recentEntries={recentJournals}
           onEntrySaved={handleEntrySaved}

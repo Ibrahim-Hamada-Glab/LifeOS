@@ -4,9 +4,12 @@ export const MAX_KEEPALIVE_BYTES = 60_000;
 
 type KeySlot<P> = {
   pending: P | null;
+  inFlightPayload: P | null;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Promise<boolean> | null;
   status: KeySaveStatus;
+  generation: number;
+  dispatchSeq: number;
 };
 
 export type AutosaveQueueOptions<P, R> = {
@@ -36,7 +39,15 @@ export class AutosaveQueue<P, R> {
   private getSlot(key: string): KeySlot<P> {
     let slot = this.slots.get(key);
     if (!slot) {
-      slot = { pending: null, timer: null, inFlight: null, status: "saved" };
+      slot = {
+        pending: null,
+        inFlightPayload: null,
+        timer: null,
+        inFlight: null,
+        status: "saved",
+        generation: 0,
+        dispatchSeq: 0,
+      };
       this.slots.set(key, slot);
     }
     return slot;
@@ -51,6 +62,19 @@ export class AutosaveQueue<P, R> {
 
   getStatus(key: string): KeySaveStatus {
     return this.slots.get(key)?.status ?? "saved";
+  }
+
+  /**
+   * Returns any unsaved or currently in-flight payload for `key` (merged in chronological order),
+   * or `null` when `key` has no pending/in-flight edits.
+   */
+  getUnsaved(key: string): P | null {
+    const slot = this.slots.get(key);
+    if (!slot) return null;
+    if (slot.inFlightPayload !== null && slot.pending !== null) {
+      return this.opts.merge(slot.inFlightPayload, slot.pending);
+    }
+    return slot.pending ?? slot.inFlightPayload;
   }
 
   hasPending(key: string): boolean {
@@ -71,21 +95,75 @@ export class AutosaveQueue<P, R> {
     }, this.opts.delayMs);
   }
 
-  /** Cancels any pending timer/payload for `key` (e.g. after deleting the item). */
+  /** Cancels any pending timer/payload and ignores any stale in-flight error for `key` (e.g. after delete). */
   discard(key: string) {
     const slot = this.slots.get(key);
     if (!slot) return;
+    slot.generation += 1;
     if (slot.timer) {
       clearTimeout(slot.timer);
       slot.timer = null;
     }
     slot.pending = null;
+    slot.inFlightPayload = null;
     this.setStatus(key, slot, "saved");
   }
 
+  private dispatchPending(key: string, slot: KeySlot<P>, requestKeepalive: boolean): Promise<boolean> {
+    const pending = slot.pending!;
+    // During immediate pagehide keepalive while another non-keepalive request is in flight,
+    // include the in-flight fields beneath pending so teardown cannot drop the earlier fields.
+    const payload =
+      requestKeepalive && slot.inFlightPayload !== null
+        ? this.opts.merge(slot.inFlightPayload, pending)
+        : pending;
+
+    slot.pending = null;
+    slot.inFlightPayload = payload;
+    this.setStatus(key, slot, "saving");
+
+    const gen = slot.generation;
+    const seq = (slot.dispatchSeq += 1);
+    const useKeepalive = requestKeepalive && this.opts.estimateBytes(payload) <= MAX_KEEPALIVE_BYTES;
+
+    const run = (async (): Promise<boolean> => {
+      try {
+        const result = await this.opts.send(key, payload, { keepalive: useKeepalive });
+        if (slot.generation !== gen || slot.dispatchSeq !== seq) return true;
+        this.opts.onSaved?.(key, result, payload);
+        slot.inFlightPayload = null;
+        if (slot.pending !== null) {
+          this.setStatus(key, slot, "unsaved");
+        } else {
+          this.setStatus(key, slot, "saved");
+        }
+        return true;
+      } catch (error) {
+        if (slot.generation !== gen || slot.dispatchSeq !== seq) return false;
+        // Restore failed payload beneath any newer edits made while in flight
+        slot.pending = slot.pending !== null ? this.opts.merge(payload, slot.pending) : payload;
+        slot.inFlightPayload = null;
+        this.setStatus(key, slot, "error");
+        this.opts.onError?.(key, error, payload);
+        return false;
+      } finally {
+        if (slot.dispatchSeq === seq) {
+          slot.inFlight = null;
+          slot.inFlightPayload = null;
+        }
+      }
+    })();
+
+    slot.inFlight = run;
+    return run;
+  }
+
   /**
-   * Immediately flushes any pending save for `key` (waiting for any in-flight save on `key` first).
-   * Returns `true` only if all edits for `key` are saved cleanly.
+   * Flushes any pending save for `key`.
+   * - In normal mode: loops until every in-flight save AND follow-up pending edit has completed,
+   *   returning `true` only once `key` is fully persisted with no errors.
+   * - In `keepalive` teardown mode (`pagehide`): dispatches any pending payload synchronously
+   *   without awaiting an earlier in-flight request so edits are not lost during tab close.
    */
   async flush(key: string, options?: { keepalive?: boolean }): Promise<boolean> {
     const slot = this.slots.get(key);
@@ -96,53 +174,26 @@ export class AutosaveQueue<P, R> {
       slot.timer = null;
     }
 
-    if (slot.inFlight) {
-      const prevOk = await slot.inFlight;
-      if (!prevOk) return false;
+    if (options?.keepalive && slot.pending !== null) {
+      return this.dispatchPending(key, slot, true);
     }
 
-    if (slot.pending === null) {
+    while (true) {
+      if (slot.inFlight) {
+        const prevOk = await slot.inFlight;
+        if (!prevOk) return false;
+        continue;
+      }
+      if (slot.pending !== null) {
+        const ok = await this.dispatchPending(key, slot, Boolean(options?.keepalive));
+        if (!ok) return false;
+        continue;
+      }
       return slot.status !== "error";
     }
-
-    const payload = slot.pending;
-    slot.pending = null;
-    this.setStatus(key, slot, "saving");
-
-    const useKeepalive = Boolean(options?.keepalive) && this.opts.estimateBytes(payload) <= MAX_KEEPALIVE_BYTES;
-
-    const run = (async (): Promise<boolean> => {
-      try {
-        const result = await this.opts.send(key, payload, { keepalive: useKeepalive });
-        this.opts.onSaved?.(key, result, payload);
-        if (slot.pending !== null) {
-          this.setStatus(key, slot, "unsaved");
-        } else {
-          this.setStatus(key, slot, "saved");
-        }
-        return true;
-      } catch (error) {
-        // Restore failed payload beneath any newer edits made while in flight
-        slot.pending = slot.pending !== null ? this.opts.merge(payload, slot.pending) : payload;
-        this.setStatus(key, slot, "error");
-        this.opts.onError?.(key, error, payload);
-        return false;
-      } finally {
-        slot.inFlight = null;
-      }
-    })();
-
-    slot.inFlight = run;
-    const ok = await run;
-
-    // If newer edits arrived while this request was in flight, flush them too
-    if (ok && slot.pending !== null && !slot.timer) {
-      return this.flush(key, options);
-    }
-    return ok;
   }
 
-  /** Flushes every key that currently has a pending payload or timer. */
+  /** Flushes every key that currently has a pending payload or active request. */
   async flushAll(options?: { keepalive?: boolean }): Promise<boolean> {
     const keys: string[] = [];
     for (const [key, slot] of this.slots) {

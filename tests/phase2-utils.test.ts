@@ -71,6 +71,21 @@ describe("Notes Markdown block round-trip", () => {
     ]);
   });
 
+  it("preserves trailing backslashes in list items without swallowing nested children", () => {
+    const blocks = [
+      createBlock("bullet", "C:\\Temp\\", { indent: 0 }),
+      createBlock("bullet", "child", { indent: 1 }),
+      createBlock("bullet", "C:\\Path\\\n- literal dash\n\nafter", { indent: 0 }),
+    ];
+    const md = blocksToMarkdown(blocks);
+    const reparsed = markdownToBlocks(md);
+    expect(reparsed.map((b) => ({ type: b.type, text: b.text, indent: b.indent }))).toEqual([
+      { type: "bullet", text: "C:\\Temp\\", indent: 0 },
+      { type: "bullet", text: "child", indent: 1 },
+      { type: "bullet", text: "C:\\Path\\\n- literal dash\n\nafter", indent: 0 },
+    ]);
+  });
+
   it("detects inline Markdown prefix shortcuts", () => {
     expect(detectMarkdownShortcut("## Hello")).toEqual({ type: "h2", remainder: "Hello" });
     expect(detectMarkdownShortcut("[x] Done")).toEqual({ type: "checklist", remainder: "Done", checked: true });
@@ -269,17 +284,98 @@ describe("Per-key AutosaveQueue", () => {
     expect(seenKeepalive).toEqual([true, false]);
   });
 
-  it("discards pending saves cleanly when an item is deleted", async () => {
-    const send = vi.fn(async (_key: string, payload: string) => payload);
+  it("waits for follow-up edits made during an in-flight save before flush() resolves", async () => {
+    let resolveP0!: (v: string) => void;
+    let rejectP1!: (e: Error) => void;
+    let calls = 0;
+
+    const queue = new AutosaveQueue<string, string>({
+      delayMs: 500,
+      merge: (_a, b) => b,
+      estimateBytes: (p) => p.length,
+      send: () => {
+        calls += 1;
+        if (calls === 1) return new Promise((resolve) => { resolveP0 = resolve; });
+        return new Promise((_, reject) => { rejectP1 = reject; });
+      },
+    });
+
+    queue.schedule("k", "P0");
+    const firstFlush = queue.flush("k");
+    // New edit arrives while P0 is in flight, followed by a second flush (e.g. selectPage)
+    queue.schedule("k", "P1");
+    expect(queue.getUnsaved("k")).toBe("P1");
+    const secondFlush = queue.flush("k");
+
+    resolveP0("P0");
+    // Give microtasks a turn so P1 starts; secondFlush must still be waiting on P1
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toBe(2);
+
+    rejectP1(new Error("P1 failed"));
+    expect(await firstFlush).toBe(false);
+    expect(await secondFlush).toBe(false);
+    expect(queue.getStatus("k")).toBe("error");
+    expect(queue.getUnsaved("k")).toBe("P1");
+  });
+
+  it("dispatches pending edits synchronously with keepalive on pagehide even while a save is in flight", async () => {
+    const dispatches: Array<{ payload: Record<string, string>; keepalive: boolean }> = [];
+    let resolveP0!: (v: Record<string, string>) => void;
+
+    const queue = new AutosaveQueue<Record<string, string>, Record<string, string>>({
+      delayMs: 500,
+      merge: (a, b) => ({ ...a, ...b }),
+      estimateBytes: (p) => JSON.stringify(p).length,
+      send: (_key, payload, opts) => {
+        dispatches.push({ payload, keepalive: opts.keepalive });
+        if (dispatches.length === 1) {
+          return new Promise((resolve) => { resolveP0 = resolve; });
+        }
+        return Promise.resolve(payload);
+      },
+    });
+
+    queue.schedule("n1", { title: "New Title" });
+    void queue.flush("n1");
+    queue.schedule("n1", { content: "Latest paragraph" });
+
+    // pagehide triggers keepalive flush without waiting for P0 to finish
+    const pagehideFlush = queue.flushAll({ keepalive: true });
+    expect(dispatches).toHaveLength(2);
+    expect(dispatches[1]).toEqual({
+      payload: { title: "New Title", content: "Latest paragraph" },
+      keepalive: true,
+    });
+    expect(await pagehideFlush).toBe(true);
+    resolveP0({ title: "New Title" });
+    expect(queue.getUnsaved("n1")).toBeNull();
+  });
+
+  it("discards pending and in-flight saves cleanly when an item is deleted", async () => {
+    let rejectInFlight!: (e: Error) => void;
+    const onError = vi.fn();
+    const send = vi.fn(
+      () =>
+        new Promise<string>((_, reject) => {
+          rejectInFlight = reject;
+        }),
+    );
     const queue = new AutosaveQueue<string, string>({
       delayMs: 500,
       merge: (_a, b) => b,
       estimateBytes: (p) => p.length,
       send,
+      onError,
     });
     queue.schedule("deleted-note", "unsaved text");
+    const inflight = queue.flush("deleted-note");
     queue.discard("deleted-note");
-    expect(await queue.flushAll()).toBe(true);
-    expect(send).not.toHaveBeenCalled();
+    rejectInFlight(new Error("404 Not Found"));
+    await inflight;
+    expect(onError).not.toHaveBeenCalled();
+    expect(queue.getUnsaved("deleted-note")).toBeNull();
+    expect(queue.getStatus("deleted-note")).toBe("saved");
   });
 });

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import type { JournalEntryItem, JournalSummaryItem } from "@/components/habits/daily-journal";
 import { HabitsWorkspace } from "@/components/habits/habits-workspace";
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
@@ -47,14 +48,16 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
     }));
 
   return (
-    <HabitsWorkspace
-      today={today}
-      initialTab={initialTab}
-      initialJournalDate={initialDate}
-      initialHabits={habits}
-      initialLogs={logs}
-      initialActiveJournal={initialActiveJournal}
-      initialRecentJournals={initialRecentJournals}
-    />
+    <Suspense fallback={null}>
+      <HabitsWorkspace
+        today={today}
+        initialTab={initialTab}
+        initialJournalDate={initialDate}
+        initialHabits={habits}
+        initialLogs={logs}
+        initialActiveJournal={initialActiveJournal}
+        initialRecentJournals={initialRecentJournals}
+      />
+    </Suspense>
   );
 }

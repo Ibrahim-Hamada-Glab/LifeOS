@@ -29,6 +29,27 @@ export type TagOption = {
 };
 
 /**
+ * Calls a local JSON API endpoint with optional `keepalive` for unload flushes.
+ * Throws with the server's error message on failure.
+ */
+export async function apiRequest<T>(
+  path: string,
+  init: { method: string; body: unknown; keepalive?: boolean },
+): Promise<T> {
+  const response = await fetch(path, {
+    method: init.method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(init.body),
+    keepalive: init.keepalive,
+  });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(failure?.error ?? `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+/**
  * Registers a tag via POST /api/tags, ignoring only 409 Conflict (already exists).
  * Returns the created tag, null if 409/duplicate, or throws on unexpected server/network errors.
  */

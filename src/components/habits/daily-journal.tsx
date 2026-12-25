@@ -1,7 +1,9 @@
 "use client";
 
 import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkles, Sun, Trophy } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { apiRequest } from "@/components/dashboard/ui-utils";
 import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import { useShell } from "@/components/shell/shell-context";
 import { addDays } from "@/lib/date";
@@ -47,37 +49,22 @@ function formatShortDate(iso: string): string {
   );
 }
 
-async function putJournalEntry(
-  date: string,
-  payload: JournalPayload,
-  options: { keepalive: boolean },
-): Promise<JournalEntryItem> {
-  const response = await fetch(`/api/journal/${date}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    keepalive: options.keepalive,
-  });
-  if (!response.ok) {
-    const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Request failed (${response.status})`);
-  }
-  return response.json();
-}
-
 export function DailyJournal({
   today,
   initialDate,
+  isActive,
   journalCacheRef,
   recentEntries,
   onEntrySaved,
 }: {
   today: string;
   initialDate: string;
+  isActive: boolean;
   journalCacheRef: MutableRefObject<Map<string, JournalEntryItem | null>>;
   recentEntries: JournalSummaryItem[];
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
+  const searchParams = useSearchParams();
   const { notify } = useShell();
   const dateInputId = useId();
   const focusId = useId();
@@ -94,20 +81,26 @@ export function DailyJournal({
   const [saveState, setSaveState] = useState<KeySaveStatus>("saved");
 
   const activeDateRef = useRef(initialDate);
-  const prevInitialDateRef = useRef(initialDate);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const switchSeqRef = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const onEntrySavedRef = useRef(onEntrySaved);
   onEntrySavedRef.current = onEntrySaved;
 
-  // Per-date autosave queue so switching dates during an in-flight/failed PUT never cross-contaminates dates
+  // Per-date autosave queue using shared apiRequest
   const queueRef = useRef<AutosaveQueue<JournalPayload, JournalEntryItem> | null>(null);
   if (!queueRef.current) {
     queueRef.current = new AutosaveQueue<JournalPayload, JournalEntryItem>({
       delayMs: 500,
       merge: (_earlier, later) => later,
-      send: (date, payload, opts) => putJournalEntry(date, payload, opts),
+      send: (date, payload, opts) =>
+        apiRequest<JournalEntryItem>(`/api/journal/${date}`, {
+          method: "PUT",
+          body: payload,
+          keepalive: opts.keepalive,
+        }),
       estimateBytes: (payload) => new TextEncoder().encode(JSON.stringify(payload)).length,
       onSaved: (_date, saved) => {
         journalCacheRef.current.set(saved.date, saved);
@@ -129,7 +122,7 @@ export function DailyJournal({
     return queueRef.current.flush(activeDateRef.current);
   }, []);
 
-  // Flush with normal fetch on tab hide / unmount (updating journalCacheRef + parent cleanly), keepalive only on pagehide
+  // Flush with normal fetch on tab hide / unmount, keepalive only on pagehide
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState === "hidden") {
@@ -150,7 +143,7 @@ export function DailyJournal({
   }, []);
 
   const switchDate = useCallback(
-    async (nextDate: string) => {
+    async (nextDate: string, syncUrl = true) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || nextDate === activeDateRef.current) return;
       const seq = (switchSeqRef.current += 1);
 
@@ -159,7 +152,6 @@ export function DailyJournal({
 
       let loaded: JournalEntryItem | null = null;
       if (journalCacheRef.current.has(nextDate)) {
-        // Clear any loading badge from an earlier superseded uncached request
         setLoadingDate(false);
         loaded = journalCacheRef.current.get(nextDate) ?? null;
       } else {
@@ -187,13 +179,18 @@ export function DailyJournal({
       }
 
       if (seq !== switchSeqRef.current) return;
+      // Overlay any queued failed/unsaved payload for this date so edits are never replaced by stale cache
+      const unsaved = queueRef.current?.getUnsaved(nextDate);
+      const effectiveContent = unsaved ? unsaved.content : (loaded?.content ?? "");
+      const effectiveMood = unsaved ? unsaved.mood : (loaded?.mood ?? null);
+
       activeDateRef.current = nextDate;
       setSelectedDate(nextDate);
-      setSections(parseGuidedJournal(loaded?.content ?? ""));
-      setMood(loaded?.mood ?? null);
+      setSections(parseGuidedJournal(effectiveContent));
+      setMood(effectiveMood);
       setSaveState(queueRef.current?.getStatus(nextDate) ?? "saved");
 
-      if (typeof window !== "undefined") {
+      if (syncUrl && isActiveRef.current && typeof window !== "undefined") {
         const url = new URL(window.location.href);
         url.searchParams.set("tab", "journal");
         url.searchParams.set("date", nextDate);
@@ -203,15 +200,14 @@ export function DailyJournal({
     [flushCurrentDate, journalCacheRef, notify],
   );
 
-  // Sync only when the route's ?date= param actually changes (never hijacking date on router.refresh())
+  // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
+  const urlDate = searchParams.get("date");
   useEffect(() => {
-    if (initialDate !== prevInitialDateRef.current) {
-      prevInitialDateRef.current = initialDate;
-      if (initialDate !== activeDateRef.current) {
-        void switchDate(initialDate);
-      }
+    if (!isActive || !urlDate || !/^\d{4}-\d{2}-\d{2}$/.test(urlDate)) return;
+    if (urlDate !== activeDateRef.current) {
+      void switchDate(urlDate, false);
     }
-  }, [initialDate, switchDate]);
+  }, [isActive, urlDate, switchDate]);
 
   function updateSection(key: keyof JournalSections, value: string) {
     const next = { ...sections, [key]: value };
