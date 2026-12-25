@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --line: #e2e8f0;
+  --fg: #0f172a;
+  --muted: #526077;
+  --accent-fg: #4f46e5;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b0d14;
+  --surface: #121521;
+  --line: #1f2436;
+  --fg: #e6e9f2;
+  --muted: #98a2b8;
+  --accent-fg: #a5b4fc;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: #6366f1;
+  --color-accent-hover: #4f46e5;
+  --color-accent-fg: var(--accent-fg);
+  --font-sans: var(--font-inter), var(--font-plex-arabic), system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-sans text-fg antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Set briefly by the theme toggle, so colors fade then but not on every hover. */
+:root[data-theme-switching] * {
+  transition:
+    background-color 200ms,
+    border-color 200ms,
+    color 200ms !important;
+}
+
+dialog::backdrop {
+  background: rgb(4 6 12 / 0.55);
+}
+
+.drawer {
+  transition: translate 200ms ease-out;
+  translate: 0;
+  @starting-style {
+    translate: -100%;
+  }
+}
+[dir="rtl"] .drawer {
+  @starting-style {
+    translate: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  :root[data-theme-switching] * {
+    transition: none !important;
+  }
+}

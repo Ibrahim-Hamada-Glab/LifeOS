@@ -1,0 +1,129 @@
+import { index, integer, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+
+export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
+export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
+export const PROJECT_STATUSES = ["active", "on_hold", "completed", "archived"] as const;
+export const CHAT_ROLES = ["user", "assistant", "system", "tool"] as const;
+
+export const DEFAULT_COLOR = "#6366F1";
+
+const id = () =>
+  text()
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID());
+
+/** ISO 8601 UTC timestamp, set on insert. Services set updatedAt on every write. */
+const timestamp = () =>
+  text()
+    .notNull()
+    .$defaultFn(() => new Date().toISOString());
+
+/** Tag names, stored as a JSON array in the tagsJson column. */
+const tagNames = () => text("tagsJson", { mode: "json" }).$type<string[]>().notNull().default([]);
+
+export const projects = sqliteTable("projects", {
+  id: id(),
+  title: text().notNull(),
+  description: text().notNull().default(""),
+  color: text().notNull().default(DEFAULT_COLOR),
+  status: text({ enum: PROJECT_STATUSES }).notNull().default("active"),
+  targetDate: text(),
+  createdAt: timestamp(),
+});
+
+export const pages = sqliteTable(
+  "pages",
+  {
+    id: id(),
+    parentId: text().references((): AnySQLiteColumn => pages.id, { onDelete: "set null" }),
+    title: text().notNull(),
+    icon: text(),
+    content: text().notNull().default(""),
+    tags: tagNames(),
+    projectId: text().references(() => projects.id, { onDelete: "set null" }),
+    isFavorite: integer({ mode: "boolean" }).notNull().default(false),
+    createdAt: timestamp(),
+    updatedAt: timestamp(),
+  },
+  (t) => [index("pages_parentId_idx").on(t.parentId), index("pages_projectId_idx").on(t.projectId)],
+);
+
+export const tasks = sqliteTable(
+  "tasks",
+  {
+    id: id(),
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    status: text({ enum: TASK_STATUSES }).notNull().default("todo"),
+    priority: text({ enum: TASK_PRIORITIES }).notNull().default("medium"),
+    dueDate: text(),
+    tags: tagNames(),
+    projectId: text().references(() => projects.id, { onDelete: "set null" }),
+    order: integer().notNull().default(0),
+    createdAt: timestamp(),
+    updatedAt: timestamp(),
+  },
+  (t) => [index("tasks_projectId_idx").on(t.projectId), index("tasks_dueDate_idx").on(t.dueDate)],
+);
+
+export const habits = sqliteTable("habits", {
+  id: id(),
+  title: text().notNull(),
+  icon: text(),
+  color: text().notNull().default(DEFAULT_COLOR),
+  createdAt: timestamp(),
+});
+
+export const habitLogs = sqliteTable(
+  "habitLogs",
+  {
+    id: id(),
+    habitId: text()
+      .notNull()
+      .references(() => habits.id, { onDelete: "cascade" }),
+    date: text().notNull(),
+    completed: integer({ mode: "boolean" }).notNull().default(true),
+  },
+  (t) => [unique("habitLogs_habitId_date_unq").on(t.habitId, t.date), index("habitLogs_date_idx").on(t.date)],
+);
+
+export const journalEntries = sqliteTable("journalEntries", {
+  id: id(),
+  date: text().notNull().unique(),
+  content: text().notNull().default(""),
+  mood: text(),
+  updatedAt: timestamp(),
+});
+
+export const tags = sqliteTable("tags", {
+  id: id(),
+  name: text().notNull().unique(),
+  color: text().notNull().default(DEFAULT_COLOR),
+});
+
+export const chatSessions = sqliteTable("chatSessions", {
+  id: id(),
+  title: text().notNull(),
+  createdAt: timestamp(),
+  updatedAt: timestamp(),
+});
+
+export const chatMessages = sqliteTable(
+  "chatMessages",
+  {
+    id: id(),
+    sessionId: text()
+      .notNull()
+      .references(() => chatSessions.id, { onDelete: "cascade" }),
+    role: text({ enum: CHAT_ROLES }).notNull(),
+    content: text().notNull().default(""),
+    toolCalls: text("toolCallsJson", { mode: "json" }).$type<unknown[]>(),
+    createdAt: timestamp(),
+  },
+  (t) => [index("chatMessages_sessionId_idx").on(t.sessionId, t.createdAt)],
+);
+
+export const settings = sqliteTable("settings", {
+  key: text().primaryKey(),
+  value: text().notNull(),
+});

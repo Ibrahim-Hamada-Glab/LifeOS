@@ -1,0 +1,69 @@
+import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import { TASK_PRIORITIES, TASK_STATUSES, tasks } from "@/db/schema";
+import { found } from "./errors";
+import { dateSchema, idSchema, patchOf, tagsSchema, titleSchema } from "./validation";
+
+export const createTaskSchema = z.strictObject({
+  title: titleSchema,
+  description: z.string().optional(),
+  status: z.enum(TASK_STATUSES).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  dueDate: dateSchema.nullable().optional(),
+  tags: tagsSchema.optional(),
+  projectId: idSchema.nullable().optional(),
+  order: z.number().int().optional(),
+});
+export const updateTaskSchema = patchOf(createTaskSchema);
+
+export const taskFilterSchema = z.object({
+  status: z.enum(TASK_STATUSES).optional(),
+  projectId: idSchema.optional(),
+  dueFrom: dateSchema.optional(),
+  dueTo: dateSchema.optional(),
+});
+
+export function listTasks(filter: z.infer<typeof taskFilterSchema> = {}) {
+  return getDb()
+    .select()
+    .from(tasks)
+    .where(
+      and(
+        filter.status ? eq(tasks.status, filter.status) : undefined,
+        filter.projectId ? eq(tasks.projectId, filter.projectId) : undefined,
+        filter.dueFrom ? gte(tasks.dueDate, filter.dueFrom) : undefined,
+        filter.dueTo ? lte(tasks.dueDate, filter.dueTo) : undefined,
+      ),
+    )
+    .orderBy(asc(tasks.order), asc(tasks.createdAt))
+    .all();
+}
+
+export function getTask(id: string) {
+  return found(getDb().select().from(tasks).where(eq(tasks.id, id)).get(), "Task");
+}
+
+/** Creates a task at the end of the list unless an order is given. */
+export function createTask(input: z.infer<typeof createTaskSchema>) {
+  const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks)`;
+  return getDb()
+    .insert(tasks)
+    .values({ ...input, order: input.order ?? nextOrder })
+    .returning()
+    .get();
+}
+
+export function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) {
+  const row = getDb()
+    .update(tasks)
+    .set({ ...patch, updatedAt: new Date().toISOString() })
+    .where(eq(tasks.id, id))
+    .returning()
+    .get();
+  return found(row, "Task");
+}
+
+export function deleteTask(id: string) {
+  found(getDb().delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id }).get(), "Task");
+}

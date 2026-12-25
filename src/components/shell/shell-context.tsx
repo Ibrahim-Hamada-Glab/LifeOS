@@ -1,0 +1,107 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { apiFetch } from "@/lib/client-api";
+import { matchShortcut } from "@/lib/shortcuts";
+import type { AppSettings } from "@/services/settings";
+
+export type Overlay = "palette" | "note" | "task" | "help" | "drawer";
+
+type Shell = {
+  settings: AppSettings;
+  saveSettings: (patch: Partial<AppSettings>) => void;
+  overlay: Overlay | null;
+  openOverlay: (overlay: Overlay) => void;
+  closeOverlay: () => void;
+  toggleSidebar: () => void;
+  chatOpen: boolean;
+  toggleChat: () => void;
+  notice: string;
+  notify: (message: string) => void;
+};
+
+const ShellContext = createContext<Shell | null>(null);
+
+const DESKTOP_QUERY = "(min-width: 768px)";
+const THEME_FADE_MS = 250;
+const NOTICE_MS = 4000;
+
+export function useShell(): Shell {
+  const shell = useContext(ShellContext);
+  if (!shell) throw new Error("useShell must be used inside ShellProvider");
+  return shell;
+}
+
+function applyToDocument({ theme, direction }: AppSettings) {
+  const root = document.documentElement;
+  if (root.dataset.theme !== theme) {
+    root.dataset.themeSwitching = "";
+    setTimeout(() => delete root.dataset.themeSwitching, THEME_FADE_MS);
+  }
+  root.dataset.theme = theme;
+  root.dir = direction;
+}
+
+export function ShellProvider({ initialSettings, children }: { initialSettings: AppSettings; children: ReactNode }) {
+  const [settings, setSettings] = useState(initialSettings);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const notify = useCallback((message: string) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => setNotice(""), NOTICE_MS);
+  }, []);
+
+  const saveSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const next = { ...settings, ...patch };
+      setSettings(next);
+      applyToDocument(next);
+      apiFetch("/api/settings", { method: "PATCH", body: patch }).catch(() => {
+        setSettings(settings);
+        applyToDocument(settings);
+        notify("Your setting could not be saved. Try again.");
+      });
+    },
+    [settings, notify],
+  );
+
+  const toggleSidebar = useCallback(() => {
+    if (matchMedia(DESKTOP_QUERY).matches) saveSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
+    else setOverlay((current) => (current === "drawer" ? null : "drawer"));
+  }, [settings.sidebarCollapsed, saveSettings]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = matchShortcut(event);
+      if (!action) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (action === "sidebar") toggleSidebar();
+      else setOverlay((current) => (current === action ? null : action));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleSidebar]);
+
+  const shell = useMemo<Shell>(
+    () => ({
+      settings,
+      saveSettings,
+      overlay,
+      openOverlay: setOverlay,
+      closeOverlay: () => setOverlay(null),
+      toggleSidebar,
+      chatOpen,
+      toggleChat: () => setChatOpen((open) => !open),
+      notice,
+      notify,
+    }),
+    [settings, saveSettings, overlay, toggleSidebar, chatOpen, notice, notify],
+  );
+
+  return <ShellContext value={shell}>{children}</ShellContext>;
+}
