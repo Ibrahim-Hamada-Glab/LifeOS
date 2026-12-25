@@ -293,6 +293,7 @@ export function HabitsWorkspace({
           isActive={tab === "journal"}
           journalCacheRef={journalCacheRef}
           recentEntries={recentJournals}
+          serverEntry={initialActiveJournal}
           onEntrySaved={handleEntrySaved}
         />
       </div>

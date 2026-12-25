@@ -24,6 +24,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 const MAX_HISTORY_MESSAGES = 30;
+/** The user's message and the empty reply that startReply adds. */
+const NEW_TURN_MESSAGES = 2;
 const MAX_TOOL_ROUNDS = 8;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const MAX_USER_MESSAGE_CHARS = 16_000;
@@ -104,7 +106,7 @@ async function trySaveResult(
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     try {
       const found = isEmpty
-        ? await discardReply(messageId)
+        ? await discardReply(messageId, sessionId)
         : await finishReply(messageId, sessionId, { content: trimmed, toolCalls, status, error });
       return { savedId: found && !isEmpty ? messageId : null, sessionDeleted: !found, saveError: null };
     } catch (cause) {
@@ -140,13 +142,11 @@ export async function POST(request: Request): Promise<Response> {
 
   let session;
   let created = false;
-  let priorMessages: ChatMessageDTO[] = [];
 
   try {
     if (parsedBody.sessionId) {
       session = await getChatSession(parsedBody.sessionId);
-      priorMessages = await listRecentChatMessages(session.id, MAX_HISTORY_MESSAGES);
-      if (priorMessages.length === 0 && session.title === "New chat") {
+      if (session.title === "New chat" && (await listRecentChatMessages(session.id, 1)).length === 0) {
         session = await renameChatSession(session.id, deriveSessionTitle(parsedBody.message));
       }
     } else {
@@ -162,11 +162,6 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const systemPrompt = await buildSystemPrompt(parsedBody.context);
-  const turnMessages: ProviderTurnMessage[] = [
-    ...historyToProviderMessages(priorMessages),
-    { role: "user", text: parsedBody.message },
-  ];
-
   const activeSession = session;
   const sessionCreated = created;
   const startedId = await startReply(session.id, parsedBody.message);
@@ -209,6 +204,7 @@ export async function POST(request: Request): Promise<Response> {
 
     let accumulatedText = "";
     const allToolCalls: StoredToolCall[] = [];
+    const turnMessages: ProviderTurnMessage[] = [];
     let mutated = false;
     let hitToolLimit = false;
     let lastTextTruncated = false;
@@ -256,6 +252,13 @@ export async function POST(request: Request): Promise<Response> {
 
     let failure: string | null = null;
     try {
+      // Read once no other reply is running, so the history has the end of the previous one.
+      const recent = await listRecentChatMessages(activeSession.id, MAX_HISTORY_MESSAGES + NEW_TURN_MESSAGES);
+      turnMessages.push(
+        ...historyToProviderMessages(recent.slice(0, -NEW_TURN_MESSAGES)),
+        { role: "user", text: parsedBody.message },
+      );
+
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (signal.aborted) break;
 

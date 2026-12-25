@@ -156,6 +156,7 @@ export function ChatPanelContent({
         <ChatThreadView
           sessionId={sessionId}
           onSessionChange={handleSessionChange}
+          onSessionMissing={() => onSessionIdChange(null)}
           externalContext={context}
           compact
           autoFocusInput

@@ -42,6 +42,22 @@ export function isChangedElsewhere(
 }
 
 /**
+ * Text in a save response that is not on screen, because it was written elsewhere before the save.
+ * Fields with unsaved edits are left out. Pass the content on screen after `normalize`, too.
+ */
+export function textChangedElsewhere(
+  saved: LoadableNote,
+  shown: { title: string; content: string },
+  unsaved: NoteAutosavePatch | null,
+  normalize: (content: string) => string,
+): NoteAutosavePatch {
+  const changed: NoteAutosavePatch = {};
+  if (unsaved?.title === undefined && saved.title !== shown.title) changed.title = saved.title;
+  if (unsaved?.content === undefined && normalize(saved.content) !== shown.content) changed.content = saved.content;
+  return changed;
+}
+
+/**
  * Applies only the patched metadata field and `updatedAt` to a sidebar summary row,
  * preserving any optimistically edited `title` that has not yet finished debouncing.
  */
@@ -122,6 +138,11 @@ export class MetadataUpdater<R> {
         existing.committed = values[key] as never;
       }
     }
+  }
+
+  /** Whether a metadata edit of this note is still being saved. */
+  isSaving(pageId: string): boolean {
+    return Object.values(this.slots.get(pageId)?.fields ?? {}).some((field) => field.inFlight > 0);
   }
 
   /** Cancels tracking for a deleted note so any in-flight response/error is ignored. */

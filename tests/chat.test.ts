@@ -15,6 +15,8 @@ import {
   createChatSession,
   deleteChatSession,
   deriveSessionTitle,
+  discardReply,
+  getChatSession,
   getChatSessionWithMessages,
   listChatMessages,
   listChatSessions,
@@ -46,6 +48,7 @@ import {
   refreshSessionList,
   resolveInitialSessions,
   upsertSessionList,
+  watchReplyInBackground,
   type ChatSessionsPage,
   type SessionListState,
 } from "@/components/chat/chat-client";
@@ -53,6 +56,7 @@ import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
 import { chatMessages } from "@/db/schema";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@/lib/limits";
+import { onImmediateRouterRefresh } from "@/lib/router-cache";
 import { listHabitLogs } from "@/services/habits";
 import { getJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getPage } from "@/services/pages";
@@ -1103,6 +1107,39 @@ describe("replies that outlive the page", () => {
     expect((await listChatMessages(session.id)).map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
+  it("does not move a chat up the list when a second reply is refused", async () => {
+    const session = await createChatSession("Busy");
+    await startReply(session.id, "A");
+    const { updatedAt } = await getChatSession(session.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await startReply(session.id, "B")).toBeNull();
+    expect((await getChatSession(session.id)).updatedAt).toBe(updatedAt);
+  });
+
+  it("gives the same answer when removing an empty reply is repeated", async () => {
+    const session = await createChatSession("Empty");
+    const replyId = (await startReply(session.id, "A"))!;
+    expect(await discardReply(replyId, session.id)).toBe(true);
+    expect(await discardReply(replyId, session.id)).toBe(true);
+    await deleteChatSession(session.id);
+    expect(await discardReply(replyId, session.id)).toBe(false);
+  });
+
+  it("sends the earlier messages and the new one to the provider", async () => {
+    const session = await createChatSession("History");
+    let sent: { role: string; content: string }[] = [];
+    mockHandler = (_, body, res) => {
+      sent = (JSON.parse(body) as { messages: typeof sent }).messages;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse({ content: "Reply" }));
+      res.end("data: [DONE]\n\n");
+    };
+    for (const message of ["First", "Second"]) {
+      await readChatEvents(await chatPost(chatRequest({ sessionId: session.id, message })));
+    }
+    expect(sent.filter((m) => m.role !== "system").map((m) => m.content)).toEqual(["First", "Reply", "Second"]);
+  });
+
   it("saves the end of a reply again after a short database problem", async () => {
     const session = await createChatSession("Retry");
     const db = await getDb();
@@ -1139,6 +1176,7 @@ describe("followChatSession", () => {
   async function follow(responses: Response[], replyStarted = false) {
     const urls: string[] = [];
     const running: boolean[] = [];
+    let changes = 0;
     vi.stubGlobal("fetch", async (url: string) => {
       urls.push(url);
       return responses.shift()!;
@@ -1149,8 +1187,9 @@ describe("followChatSession", () => {
         signal: new AbortController().signal,
         replyStarted,
         onMessages: (_, isRunning) => running.push(isRunning),
+        onWorkspaceChange: () => changes++,
       });
-      return { ids: messages?.map((m) => m.id), urls, running };
+      return { ids: messages?.map((m) => m.id), urls, running, changes };
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1161,6 +1200,34 @@ describe("followChatSession", () => {
     expect(result.ids).toEqual(["u", "a"]);
     expect(result.running).toEqual([true, false]);
     expect(result.urls).toEqual(["/api/chat/sessions/s", "/api/chat/sessions/s/reply", "/api/chat/sessions/s/reply"]);
+  });
+
+  it("reports text changes at once, and other changes when the reply ends", async () => {
+    const call = (name: string) => ({ id: name, name, args: {}, ok: true, kind: "write", summary: name });
+    const step = (status: string, ...names: string[]) => ({ ...reply(status), toolCalls: names.map(call) });
+    const changes = async (...steps: ReturnType<typeof step>[]) => {
+      const [first, ...rest] = steps;
+      return (await follow([detail(user, first), ...rest.map((s) => Response.json(s))])).changes;
+    };
+    expect(await changes(step("streaming", "create_task"), step("complete", "create_task"))).toBe(1);
+    expect(await changes(step("streaming", "update_note"), step("streaming", "update_note"), step("complete"))).toBe(1);
+    // Opening a finished chat is not a change.
+    expect(await changes(step("complete", "update_note"))).toBe(0);
+  });
+
+  it("keeps watching a chat that was left, once per chat", async () => {
+    const responses = [detail(user, reply("streaming")), Response.json({ ...reply("complete"), toolCalls: [{ ok: true, kind: "write", name: "create_task" }] })];
+    const refreshed = vi.fn();
+    const unsubscribe = onImmediateRouterRefresh(refreshed);
+    vi.stubGlobal("fetch", async () => responses.shift()!);
+    try {
+      await Promise.all([watchReplyInBackground("s"), watchReplyInBackground("s")]);
+      expect(responses).toHaveLength(0);
+      expect(refreshed).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("loads the chat again when the running reply was removed", async () => {

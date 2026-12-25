@@ -107,3 +107,15 @@ export function serializeGuidedJournal(sections: JournalSections): string {
   if (wins) parts.push(`${WINS_HEADING}\n${wins}`);
   return parts.join("\n\n");
 }
+
+/** Dates whose cached entry is older than the server's, because it was changed elsewhere. Unsaved edits win. */
+export function findOutdatedDates(
+  serverEntries: readonly { date: string; updatedAt: string }[],
+  cache: ReadonlyMap<string, { updatedAt: string } | null>,
+  hasUnsaved: (date: string) => boolean,
+): string[] {
+  const outdated = serverEntries.filter(
+    ({ date, updatedAt }) => cache.has(date) && updatedAt > (cache.get(date)?.updatedAt ?? "") && !hasUnsaved(date),
+  );
+  return [...new Set(outdated.map((entry) => entry.date))];
+}

@@ -34,13 +34,16 @@ import {
   type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
 import { AI_SETTINGS_CHANGED_EVENT } from "@/components/settings/AiSettingsTab";
+import { ApiError } from "@/lib/client-api";
 import { consumeRouterCacheStale, markRouterCacheStale } from "@/lib/router-cache";
 import {
+  changedOpenText,
   fetchAiSettings,
   fetchWorkspaceContextOptions,
   followChatSession,
   stopChatReply,
   streamChatMessage,
+  watchReplyInBackground,
   type NoteOption,
   type ProjectOption,
 } from "./chat-client";
@@ -73,6 +76,8 @@ const PROJECT_CONTEXT_PROMPTS = [
 export type ChatThreadViewProps = {
   sessionId: string | null;
   onSessionChange?: (sessionId: string, title: string, created: boolean) => void;
+  /** The chat was deleted. */
+  onSessionMissing?: () => void;
   /** Externally supplied workspace context (e.g., from current note or project page). */
   externalContext?: ChatContext;
   /** Compact density for slide-over panel. */
@@ -117,6 +122,7 @@ function toUiMessages(rows: ChatMessageDTO[]): UiMessage[] {
 export function ChatThreadView({
   sessionId,
   onSessionChange,
+  onSessionMissing,
   externalContext,
   compact = false,
   onOpenSettings,
@@ -220,7 +226,11 @@ export function ChatThreadView({
   const followSession = useCallback(
     async (id: string, signal: AbortSignal, replyStarted = false) => {
       let wasRunning = replyStarted;
-      const messages = await followChatSession({
+      const keepWatching = () => {
+        if (wasRunning) void watchReplyInBackground(id);
+      };
+      signal.addEventListener("abort", keepWatching);
+      await followChatSession({
         sessionId: id,
         signal,
         replyStarted,
@@ -231,15 +241,20 @@ export function ChatThreadView({
           setStreaming(running);
           setLoadingThread(false);
         },
-      }).catch((cause) => {
-        if (!wasRunning || signal.aborted) throw cause;
-        setMessages((prev) =>
-          prev.map((m) => (m.streaming ? { ...m, streaming: false, pendingTools: [], notice: LOST_REPLY_NOTICE } : m)),
-        );
-        throw new Error(LOST_REPLY_NOTICE);
-      });
-      const wroteData = messages?.at(-1)?.toolCalls?.some((call) => call.ok && call.kind === "write");
-      if (wasRunning && wroteData) refreshWorkspace();
+        onWorkspaceChange: refreshWorkspace,
+      })
+        .catch((cause) => {
+          if (!wasRunning || signal.aborted) throw cause;
+          const isDeleted = cause instanceof ApiError && cause.status === 404;
+          const notice = isDeleted ? "This chat was deleted." : LOST_REPLY_NOTICE;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.streaming ? { ...m, streaming: false, pendingTools: [], notice } : m,
+            ),
+          );
+          throw isDeleted ? new ApiError(notice, cause.status) : new Error(notice);
+        })
+        .finally(() => signal.removeEventListener("abort", keepWatching));
     },
     [refreshWorkspace],
   );
@@ -248,6 +263,10 @@ export function ChatThreadView({
   useEffect(() => {
     followSessionRef.current = followSession;
   }, [followSession]);
+  const onSessionMissingRef = useRef(onSessionMissing);
+  useEffect(() => {
+    onSessionMissingRef.current = onSessionMissing;
+  }, [onSessionMissing]);
 
   // Load the chat whenever sessionId changes. Leaving a chat only disconnects: its reply goes on.
   useEffect(() => {
@@ -277,6 +296,7 @@ export function ChatThreadView({
       setStreaming(false);
       setLoadingThread(false);
       setError(cause instanceof Error ? cause.message : "Could not load conversation.");
+      if (cause instanceof ApiError && cause.status === 404) onSessionMissingRef.current?.();
     });
 
     return () => controller.abort();
@@ -380,6 +400,15 @@ export function ChatThreadView({
       replySessionRef.current = null;
       stopWhenStartedRef.current = false;
       let ended = false;
+      let startedSessionId: string | null = null;
+      // Leaving before the server names the chat keeps the connection until it does.
+      const connection = new AbortController();
+      const continueInBackground = () => {
+        if (!startedSessionId || ended) return;
+        connection.abort();
+        void watchReplyInBackground(startedSessionId);
+      };
+      controller.signal.addEventListener("abort", continueInBackground);
       setStreaming(true);
       setStopping(false);
 
@@ -388,15 +417,19 @@ export function ChatThreadView({
           sessionId,
           message: text,
           context: effectiveContext,
-          signal: controller.signal,
+          signal: connection.signal,
           onEvent: (event) => {
+            if (event.type === "session") {
+              startedSessionId = event.sessionId;
+              // Pages cached before this reply do not show its chat or its changes.
+              markRouterCacheStale(pathname);
+              if (controller.signal.aborted) continueInBackground();
+            }
             if (controller.signal.aborted) return;
 
             if (event.type === "session") {
               replySessionRef.current = event.sessionId;
               if (stopWhenStartedRef.current) void requestStop(event.sessionId);
-              // Pages cached before this reply do not show its chat or its changes.
-              markRouterCacheStale(pathname);
               if (event.sessionId !== sessionId) {
                 skipNextFetchForSessionRef.current = event.sessionId;
               }
@@ -428,6 +461,7 @@ export function ChatThreadView({
                 ),
               );
             } else if (event.type === "tool_result") {
+              if (changedOpenText(event.toolCall)) refreshWorkspace();
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
@@ -466,10 +500,12 @@ export function ChatThreadView({
           },
         }).catch((cause) => {
           // Once the reply has started, a lost connection does not end it.
-          if (!replySessionRef.current) throw cause;
+          if (!startedSessionId) throw cause;
         });
-        if (!ended && !controller.signal.aborted && replySessionRef.current) {
-          await followSession(replySessionRef.current, controller.signal, true);
+        // followSession takes over watching when the chat is left from here on.
+        controller.signal.removeEventListener("abort", continueInBackground);
+        if (!ended && !controller.signal.aborted && startedSessionId) {
+          await followSession(startedSessionId, controller.signal, true);
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
@@ -487,8 +523,11 @@ export function ChatThreadView({
               )
               .filter((m) => !(m.id === assistantMsgId && !m.content && m.toolCalls.length === 0)),
           );
-          // Return keyboard focus to the composer after streaming finishes.
-          textareaRef.current?.focus();
+          // Return keyboard focus to the composer, unless the user is working elsewhere on the page.
+          const focused = document.activeElement;
+          if (!focused || focused === document.body || formRef.current?.contains(focused)) {
+            textareaRef.current?.focus();
+          }
         }
       }
     },

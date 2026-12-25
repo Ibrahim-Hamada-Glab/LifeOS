@@ -152,12 +152,12 @@ export async function startReply(sessionId: string, userMessage: string): Promis
     WHERE sessionId = ${sessionId} AND status IN ('streaming', 'stopping') AND heartbeatAt >= ${aliveSince}
   )`;
   const db = await getDb();
-  const [, inserted] = await db.batch([
+  const [, , inserted] = await db.batch([
+    db.update(chatSessions).set({ updatedAt: nowIso }).where(and(eq(chatSessions.id, sessionId), noReplyRunning)),
     db.run(sql`INSERT INTO chatMessages (id, sessionId, role, content, createdAt)
       SELECT ${crypto.randomUUID()}, ${sessionId}, 'user', ${userMessage}, ${nowIso} WHERE ${noReplyRunning}`),
     db.run(sql`INSERT INTO chatMessages (id, sessionId, role, status, heartbeatAt, createdAt)
       SELECT ${replyId}, ${sessionId}, 'assistant', 'streaming', ${nowIso}, ${nowIso} WHERE ${noReplyRunning}`),
-    db.update(chatSessions).set({ updatedAt: nowIso }).where(eq(chatSessions.id, sessionId)),
   ]);
   return inserted.rowsAffected > 0 ? replyId : null;
 }
@@ -193,10 +193,14 @@ export async function finishReply(
 }
 
 /** Removes a reply that ended without any content. Returns false when the chat was deleted. */
-export async function discardReply(messageId: string): Promise<boolean> {
+export async function discardReply(messageId: string, sessionId: string): Promise<boolean> {
   const db = await getDb();
-  const rows = await db.delete(chatMessages).where(eq(chatMessages.id, messageId)).returning({ id: chatMessages.id });
-  return rows.length > 0;
+  // Looks for the chat instead of counting deleted rows, so a repeated call gives the same answer.
+  const [, sessions] = await db.batch([
+    db.delete(chatMessages).where(eq(chatMessages.id, messageId)),
+    db.select({ id: chatSessions.id }).from(chatSessions).where(eq(chatSessions.id, sessionId)),
+  ]);
+  return sessions.length > 0;
 }
 
 /** Marks the running reply of a chat to be stopped. Does nothing when no reply is running. */

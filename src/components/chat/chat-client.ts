@@ -7,8 +7,10 @@ import {
   type ChatSessionDTO,
   type ChatStreamEvent,
   type PublicAiSettings,
+  type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
 import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
+import { markRouterCacheStale } from "@/lib/router-cache";
 
 export type NoteOption = {
   id: string;
@@ -326,6 +328,13 @@ export function stopChatReply(sessionId: string): Promise<void> {
 const FOLLOW_INTERVAL_MS = 1000;
 const MAX_FOLLOW_FAILURES = 5;
 
+/** Tools that change text the user may have open. The editors must show it before the next autosave. */
+const TEXT_TOOLS = new Set(["update_note", "upsert_journal"]);
+
+export function changedOpenText(call: StoredToolCall): boolean {
+  return call.ok && TEXT_TOOLS.has(call.name);
+}
+
 /** Repeats a request through short network problems. Returns null when aborted. */
 async function fetchPatiently<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T | null> {
   for (let failures = 0; !signal.aborted; ) {
@@ -354,9 +363,25 @@ export async function followChatSession(params: {
   signal: AbortSignal;
   /** A reply is known to be running, so a failed first load is tried again instead of reported at once. */
   replyStarted?: boolean;
-  onMessages: (messages: ChatMessageDTO[], running: boolean) => void;
+  onMessages?: (messages: ChatMessageDTO[], running: boolean) => void;
+  /** The followed reply changed workspace data that is not on screen yet. */
+  onWorkspaceChange?: () => void;
 }): Promise<ChatMessageDTO[] | null> {
-  const { sessionId, signal, onMessages } = params;
+  const { sessionId, signal } = params;
+  let followed = params.replyStarted ?? false;
+  let textChanges = 0;
+  const show = (messages: ChatMessageDTO[]) => {
+    const last = messages.at(-1);
+    const running = last !== undefined && isRunningStatus(last.status);
+    params.onMessages?.(messages, running);
+    followed ||= running;
+    if (!followed) return;
+    const calls = last?.toolCalls ?? [];
+    const newTextChanges = calls.filter(changedOpenText).length;
+    const endedWithChanges = !running && calls.some((call) => call.ok && call.kind === "write");
+    if (newTextChanges > textChanges || endedWithChanges) params.onWorkspaceChange?.();
+    textChanges = newTextChanges;
+  };
   const load = () => fetchChatSessionDetail(sessionId);
   const loadLatest = () => apiFetch<ChatMessageDTO>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/reply`);
 
@@ -364,7 +389,7 @@ export async function followChatSession(params: {
   while (detail && !signal.aborted) {
     let { messages } = detail;
     let last = messages.at(-1);
-    onMessages(messages, last !== undefined && isRunningStatus(last.status));
+    show(messages);
 
     // Only the running reply changes, so only that message is loaded again.
     while (last && isRunningStatus(last.status)) {
@@ -374,13 +399,35 @@ export async function followChatSession(params: {
       if (latest.id !== last.id) break;
       last = latest;
       messages = [...messages.slice(0, -1), latest];
-      onMessages(messages, isRunningStatus(latest.status));
+      show(messages);
     }
     if (!last || !isRunningStatus(last.status)) return messages;
     // The reply was removed because it stopped while empty, or a newer message follows it.
     detail = await fetchPatiently(load, signal);
   }
   return null;
+}
+
+const watchedSessions = new Set<string>();
+
+/** Follows a reply whose chat is no longer on screen, so open pages still show what it changes. */
+export async function watchReplyInBackground(sessionId: string): Promise<void> {
+  if (watchedSessions.has(sessionId)) return;
+  watchedSessions.add(sessionId);
+  const refreshPages = () => markRouterCacheStale(null, { forceImmediate: true });
+  try {
+    await followChatSession({
+      sessionId,
+      signal: new AbortController().signal,
+      replyStarted: true,
+      onWorkspaceChange: refreshPages,
+    });
+  } catch {
+    // The connection or the chat is gone, so what the reply changed is unknown. Its chat shows how it ended.
+    refreshPages();
+  } finally {
+    watchedSessions.delete(sessionId);
+  }
 }
 
 export function fetchAiSettings(): Promise<PublicAiSettings> {

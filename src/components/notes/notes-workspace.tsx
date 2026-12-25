@@ -33,6 +33,7 @@ import {
   isChangedElsewhere,
   MetadataUpdater,
   overlayUnsavedNote,
+  textChangedElsewhere,
   type NoteAutosavePatch,
   type NoteMetadataField,
   type NoteMetadataFields,
@@ -124,14 +125,30 @@ export function NotesWorkspace({
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
   /** Version of the open note on screen, including this page's own saves. */
   const shownUpdatedAtRef = useRef<string | null>(initialSelected?.updatedAt ?? null);
-  const markSaved = (saved: FullNote) => {
-    if (saved.id === activePageIdRef.current) shownUpdatedAtRef.current = saved.updatedAt;
-  };
+  const shownTitleRef = useRef(title);
+  shownTitleRef.current = title;
   const [openNote] = useState(() => new OpenNote(() => activePageIdRef.current, blocks, setBlocks));
   useEffect(() => openNote.enterPage(), [openNote]);
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
   const uploadingNoteIdsRef = useRef(uploadingNoteIds);
   uploadingNoteIdsRef.current = uploadingNoteIds;
+  /**
+   * Every save returns the whole note. When the AI chat changed its text just before, that text is
+   * shown now, or the next autosave would overwrite it.
+   */
+  const [takeSaved] = useState(() => (saved: FullNote) => {
+    // An image still uploading exists only on screen. A later refresh brings the text then.
+    if (saved.id !== activePageIdRef.current || uploadingNoteIdsRef.current.includes(saved.id)) return;
+    const changed = textChangedElsewhere(
+      saved,
+      { title: shownTitleRef.current, content: blocksToMarkdown(openNote.blocks()) },
+      queueRef.current?.getUnsaved(saved.id) ?? null,
+      (content) => blocksToMarkdown(markdownToBlocks(content)),
+    );
+    if (changed.title !== undefined) setTitle(changed.title);
+    if (changed.content !== undefined) openNote.show(markdownToBlocks(changed.content));
+    shownUpdatedAtRef.current = saved.updatedAt;
+  });
   const [imageInserter] = useState(
     () =>
       new NoteImageInserter(
@@ -166,7 +183,7 @@ export function NotesWorkspace({
         }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
-        markSaved(updated);
+        takeSaved(updated);
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
         // so content autosaves never overwrite optimistic metadata changes.
         const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
@@ -204,7 +221,7 @@ export function NotesWorkspace({
           originPath: originPathRef.current,
         }),
       onSuccess: (pageId, field, value, updated) => {
-        markSaved(updated);
+        takeSaved(updated);
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
           prev.map((item) =>
@@ -300,6 +317,8 @@ export function NotesWorkspace({
     if (!initialSelected || initialSelected.id !== activePageIdRef.current) return;
     // An image still uploading exists only on screen.
     if (uploadingNoteIdsRef.current.includes(initialSelected.id)) return;
+    // This refresh may be older than a metadata edit on its way. The response of that save brings the text.
+    if (metadataRef.current?.isSaving(initialSelected.id)) return;
     const unsaved = queueRef.current?.getUnsaved(initialSelected.id) ?? null;
     if (isChangedElsewhere(initialSelected.updatedAt, shownUpdatedAtRef.current, unsaved)) {
       applyLoadedNote(initialSelected);

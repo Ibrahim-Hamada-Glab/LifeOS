@@ -8,6 +8,7 @@ import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-q
 import { useShell } from "@/components/shell/shell-context";
 import { addDays } from "@/lib/date";
 import {
+  findOutdatedDates,
   overlayUnsavedJournal,
   parseGuidedJournal,
   resolveJournalDateSync,
@@ -67,6 +68,7 @@ export function DailyJournal({
   isActive,
   journalCacheRef,
   recentEntries,
+  serverEntry,
   onEntrySaved,
 }: {
   today: string;
@@ -74,6 +76,8 @@ export function DailyJournal({
   isActive: boolean;
   journalCacheRef: MutableRefObject<Map<string, JournalEntryItem | null>>;
   recentEntries: JournalSummaryItem[];
+  /** The entry of the URL's date, as of the last page load or refresh. */
+  serverEntry: JournalEntryItem | null;
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
   const searchParams = useSearchParams();
@@ -210,16 +214,20 @@ export function DailyJournal({
   // or the next autosave would overwrite them with the old text.
   useEffect(() => {
     const cache = journalCacheRef.current;
-    for (const { date, updatedAt } of recentEntries) {
-      if (!cache.has(date) || updatedAt <= (cache.get(date)?.updatedAt ?? "")) continue;
-      // Unsaved edits win, because replacing them would lose what the user is typing.
-      if (queueRef.current?.getUnsaved(date)) continue;
-      cache.delete(date);
-      if (date !== activeDateRef.current) continue;
+    const hasUnsaved = (date: string) => Boolean(queueRef.current?.getUnsaved(date));
+    // The recent entries cover a limited period, so the entry of the URL's date is checked as well.
+    const serverEntries = serverEntry ? [...recentEntries, serverEntry] : recentEntries;
+    for (const date of findOutdatedDates(serverEntries, cache, hasUnsaved)) {
+      if (date !== activeDateRef.current) {
+        cache.delete(date);
+        continue;
+      }
+      // The old entry stays cached until the new one is here, so a failed load is tried again on the next refresh.
+      const outdated = cache.get(date);
       fetchJournalEntry(date)
         .then((entry) => {
           // Skip when the user typed or saved in the meantime.
-          if (cache.has(date) || queueRef.current?.getUnsaved(date)) return;
+          if (cache.get(date) !== outdated || hasUnsaved(date)) return;
           cache.set(date, entry);
           if (date !== activeDateRef.current) return;
           setSections(parseGuidedJournal(entry?.content ?? ""));
@@ -229,7 +237,7 @@ export function DailyJournal({
           notifyRef.current(cause instanceof Error ? cause.message : "Could not load journal entry.");
         });
     }
-  }, [recentEntries, journalCacheRef]);
+  }, [recentEntries, serverEntry, journalCacheRef]);
 
   // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
   const urlDate = searchParams.get("date");

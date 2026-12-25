@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { isDateRangeCovered, mergeDateRanges } from "@/components/calendar/date-ranges";
 import {
   extractJournalPreview,
+  findOutdatedDates,
   overlayUnsavedJournal,
   parseGuidedJournal,
   resolveJournalDateSync,
@@ -21,6 +22,7 @@ import {
 import {
   applyMetadataSummaryPatch,
   isChangedElsewhere,
+  textChangedElsewhere,
   MetadataUpdater,
   overlayUnsavedNote,
 } from "@/components/notes/note-overlay";
@@ -650,5 +652,44 @@ describe("isChangedElsewhere", () => {
 
   it("never replaces unsaved edits", () => {
     expect(isChangedElsewhere(newer, older, { content: "typing" })).toBe(false);
+  });
+});
+
+describe("text written elsewhere", () => {
+  const shown = { title: "Old", content: "old" };
+  const trim = (content: string) => content.trim();
+
+  it("takes new text from a save response, but not fields with unsaved edits", () => {
+    const saved = { id: "n", title: "New", content: "new" };
+    expect(textChangedElsewhere(saved, shown, null, trim)).toEqual({ title: "New", content: "new" });
+    expect(textChangedElsewhere(saved, shown, { content: "typing" }, trim)).toEqual({ title: "New" });
+    expect(textChangedElsewhere(saved, shown, { title: "typing" }, trim)).toEqual({ content: "new" });
+  });
+
+  it("ignores text that only differs in formatting", () => {
+    expect(textChangedElsewhere({ id: "n", title: "Old", content: "old\n" }, shown, null, trim)).toEqual({});
+  });
+
+  it("knows while a metadata edit is being saved", async () => {
+    let finish = () => {};
+    const updater = new MetadataUpdater<void>({ send: () => new Promise<void>((resolve) => (finish = resolve)) });
+    const update = updater.update("n", "icon", "x", null);
+    expect(updater.isSaving("n")).toBe(true);
+    await Promise.resolve();
+    finish();
+    await update;
+    expect(updater.isSaving("n")).toBe(false);
+  });
+
+  it("finds cached journal entries that the server has a newer version of", () => {
+    const cache = new Map([
+      ["2026-01-01", { updatedAt: "1" }],
+      ["2026-01-02", null],
+      ["2026-01-03", { updatedAt: "2" }],
+      ["2026-01-04", { updatedAt: "1" }],
+    ]);
+    const dates = ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"];
+    const server = dates.map((date) => ({ date, updatedAt: "2" }));
+    expect(findOutdatedDates(server, cache, (date) => date === "2026-01-04")).toEqual(["2026-01-01", "2026-01-02"]);
   });
 });
