@@ -15,7 +15,7 @@ export const journalFilterSchema = pagingSchema.extend({
   to: dateSchema.optional(),
 });
 
-export function listJournalEntries({ from, to, ...paging }: z.infer<typeof journalFilterSchema> = {}) {
+export function listJournalEntries({ from, to, ...paging }: Partial<z.infer<typeof journalFilterSchema>> = {}) {
   const { limit, offset } = pageOf(paging);
   return getDb()
     .select()

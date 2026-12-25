@@ -9,14 +9,18 @@ export const colorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, "Use a hex color 
 export const iconSchema = z.string().max(MAX_ICON).nullable();
 export const idSchema = z.string().min(1);
 
+/** Paging for API requests, which get a default limit. */
 export const pagingSchema = z.object({
-  limit: z.coerce.number().int().min(1).max(MAX_LIST_LIMIT).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_LIST_LIMIT).default(DEFAULT_LIST_LIMIT),
   offset: z.coerce.number().int().min(0).optional(),
 });
-export type Paging = z.infer<typeof pagingSchema>;
+export type Paging = Partial<z.infer<typeof pagingSchema>>;
 
-/** Fills in the default page of a list. */
-export const pageOf = ({ limit = DEFAULT_LIST_LIMIT, offset = 0 }: Paging) => ({ limit, offset });
+/** SQLite reads a negative limit as "no limit". */
+const NO_LIMIT = -1;
+
+/** Calls from inside the app get the full list unless they ask for a page, so nothing is hidden. */
+export const pageOf = ({ limit = NO_LIMIT, offset = 0 }: Paging) => ({ limit, offset });
 
 /** Every field optional, but at least one required. */
 export function patchOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {

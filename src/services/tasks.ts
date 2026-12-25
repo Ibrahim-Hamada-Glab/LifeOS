@@ -26,7 +26,7 @@ export const taskFilterSchema = pagingSchema.extend({
   dueTo: dateSchema.optional(),
 });
 
-export function listTasks(filter: z.infer<typeof taskFilterSchema> = {}) {
+export function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
   return getDb()
     .select()

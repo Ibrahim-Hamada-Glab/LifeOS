@@ -16,7 +16,7 @@ export const updateProjectSchema = patchOf(createProjectSchema);
 
 export const projectFilterSchema = pagingSchema.extend({ status: z.enum(PROJECT_STATUSES).optional() });
 
-export function listProjects(filter: z.infer<typeof projectFilterSchema> = {}) {
+export function listProjects(filter: Partial<z.infer<typeof projectFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
   return getDb()
     .select()

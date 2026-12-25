@@ -21,7 +21,7 @@ export const pageFilterSchema = pagingSchema.extend({ isFavorite: z.stringbool()
 const { content: _content, ...summaryColumns } = getTableColumns(pages);
 
 /** Lists pages without their content, favorites first. */
-export function listPages(filter: z.infer<typeof pageFilterSchema> = {}) {
+export function listPages(filter: Partial<z.infer<typeof pageFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
   return getDb()
     .select(summaryColumns)

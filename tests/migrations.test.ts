@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyMigrations } from "@/db/client";
 import * as schema from "@/db/schema";
 
@@ -16,6 +16,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   sqlite.close();
   rmSync(folder, { recursive: true });
 });
@@ -62,7 +63,15 @@ ALTER TABLE new_parent RENAME TO parent;`,
   expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
 });
 
-it("fails when a migration leaves broken links", () => {
+it("reports broken links once, after the migration that caused them, and still opens", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const db = drizzle(sqlite, { schema });
   writeMigrations([`${CREATE}\n--> statement-breakpoint\nDELETE FROM parent;`]);
-  expect(() => applyMigrations(drizzle(sqlite, { schema }), folder)).toThrow(/broken links.*child/);
+
+  applyMigrations(db, folder);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/broken links.*child/));
+  expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+
+  applyMigrations(db, folder);
+  expect(warn).toHaveBeenCalledTimes(1);
 });

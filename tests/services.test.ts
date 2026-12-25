@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { addDays, todayLocal } from "@/lib/date";
+import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
 import { createHabit, deleteHabit, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, saveJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
@@ -95,6 +96,13 @@ describe("lists", () => {
   it("returns one page at a time", () => {
     const all = listTasks();
     expect(listTasks({ limit: 2, offset: 1 })).toEqual(all.slice(1, 3));
+  });
+
+  it("limits API requests by default, but not calls from the app", () => {
+    expect(taskFilterSchema.parse({}).limit).toBe(DEFAULT_LIST_LIMIT);
+    for (let i = 0; i <= DEFAULT_LIST_LIMIT; i++) createTask({ title: `Bulk ${i}` });
+    expect(listTasks().at(-1)?.title).toBe(`Bulk ${DEFAULT_LIST_LIMIT}`);
+    expect(listTasks(taskFilterSchema.parse({}))).toHaveLength(DEFAULT_LIST_LIMIT);
   });
 
   it("reads filters from a query string and rejects an oversized limit", () => {

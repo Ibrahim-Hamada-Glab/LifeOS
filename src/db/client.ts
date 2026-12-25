@@ -13,21 +13,33 @@ const BUSY_TIMEOUT_MS = 5000;
 // Cached on globalThis so dev hot reloads reuse one connection.
 const cache = globalThis as typeof globalThis & { __lifeosDb?: Db };
 
+function countMigrations(sqlite: Database.Database): number {
+  const table = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = '__drizzle_migrations'").get();
+  if (!table) return 0;
+  return sqlite.prepare("SELECT COUNT(*) FROM __drizzle_migrations").pluck().get() as number;
+}
+
 /**
  * Applies pending migrations with foreign keys off. Drizzle rebuilds a table by dropping the old
  * one, which would otherwise cascade to its child rows. The pragma is ignored inside a
  * transaction, so it has to be set out here.
+ *
+ * Broken links are only reported. The migration is already committed by then, and refusing to
+ * open would lock the user out of all their data.
  */
 export function applyMigrations(db: Db, migrationsFolder: string) {
   const sqlite = db.$client;
   sqlite.pragma("foreign_keys = OFF");
+  const before = countMigrations(sqlite);
   migrate(db, { migrationsFolder });
+  sqlite.pragma("foreign_keys = ON");
+  if (countMigrations(sqlite) === before) return;
+
   const broken = sqlite.pragma("foreign_key_check") as { table: string }[];
   if (broken.length > 0) {
     const tables = [...new Set(broken.map((row) => row.table))].join(", ");
-    throw new Error(`Database has broken links after migrating, in: ${tables}`);
+    console.warn(`Database has broken links after migrating, in: ${tables}`);
   }
-  sqlite.pragma("foreign_keys = ON");
 }
 
 function openDb(): Db {

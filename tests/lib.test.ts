@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/client-api";
 import { isLocalHost } from "@/lib/host";
-import { revertPatch } from "@/lib/settings-patch";
+import { createSaveQueue, revertPatch } from "@/lib/settings-patch";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,6 +26,38 @@ describe("revertPatch", () => {
   it("keeps a newer value of the same setting", () => {
     const current = { theme: "sepia", direction: "ltr" };
     expect(revertPatch(current, { theme: "light" }, before)).toEqual(current);
+  });
+});
+
+describe("createSaveQueue", () => {
+  type Theme = { theme: string };
+
+  /** Applies theme changes at once, as the UI does, with each save succeeding or failing in turn. */
+  async function run(changes: string[], outcomes: boolean[]) {
+    let shown: Theme = { theme: "dark" };
+    const sent: string[] = [];
+    const save = createSaveQueue(shown, async (patch) => {
+      sent.push(patch.theme!);
+      if (!outcomes[sent.length - 1]) throw new Error("not saved");
+    });
+    const saves = changes.map((theme) => {
+      shown = { theme };
+      return save({ theme }, (undo) => (shown = undo(shown)));
+    });
+    await Promise.all(saves);
+    return { shown: shown.theme, sent };
+  }
+
+  it("returns to the saved value when overlapping saves all fail", async () => {
+    expect(await run(["light", "dark"], [false, false])).toEqual({ shown: "dark", sent: ["light", "dark"] });
+  });
+
+  it("returns to an earlier change that was saved", async () => {
+    expect((await run(["light", "dark"], [true, false])).shown).toBe("light");
+  });
+
+  it("keeps a later change that was saved", async () => {
+    expect((await run(["light", "sepia"], [false, true])).shown).toBe("sepia");
   });
 });
 

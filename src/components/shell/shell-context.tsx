@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/client-api";
-import { revertPatch } from "@/lib/settings-patch";
+import { createSaveQueue } from "@/lib/settings-patch";
 import { matchShortcut } from "@/lib/shortcuts";
 import type { AppSettings } from "@/services/settings";
 
@@ -45,6 +45,9 @@ function applyToDocument({ theme, direction }: AppSettings) {
 
 export function ShellProvider({ initialSettings, children }: { initialSettings: AppSettings; children: ReactNode }) {
   const [settings, setSettings] = useState(initialSettings);
+  const [enqueueSave] = useState(() =>
+    createSaveQueue(initialSettings, (patch) => apiFetch("/api/settings", { method: "PATCH", body: patch })),
+  );
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -59,12 +62,12 @@ export function ShellProvider({ initialSettings, children }: { initialSettings: 
   const saveSettings = useCallback(
     (patch: Partial<AppSettings>) => {
       setSettings((current) => ({ ...current, ...patch }));
-      apiFetch("/api/settings", { method: "PATCH", body: patch }).catch(() => {
-        setSettings((current) => revertPatch(current, patch, settings));
+      void enqueueSave(patch, (undo) => {
+        setSettings(undo);
         notify("Your setting could not be saved. Try again.");
       });
     },
-    [settings, notify],
+    [enqueueSave, notify],
   );
 
   useEffect(() => applyToDocument(settings), [settings]);
