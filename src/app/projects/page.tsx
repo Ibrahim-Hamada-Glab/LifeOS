@@ -1,16 +1,44 @@
 import type { Metadata } from "next";
-import { Card, ItemList, PageHeader } from "@/components/section";
+import { ProjectsWorkspace } from "@/components/projects/projects-workspace";
+import { todayLocal } from "@/lib/date";
+import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
+import { listTasks } from "@/services/tasks";
 
 export const metadata: Metadata = { title: "Projects" };
 
-export default function ProjectsPage() {
+type ProjectsPageProps = {
+  searchParams: Promise<{ id?: string }>;
+};
+
+export default async function ProjectsPage({ searchParams }: ProjectsPageProps) {
+  const params = await searchParams;
+  const today = todayLocal();
+  const projects = listProjects();
+  const tasks = listTasks().map(({ id, title, status, priority, dueDate, projectId }) => ({
+    id,
+    title,
+    status,
+    priority,
+    dueDate,
+    projectId,
+  }));
+  const notes = listPages().map(({ id, title, icon, tags, projectId, updatedAt }) => ({
+    id,
+    title,
+    icon,
+    tags,
+    projectId,
+    updatedAt,
+  }));
+
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="Projects" description="Your saved projects. Project pages arrive in a later phase." />
-      <Card>
-        <ItemList items={listProjects().map((project) => ({ ...project, detail: project.targetDate }))} empty="No projects yet." />
-      </Card>
-    </div>
+    <ProjectsWorkspace
+      today={today}
+      initialProjects={projects}
+      initialTasks={tasks}
+      initialNotes={notes}
+      initialSelectedId={params.id ?? null}
+    />
   );
 }

@@ -1,16 +1,33 @@
 import type { Metadata } from "next";
-import { Card, ItemList, PageHeader } from "@/components/section";
+import { TasksWorkspace } from "@/components/tasks/tasks-workspace";
+import { todayLocal } from "@/lib/date";
+import { listProjects } from "@/services/projects";
+import { listTags } from "@/services/tags";
 import { listTasks } from "@/services/tasks";
 
 export const metadata: Metadata = { title: "Tasks" };
 
-export default function TasksPage() {
+type TasksPageProps = {
+  searchParams: Promise<{ id?: string; tag?: string; project?: string; view?: string }>;
+};
+
+export default async function TasksPage({ searchParams }: TasksPageProps) {
+  const params = await searchParams;
+  const today = todayLocal();
+  const tasks = listTasks();
+  const projects = listProjects().map(({ id, title, color }) => ({ id, title, color }));
+  const tags = listTags();
+
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="Tasks" description="Your saved tasks. Boards and editing arrive in a later phase." />
-      <Card>
-        <ItemList items={listTasks().map((task) => ({ ...task, detail: task.dueDate }))} empty="No tasks yet. Press Alt + T to add one." />
-      </Card>
-    </div>
+    <TasksWorkspace
+      today={today}
+      initialTasks={tasks}
+      initialProjects={projects}
+      initialTags={tags}
+      initialEditId={params.id ?? null}
+      initialTagFilter={params.tag ?? ""}
+      initialProjectFilter={params.project ?? ""}
+      initialView={params.view === "kanban" ? "kanban" : "list"}
+    />
   );
 }
