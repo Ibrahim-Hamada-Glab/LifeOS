@@ -1,38 +1,34 @@
-import { Card, ItemList, PageHeader } from "@/components/section";
+import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { todayLocal } from "@/lib/date";
-import { listHabits } from "@/services/habits";
+import { listHabitLogs, listHabits } from "@/services/habits";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
+function greetingForHour(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
 export default function DashboardPage() {
-  const dueTasks = listTasks({ dueTo: todayLocal() }).filter((task) => task.status !== "done");
-  const pinnedNotes = listPages().filter((page) => page.isFavorite);
-  const activeProjects = listProjects().filter((project) => project.status === "active");
+  const today = todayLocal();
+  const initialGreeting = greetingForHour(new Date().getHours());
+  const tasks = listTasks();
+  const habits = listHabits();
+  const habitLogs = listHabitLogs();
+  const projects = listProjects();
+  const notes = listPages();
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader title="Dashboard" description="What needs your attention today." />
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card title="Due today or overdue">
-          <ItemList
-            items={dueTasks.map((task) => ({ ...task, detail: task.dueDate }))}
-            empty="Nothing due. Press Alt + T to add a task."
-          />
-        </Card>
-        <Card title="Pinned notes">
-          <ItemList items={pinnedNotes} empty="No pinned notes yet." />
-        </Card>
-        <Card title="Active projects">
-          <ItemList
-            items={activeProjects.map((project) => ({ ...project, detail: project.targetDate }))}
-            empty="No active projects."
-          />
-        </Card>
-        <Card title="Daily habits">
-          <ItemList items={listHabits()} empty="No habits yet." />
-        </Card>
-      </div>
-    </div>
+    <DashboardClient
+      today={today}
+      initialGreeting={initialGreeting}
+      initialTasks={tasks}
+      initialHabits={habits}
+      initialHabitLogs={habitLogs}
+      initialProjects={projects}
+      initialNotes={notes}
+    />
   );
 }

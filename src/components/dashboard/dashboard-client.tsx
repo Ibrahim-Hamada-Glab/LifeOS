@@ -1,0 +1,738 @@
+"use client";
+
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Circle,
+  FilePlus,
+  FileText,
+  Flame,
+  FolderKanban,
+  ListPlus,
+  Pin,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { computeHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
+import { useShell } from "@/components/shell/shell-context";
+import { apiFetch } from "@/lib/client-api";
+
+export type DashboardTask = {
+  id: string;
+  title: string;
+  description: string;
+  status: "todo" | "in_progress" | "done";
+  priority: "low" | "medium" | "high";
+  dueDate: string | null;
+  tags: string[];
+  projectId: string | null;
+  order: number;
+};
+
+export type DashboardHabit = {
+  id: string;
+  title: string;
+  icon: string | null;
+  color: string;
+};
+
+export type DashboardProject = {
+  id: string;
+  title: string;
+  description: string;
+  color: string;
+  status: "active" | "on_hold" | "completed" | "archived";
+  targetDate: string | null;
+};
+
+export type DashboardNote = {
+  id: string;
+  title: string;
+  icon: string | null;
+  tags: string[];
+  isFavorite: boolean;
+  updatedAt: string;
+};
+
+type DashboardProps = {
+  today: string;
+  initialGreeting: string;
+  initialTasks: DashboardTask[];
+  initialHabits: DashboardHabit[];
+  initialHabitLogs: HabitLogLike[];
+  initialProjects: DashboardProject[];
+  initialNotes: DashboardNote[];
+};
+
+const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
+
+const PRIORITY_STYLES: Record<DashboardTask["priority"], { label: string; className: string }> = {
+  high: {
+    label: "High",
+    className: "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  },
+  medium: {
+    label: "Medium",
+    className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  },
+  low: {
+    label: "Low",
+    className: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  },
+};
+
+function getGreetingForHour(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+function formatLongDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(y, m - 1, d));
+}
+
+function formatShortDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(y, m - 1, d));
+}
+
+function formatRelativeTime(isoTimestamp: string, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - Date.parse(isoTimestamp)) / 1000));
+  if (Number.isNaN(diffSec)) return "";
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(isoTimestamp));
+}
+
+export function DashboardClient({
+  today,
+  initialGreeting,
+  initialTasks,
+  initialHabits,
+  initialHabitLogs,
+  initialProjects,
+  initialNotes,
+}: DashboardProps) {
+  const { openOverlay, toggleChat, notify } = useShell();
+  const quickTaskId = useId();
+  const quickPriorityId = useId();
+
+  const [greeting, setGreeting] = useState(initialGreeting);
+  const [nowMs, setNowMs] = useState(() => Date.parse(`${today}T12:00:00Z`));
+  const [tasks, setTasks] = useState(initialTasks);
+  const [habits, setHabits] = useState(initialHabits);
+  const [habitLogs, setHabitLogs] = useState(initialHabitLogs);
+  const [projects, setProjects] = useState(initialProjects);
+  const [notes, setNotes] = useState(initialNotes);
+
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickPriority, setQuickPriority] = useState<DashboardTask["priority"]>("medium");
+  const [addingTask, setAddingTask] = useState(false);
+
+  // Sync with router.refresh() updates (e.g. after QuickAddDialog submits)
+  useEffect(() => setTasks(initialTasks), [initialTasks]);
+  useEffect(() => setHabits(initialHabits), [initialHabits]);
+  useEffect(() => setHabitLogs(initialHabitLogs), [initialHabitLogs]);
+  useEffect(() => setProjects(initialProjects), [initialProjects]);
+  useEffect(() => setNotes(initialNotes), [initialNotes]);
+
+  useEffect(() => {
+    setGreeting(getGreetingForHour(new Date().getHours()));
+    setNowMs(Date.now());
+  }, []);
+
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  // Tasks due today (any status) + overdue incomplete tasks
+  const todayTasks = useMemo(() => {
+    const relevant = tasks.filter((task) => {
+      if (!task.dueDate) return false;
+      if (task.dueDate === today) return true;
+      return task.dueDate < today && task.status !== "done";
+    });
+    return [...relevant].sort((a, b) => {
+      const aDone = a.status === "done" ? 1 : 0;
+      const bDone = b.status === "done" ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      const aOverdue = a.dueDate! < today ? 0 : 1;
+      const bOverdue = b.dueDate! < today ? 0 : 1;
+      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+      const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      if (pDiff !== 0) return pDiff;
+      return a.order - b.order;
+    });
+  }, [tasks, today]);
+
+  const doneTodayCount = useMemo(() => todayTasks.filter((t) => t.status === "done").length, [todayTasks]);
+
+  const habitStats = useMemo(
+    () =>
+      habits.map((habit) => ({
+        habit,
+        stats: computeHabitStreaks(habitLogs, habit.id, today),
+      })),
+    [habits, habitLogs, today],
+  );
+
+  const habitsDoneCount = useMemo(() => habitStats.filter((item) => item.stats.completedToday).length, [habitStats]);
+  const habitPct = habits.length > 0 ? Math.round((habitsDoneCount / habits.length) * 100) : 0;
+
+  const activeProjects = useMemo(() => {
+    return projects
+      .filter((project) => project.status === "active")
+      .slice(0, 5)
+      .map((project) => {
+        const linked = tasks.filter((t) => t.projectId === project.id);
+        const completed = linked.filter((t) => t.status === "done").length;
+        const pct = linked.length > 0 ? Math.round((completed / linked.length) * 100) : 0;
+        return { project, total: linked.length, completed, pct };
+      });
+  }, [projects, tasks]);
+
+  const pinnedNotes = useMemo(() => notes.filter((n) => n.isFavorite), [notes]);
+  const displayedNotes = useMemo(
+    () => (pinnedNotes.length > 0 ? pinnedNotes.slice(0, 6) : notes.slice(0, 5)),
+    [pinnedNotes, notes],
+  );
+  const showingPinned = pinnedNotes.length > 0;
+
+  async function toggleTaskDone(task: DashboardTask) {
+    const nextStatus: DashboardTask["status"] = task.status === "done" ? "todo" : "done";
+    const previous = tasks;
+    setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
+    try {
+      const updated = await apiFetch<DashboardTask>(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        body: { status: nextStatus },
+      });
+      setTasks((list) => list.map((item) => (item.id === task.id ? updated : item)));
+    } catch {
+      setTasks(previous);
+      notify("Could not update task. Try again.");
+    }
+  }
+
+  async function handleQuickAddTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = quickTitle.trim();
+    if (!trimmed || addingTask) return;
+    setAddingTask(true);
+    try {
+      const created = await apiFetch<DashboardTask>("/api/tasks", {
+        method: "POST",
+        body: { title: trimmed, dueDate: today, priority: quickPriority },
+      });
+      setTasks((list) => [...list, created]);
+      setQuickTitle("");
+      notify("Task added for today");
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "Could not add task.");
+    } finally {
+      setAddingTask(false);
+    }
+  }
+
+  async function toggleHabitToday(habitId: string, currentlyCompleted: boolean) {
+    const nextCompleted = !currentlyCompleted;
+    const previous = habitLogs;
+    setHabitLogs((logs) => {
+      const idx = logs.findIndex((l) => l.habitId === habitId && l.date === today);
+      if (idx >= 0) {
+        return logs.map((l, i) => (i === idx ? { ...l, completed: nextCompleted } : l));
+      }
+      return [...logs, { habitId, date: today, completed: nextCompleted }];
+    });
+
+    try {
+      await apiFetch("/api/habits/logs", {
+        method: "PUT",
+        body: { habitId, date: today, completed: nextCompleted },
+      });
+    } catch {
+      setHabitLogs(previous);
+      notify("Could not update habit log. Try again.");
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      {/* Header & Quick Actions */}
+      <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 sm:p-6">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div>
+            <p className="text-xs font-medium tracking-wide text-muted uppercase">{formatLongDate(today)}</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{greeting}</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
+                <CheckCircle2 className="size-3.5 text-accent-fg" aria-hidden="true" />
+                <span>
+                  {doneTodayCount} of {todayTasks.length} tasks done
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium">
+                <Flame className="size-3.5 text-amber-500" aria-hidden="true" />
+                <span>
+                  {habitsDoneCount} of {habits.length} habits completed
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openOverlay("note")}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
+            >
+              <FilePlus className="size-4" aria-hidden="true" />
+              <span>+ New Note</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openOverlay("task")}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover"
+            >
+              <ListPlus className="size-4" aria-hidden="true" />
+              <span>+ Quick Task</span>
+            </button>
+            <Link
+              href={`/habits?tab=journal&date=${today}`}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
+            >
+              <BookOpen className="size-4" aria-hidden="true" />
+              <span>Open Today&apos;s Journal</span>
+            </Link>
+            <button
+              type="button"
+              onClick={toggleChat}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3.5 text-sm font-medium text-accent-fg hover:bg-indigo-500/20"
+            >
+              <Sparkles className="size-4" aria-hidden="true" />
+              <span>Ask AI</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* 2-Column Responsive Grid */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Card 1 — Today's Tasks */}
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
+              <h2 className="text-base font-semibold">Today&apos;s Tasks</h2>
+              <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
+                {todayTasks.filter((t) => t.status !== "done").length} left
+              </span>
+            </div>
+            <Link
+              href="/tasks"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+            >
+              <span>View all</span>
+              <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="flex-1">
+            {todayTasks.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
+                <p className="text-sm text-muted">You&apos;re all clear for today. Add a task below to get started.</p>
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {todayTasks.map((task) => {
+                  const done = task.status === "done";
+                  const overdue = !done && task.dueDate !== null && task.dueDate < today;
+                  const priorityMeta = PRIORITY_STYLES[task.priority];
+                  const project = task.projectId ? projectMap.get(task.projectId) : undefined;
+
+                  return (
+                    <li
+                      key={task.id}
+                      className={`group flex items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors ${
+                        overdue
+                          ? "border-rose-500/35 bg-rose-500/[0.06] dark:bg-rose-500/10"
+                          : "border-transparent bg-bg/60 hover:border-line"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleTaskDone(task)}
+                        aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
+                        aria-pressed={done}
+                        className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
+                      >
+                        {done ? (
+                          <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                        ) : (
+                          <Circle className="size-5" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/tasks?id=${task.id}`}
+                            className={`truncate text-sm font-medium hover:text-accent-fg ${
+                              done ? "text-muted line-through" : "text-fg"
+                            }`}
+                            dir="auto"
+                          >
+                            {task.title}
+                          </Link>
+                        </div>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className={`rounded-md border px-1.5 py-0.5 font-medium ${priorityMeta.className}`}>
+                            {priorityMeta.label}
+                          </span>
+                          {overdue && task.dueDate && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-700 dark:text-rose-300">
+                              <AlertCircle className="size-3" aria-hidden="true" />
+                              <span>Overdue · {formatShortDate(task.dueDate)}</span>
+                            </span>
+                          )}
+                          {project && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-surface px-1.5 py-0.5 text-muted">
+                              <span
+                                className="size-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: project.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="max-w-[120px] truncate" dir="auto">
+                                {project.title}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Inline Quick-Add Task */}
+          <form onSubmit={handleQuickAddTask} className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <label htmlFor={quickTaskId} className="sr-only">
+              Quick add task for today
+            </label>
+            <input
+              id={quickTaskId}
+              name="title"
+              type="text"
+              dir="auto"
+              autoComplete="off"
+              maxLength={300}
+              placeholder="Add a task for today..."
+              value={quickTitle}
+              onChange={(event) => setQuickTitle(event.target.value)}
+              className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 text-sm placeholder:text-muted focus:border-accent"
+            />
+            <label htmlFor={quickPriorityId} className="sr-only">
+              Task priority
+            </label>
+            <select
+              id={quickPriorityId}
+              name="priority"
+              value={quickPriority}
+              onChange={(event) => setQuickPriority(event.target.value as DashboardTask["priority"])}
+              className="h-10 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-fg"
+            >
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <button
+              type="submit"
+              disabled={addingTask || !quickTitle.trim()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              <span>Add</span>
+            </button>
+          </form>
+        </section>
+
+        {/* Card 2 — Daily Habits */}
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Flame className="size-4 text-amber-500" aria-hidden="true" />
+              <h2 className="text-base font-semibold">Daily Habits</h2>
+            </div>
+            <Link
+              href="/habits"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+            >
+              <span>Tracker &amp; Journal</span>
+              <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {/* Daily Progress Bar */}
+          <div className="mb-4 rounded-xl bg-bg p-3">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="font-medium text-muted">Today&apos;s progress</span>
+              <span className="font-semibold text-fg">
+                {habitsDoneCount} / {habits.length} ({habitPct}%)
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Daily habits completion"
+              aria-valuenow={habitPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-2 w-full overflow-hidden rounded-full bg-line"
+            >
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-300"
+                style={{ width: `${habitPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex-1">
+            {habitStats.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
+                <p className="text-sm text-muted">No habits yet.</p>
+                <Link
+                  href="/habits"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                >
+                  Create your first habit
+                </Link>
+              </div>
+            ) : (
+              <ul className="space-y-2">
+                {habitStats.map(({ habit, stats }) => {
+                  const checked = stats.completedToday;
+                  return (
+                    <li key={habit.id}>
+                      <button
+                        type="button"
+                        onClick={() => toggleHabitToday(habit.id, checked)}
+                        aria-pressed={checked}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition-colors ${
+                          checked
+                            ? "border-emerald-500/35 bg-emerald-500/[0.08]"
+                            : "border-line/70 bg-bg/60 hover:border-accent/60"
+                        }`}
+                      >
+                        <span
+                          className="grid size-6 shrink-0 place-items-center rounded-lg border transition-colors"
+                          style={
+                            checked
+                              ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }
+                              : { borderColor: habit.color }
+                          }
+                          aria-hidden="true"
+                        >
+                          {checked && <Check className="size-3.5 stroke-[3]" />}
+                        </span>
+                        {habit.icon && (
+                          <span className="text-base leading-none" aria-hidden="true">
+                            {habit.icon}
+                          </span>
+                        )}
+                        <span
+                          className={`min-w-0 flex-1 truncate text-sm font-medium ${
+                            checked ? "text-muted line-through" : "text-fg"
+                          }`}
+                          dir="auto"
+                        >
+                          {habit.title}
+                        </span>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                            stats.current > 0
+                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              : "bg-surface text-muted"
+                          }`}
+                        >
+                          <span aria-hidden="true">🔥</span>
+                          <span>{stats.current}d</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        {/* Card 3 — Active Projects Progress */}
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FolderKanban className="size-4 text-accent-fg" aria-hidden="true" />
+              <h2 className="text-base font-semibold">Active Projects</h2>
+            </div>
+            <Link
+              href="/projects"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+            >
+              <span>All projects</span>
+              <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {activeProjects.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
+              <p className="text-sm text-muted">No active projects right now.</p>
+              <Link
+                href="/projects"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+              >
+                Start a project
+              </Link>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {activeProjects.map(({ project, total, completed, pct }) => {
+                const pastTarget = project.targetDate !== null && project.targetDate < today && pct < 100;
+                return (
+                  <li key={project.id}>
+                    <Link
+                      href={`/projects?id=${project.id}`}
+                      className="block rounded-xl border border-line/70 bg-bg/50 p-3.5 transition-colors hover:border-accent"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="size-3 shrink-0 rounded-full"
+                            style={{ backgroundColor: project.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate text-sm font-medium text-fg" dir="auto">
+                            {project.title}
+                          </span>
+                        </div>
+                        {project.targetDate && (
+                          <span
+                            className={`shrink-0 text-xs ${
+                              pastTarget ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted"
+                            }`}
+                          >
+                            Target {formatShortDate(project.targetDate)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 flex items-center gap-3">
+                        <div
+                          role="progressbar"
+                          aria-label={`${project.title} completion`}
+                          aria-valuenow={pct}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          className="h-2 flex-1 overflow-hidden rounded-full bg-line"
+                        >
+                          <div
+                            className="h-full rounded-full transition-[width] duration-300"
+                            style={{ width: `${pct}%`, backgroundColor: project.color }}
+                          />
+                        </div>
+                        <span className="shrink-0 text-xs font-medium text-muted">
+                          {completed}/{total} tasks
+                        </span>
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Card 4 — Pinned Notes */}
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Pin className="size-4 text-accent-fg" aria-hidden="true" />
+              <h2 className="text-base font-semibold">{showingPinned ? "Pinned Notes" : "Recent Notes"}</h2>
+              {!showingPinned && displayedNotes.length > 0 && (
+                <span className="rounded-full bg-bg px-2 py-0.5 text-xs text-muted">No pins yet</span>
+              )}
+            </div>
+            <Link
+              href="/notes"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
+            >
+              <span>All notes</span>
+              <ArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {displayedNotes.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-line bg-bg/50 px-4 py-8 text-center">
+              <p className="text-sm text-muted">No notes yet. Create one to start your knowledge base.</p>
+              <button
+                type="button"
+                onClick={() => openOverlay("note")}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+              >
+                + New Note
+              </button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-line">
+              {displayedNotes.map((note) => (
+                <li key={note.id}>
+                  <Link
+                    href={`/notes?id=${note.id}`}
+                    className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-bg"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-bg text-base" aria-hidden="true">
+                      {note.icon || <FileText className="size-4 text-muted" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-fg" dir="auto">
+                        {note.title}
+                      </p>
+                      {note.tags.length > 0 && (
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {note.tags.slice(0, 3).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded bg-indigo-500/10 px-1.5 py-0.2 text-[11px] font-medium text-accent-fg"
+                              dir="auto"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className="shrink-0 text-xs text-muted">{formatRelativeTime(note.updatedAt, nowMs)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,796 @@
+"use client";
+
+import {
+  Check,
+  FilePlus,
+  FolderKanban,
+  FolderTree,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Plus,
+  Smile,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Modal } from "@/components/modal";
+import { useShell } from "@/components/shell/shell-context";
+import { apiFetch } from "@/lib/client-api";
+import { BlockEditor } from "./block-editor";
+import { blocksToMarkdown, markdownToBlocks, type EditorBlock } from "./blocks";
+import { NotesTree, type NoteSummary } from "./notes-tree";
+
+export type FullNote = NoteSummary & {
+  content: string;
+};
+
+export type NoteProjectOption = {
+  id: string;
+  title: string;
+  color: string;
+};
+
+export type NoteTagOption = {
+  id: string;
+  name: string;
+  color: string;
+};
+
+const PRESET_EMOJIS = [
+  "📝", "📘", "💡", "🎯", "🚀", "📌", "🧠", "⚡",
+  "🌱", "✨", "🔥", "📚", "🗂️", "✅", "🛠️", "🌍",
+  "🎨", "💼", "🏠", "📅", "❤️", "👋", "🔍", "🧪",
+];
+
+type SaveStatus = "saved" | "saving" | "unsaved" | "error";
+
+function collectDescendants(pages: readonly NoteSummary[], rootId: string): Set<string> {
+  const result = new Set<string>([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of pages) {
+      if (p.parentId && result.has(p.parentId) && !result.has(p.id)) {
+        result.add(p.id);
+        grew = true;
+      }
+    }
+  }
+  return result;
+}
+
+export function NotesWorkspace({
+  initialPages,
+  initialSelected,
+  initialProjects,
+  initialTags,
+  initialTagFilter,
+}: {
+  initialPages: NoteSummary[];
+  initialSelected: FullNote | null;
+  initialProjects: NoteProjectOption[];
+  initialTags: NoteTagOption[];
+  initialTagFilter: string | null;
+}) {
+  const { notify } = useShell();
+
+  const [pages, setPages] = useState<NoteSummary[]>(initialPages);
+  const [projects, setProjects] = useState<NoteProjectOption[]>(initialProjects);
+  const [allTags, setAllTags] = useState<NoteTagOption[]>(initialTags);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelected?.id ?? null);
+  const [activeTag, setActiveTag] = useState<string | null>(initialTagFilter);
+  const [treeOpen, setTreeOpen] = useState(true);
+
+  // Active editor fields
+  const [title, setTitle] = useState(initialSelected?.title ?? "");
+  const [icon, setIcon] = useState<string | null>(initialSelected?.icon ?? null);
+  const [isFavorite, setIsFavorite] = useState(initialSelected?.isFavorite ?? false);
+  const [projectId, setProjectId] = useState<string | null>(initialSelected?.projectId ?? null);
+  const [parentId, setParentId] = useState<string | null>(initialSelected?.parentId ?? null);
+  const [pageTags, setPageTags] = useState<string[]>(initialSelected?.tags ?? []);
+  const [blocks, setBlocks] = useState<EditorBlock[]>(() =>
+    initialSelected ? markdownToBlocks(initialSelected.content) : [],
+  );
+
+  const [loadingPage, setLoadingPage] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [customEmoji, setCustomEmoji] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<NoteSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPayloadRef = useRef<{ id: string; body: Record<string, unknown> } | null>(null);
+  const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+
+  useEffect(() => {
+    setPages(initialPages);
+  }, [initialPages]);
+  useEffect(() => {
+    setProjects(initialProjects);
+  }, [initialProjects]);
+  useEffect(() => {
+    setAllTags(initialTags);
+  }, [initialTags]);
+  useEffect(() => {
+    setActiveTag(initialTagFilter);
+  }, [initialTagFilter]);
+  useEffect(() => {
+    if (!initialSelected || initialSelected.id === activePageIdRef.current) return;
+    activePageIdRef.current = initialSelected.id;
+    setSelectedId(initialSelected.id);
+    setTitle(initialSelected.title);
+    setIcon(initialSelected.icon);
+    setIsFavorite(initialSelected.isFavorite);
+    setProjectId(initialSelected.projectId);
+    setParentId(initialSelected.parentId);
+    setPageTags(initialSelected.tags);
+    setBlocks(markdownToBlocks(initialSelected.content));
+    setSaveStatus("saved");
+  }, [initialSelected]);
+
+  const persistPatch = useCallback(
+    async (pageId: string, body: Record<string, unknown>) => {
+      setSaveStatus("saving");
+      try {
+        const updated = await apiFetch<FullNote>(`/api/pages/${pageId}`, {
+          method: "PATCH",
+          body,
+        });
+        setPages((prev) =>
+          prev.map((item) =>
+            item.id === pageId
+              ? {
+                  ...item,
+                  title: updated.title,
+                  icon: updated.icon,
+                  parentId: updated.parentId,
+                  projectId: updated.projectId,
+                  tags: updated.tags,
+                  isFavorite: updated.isFavorite,
+                  updatedAt: updated.updatedAt,
+                }
+              : item,
+          ),
+        );
+        if (activePageIdRef.current === pageId) {
+          setSaveStatus("saved");
+        }
+      } catch (cause) {
+        if (activePageIdRef.current === pageId) {
+          setSaveStatus("error");
+        }
+        notify(cause instanceof Error ? cause.message : "Could not save note.");
+      }
+    },
+    [notify],
+  );
+
+  const flushPendingSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingPayloadRef.current;
+    if (pending) {
+      pendingPayloadRef.current = null;
+      await persistPatch(pending.id, pending.body);
+    }
+  }, [persistPatch]);
+
+  const scheduleAutoSave = useCallback(
+    (pageId: string, patch: Record<string, unknown>) => {
+      const merged =
+        pendingPayloadRef.current?.id === pageId
+          ? { ...pendingPayloadRef.current.body, ...patch }
+          : { ...patch };
+      pendingPayloadRef.current = { id: pageId, body: merged };
+      setSaveStatus("unsaved");
+
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        const current = pendingPayloadRef.current;
+        if (!current) return;
+        pendingPayloadRef.current = null;
+        void persistPatch(current.id, current.body);
+      }, 450);
+    },
+    [persistPatch],
+  );
+
+  // Flush unsaved edits when leaving page
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const syncUrl = useCallback((pageId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (pageId) url.searchParams.set("id", pageId);
+    else url.searchParams.delete("id");
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
+  const selectPage = useCallback(
+    async (id: string) => {
+      if (id === activePageIdRef.current) return;
+      await flushPendingSave();
+      setEmojiOpen(false);
+      setLoadingPage(true);
+      setSelectedId(id);
+      activePageIdRef.current = id;
+      syncUrl(id);
+      try {
+        const full = await apiFetch<FullNote>(`/api/pages/${id}`);
+        if (activePageIdRef.current !== id) return;
+        setTitle(full.title);
+        setIcon(full.icon);
+        setIsFavorite(full.isFavorite);
+        setProjectId(full.projectId);
+        setParentId(full.parentId);
+        setPageTags(full.tags);
+        setBlocks(markdownToBlocks(full.content));
+        setSaveStatus("saved");
+      } catch {
+        notify("Could not load note.");
+      } finally {
+        if (activePageIdRef.current === id) setLoadingPage(false);
+      }
+    },
+    [flushPendingSave, notify, syncUrl],
+  );
+
+  async function createNewPage(targetParentId: string | null) {
+    await flushPendingSave();
+    try {
+      const created = await apiFetch<FullNote>("/api/pages", {
+        method: "POST",
+        body: {
+          title: targetParentId ? "Untitled subpage" : "Untitled note",
+          parentId: targetParentId,
+          icon: targetParentId ? "📄" : "📝",
+          content: "",
+        },
+      });
+      const summary: NoteSummary = {
+        id: created.id,
+        parentId: created.parentId,
+        title: created.title,
+        icon: created.icon,
+        tags: created.tags,
+        projectId: created.projectId,
+        isFavorite: created.isFavorite,
+        createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+      };
+      setPages((prev) => [summary, ...prev]);
+      setSelectedId(created.id);
+      activePageIdRef.current = created.id;
+      setTitle(created.title);
+      setIcon(created.icon);
+      setIsFavorite(created.isFavorite);
+      setProjectId(created.projectId);
+      setParentId(created.parentId);
+      setPageTags(created.tags);
+      setBlocks(markdownToBlocks(created.content));
+      setSaveStatus("saved");
+      syncUrl(created.id);
+      notify("Note created");
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "Could not create note.");
+    }
+  }
+
+  async function confirmDeletePage() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/pages/${deleteTarget.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete page");
+      const deletedId = deleteTarget.id;
+      const fallbackParent = deleteTarget.parentId;
+      const remaining = pages
+        .filter((p) => p.id !== deletedId)
+        .map((p) => (p.parentId === deletedId ? { ...p, parentId: fallbackParent } : p));
+      setPages(remaining);
+      setDeleteTarget(null);
+      notify("Note deleted");
+
+      if (activePageIdRef.current === deletedId) {
+        pendingPayloadRef.current = null;
+        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        if (remaining.length > 0) {
+          activePageIdRef.current = null;
+          await selectPage(remaining[0].id);
+        } else {
+          activePageIdRef.current = null;
+          setSelectedId(null);
+          setBlocks([]);
+          syncUrl(null);
+        }
+      }
+    } catch {
+      notify("Could not delete note.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function handleTitleChange(nextTitle: string) {
+    setTitle(nextTitle);
+    if (!selectedId) return;
+    const trimmed = nextTitle.trim();
+    if (!trimmed) return;
+    setPages((prev) => prev.map((p) => (p.id === selectedId ? { ...p, title: trimmed } : p)));
+    scheduleAutoSave(selectedId, { title: trimmed });
+  }
+
+  function handleBlocksChange(nextBlocks: EditorBlock[]) {
+    setBlocks(nextBlocks);
+    if (!selectedId) return;
+    const md = blocksToMarkdown(nextBlocks);
+    scheduleAutoSave(selectedId, { content: md });
+  }
+
+  function handleIconChange(nextIcon: string | null) {
+    setIcon(nextIcon);
+    setEmojiOpen(false);
+    if (!selectedId) return;
+    setPages((prev) => prev.map((p) => (p.id === selectedId ? { ...p, icon: nextIcon } : p)));
+    void persistPatch(selectedId, { icon: nextIcon });
+  }
+
+  function handleToggleFavorite() {
+    if (!selectedId) return;
+    const next = !isFavorite;
+    setIsFavorite(next);
+    setPages((prev) => prev.map((p) => (p.id === selectedId ? { ...p, isFavorite: next } : p)));
+    void persistPatch(selectedId, { isFavorite: next });
+  }
+
+  function handleProjectChange(nextProjectId: string) {
+    if (!selectedId) return;
+    const value = nextProjectId || null;
+    setProjectId(value);
+    void persistPatch(selectedId, { projectId: value });
+  }
+
+  function handleParentChange(nextParentId: string) {
+    if (!selectedId) return;
+    const value = nextParentId || null;
+    setParentId(value);
+    void persistPatch(selectedId, { parentId: value });
+  }
+
+  async function addTagToPage(raw: string) {
+    if (!selectedId) return;
+    const name = raw.trim().replace(/^#/, "");
+    if (!name || name.length > 50) return;
+    if (pageTags.includes(name)) {
+      setTagDraft("");
+      return;
+    }
+    const nextTags = [...pageTags, name];
+    setPageTags(nextTags);
+    setTagDraft("");
+    void persistPatch(selectedId, { tags: nextTags });
+
+    // Register tag globally if new
+    if (!allTags.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+      try {
+        const created = await apiFetch<NoteTagOption>("/api/tags", {
+          method: "POST",
+          body: { name },
+        });
+        setAllTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+      } catch {
+        // Ignore 409 conflict if already created concurrently
+      }
+    }
+  }
+
+  function removeTagFromPage(name: string) {
+    if (!selectedId) return;
+    const nextTags = pageTags.filter((t) => t !== name);
+    setPageTags(nextTags);
+    void persistPatch(selectedId, { tags: nextTags });
+  }
+
+  function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault();
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      void addTagToPage(tagDraft);
+    }
+  }
+
+  const invalidParents = useMemo(
+    () => (selectedId ? collectDescendants(pages, selectedId) : new Set<string>()),
+    [pages, selectedId],
+  );
+  const eligibleParents = useMemo(
+    () => pages.filter((p) => !invalidParents.has(p.id)),
+    [pages, invalidParents],
+  );
+
+  const selectedSummary = useMemo(
+    () => pages.find((p) => p.id === selectedId) ?? null,
+    [pages, selectedId],
+  );
+
+  // Breadcrumb trail for current nested page
+  const breadcrumbs = useMemo(() => {
+    if (!selectedSummary) return [];
+    const byId = new Map(pages.map((p) => [p.id, p]));
+    const trail: NoteSummary[] = [];
+    let cursor: NoteSummary | undefined = selectedSummary;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      trail.unshift(cursor);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+    }
+    return trail;
+  }, [pages, selectedSummary]);
+
+  const tagSuggestions = useMemo(() => {
+    const q = tagDraft.trim().toLowerCase();
+    return allTags.filter(
+      (t) => !pageTags.includes(t.name) && (!q || t.name.toLowerCase().includes(q)),
+    );
+  }, [allTags, pageTags, tagDraft]);
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-7.5rem)] max-w-7xl flex-col gap-4 lg:flex-row">
+      {/* Collapsible Sidebar Tree */}
+      {treeOpen && (
+        <aside className="w-full shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:w-64 xl:w-72">
+          <NotesTree
+            pages={pages}
+            selectedId={selectedId}
+            activeTag={activeTag}
+            onClearTag={() => setActiveTag(null)}
+            onSelect={(id) => void selectPage(id)}
+            onCreatePage={(pId) => void createNewPage(pId)}
+          />
+        </aside>
+      )}
+
+      {/* Main Editor Pane */}
+      <section className="flex min-w-0 flex-1 flex-col overflow-x-clip rounded-2xl border border-line bg-surface">
+        {/* Top Control Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTreeOpen((open) => !open)}
+              aria-label={treeOpen ? "Collapse notes tree" : "Expand notes tree"}
+              aria-expanded={treeOpen}
+              className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
+            >
+              {treeOpen ? (
+                <PanelLeftClose className="size-4 rtl:-scale-x-100" aria-hidden="true" />
+              ) : (
+                <PanelLeftOpen className="size-4 rtl:-scale-x-100" aria-hidden="true" />
+              )}
+            </button>
+
+            {breadcrumbs.length > 0 ? (
+              <>
+                <h1 className="sr-only">Notes</h1>
+                <nav aria-label="Note path" className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs text-muted">
+                  {breadcrumbs.map((crumb, idx) => (
+                    <span key={crumb.id} className="flex items-center gap-1 whitespace-nowrap">
+                      {idx > 0 && <span aria-hidden="true">/</span>}
+                      <button
+                        type="button"
+                        onClick={() => void selectPage(crumb.id)}
+                        className={`max-w-[140px] truncate rounded px-1 py-0.5 hover:bg-bg hover:text-fg ${
+                          idx === breadcrumbs.length - 1 ? "font-medium text-fg" : ""
+                        }`}
+                        dir="auto"
+                      >
+                        {crumb.icon ? `${crumb.icon} ` : ""}
+                        {crumb.title}
+                      </button>
+                    </span>
+                  ))}
+                </nav>
+              </>
+            ) : (
+              <h1 className="text-sm font-semibold">Notes</h1>
+            )}
+          </div>
+
+          {selectedId && (
+            <div className="flex items-center gap-1.5">
+              {/* Auto-save indicator */}
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs text-muted"
+              >
+                {saveStatus === "saving" && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                {saveStatus === "saved" && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
+                <span>
+                  {saveStatus === "saving"
+                    ? "Saving..."
+                    : saveStatus === "unsaved"
+                      ? "Editing..."
+                      : saveStatus === "error"
+                        ? "Save failed"
+                        : "Saved"}
+                </span>
+              </span>
+
+              <button
+                type="button"
+                onClick={handleToggleFavorite}
+                aria-pressed={isFavorite}
+                aria-label={isFavorite ? "Unpin note" : "Pin note to dashboard"}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  isFavorite
+                    ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    : "border-line bg-bg text-muted hover:text-fg"
+                }`}
+              >
+                <Pin className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{isFavorite ? "Pinned" : "Pin"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void createNewPage(selectedId)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Subpage</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectedSummary && setDeleteTarget(selectedSummary)}
+                aria-label="Delete current note"
+                className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Editor Body */}
+        {!selectedId ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
+            <h1 className="text-xl font-semibold">Your Knowledge Base</h1>
+            <p className="max-w-sm text-sm text-muted">
+              Select a note from the sidebar or create a new page with nested subpages, checklists, and slash commands.
+            </p>
+            <button
+              type="button"
+              onClick={() => void createNewPage(null)}
+              className="mt-2 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+            >
+              <FilePlus className="size-4" aria-hidden="true" />
+              <span>Create first note</span>
+            </button>
+          </div>
+        ) : loadingPage ? (
+          <div className="flex flex-1 items-center justify-center p-12 text-sm text-muted">
+            <Loader2 className="me-2 size-4 animate-spin" aria-hidden="true" />
+            <span>Loading note...</span>
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-3xl flex-1 space-y-5 p-5 sm:p-8">
+            {/* Emoji Picker + Editable Title */}
+            <div className="flex items-start gap-3">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setEmojiOpen((open) => !open)}
+                  aria-label="Choose page icon"
+                  aria-expanded={emojiOpen}
+                  className="grid size-12 place-items-center rounded-xl border border-line bg-bg text-2xl transition-colors hover:border-accent"
+                >
+                  {icon || <Smile className="size-5 text-muted" aria-hidden="true" />}
+                </button>
+
+                {emojiOpen && (
+                  <div className="absolute start-0 top-full z-30 mt-2 w-64 rounded-xl border border-line bg-surface p-3 shadow-xl">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted">Page icon</span>
+                      {icon && (
+                        <button
+                          type="button"
+                          onClick={() => handleIconChange(null)}
+                          className="text-xs text-muted hover:text-rose-600"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-6 gap-1">
+                      {PRESET_EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => handleIconChange(emoji)}
+                          className="grid size-9 place-items-center rounded-lg text-lg hover:bg-bg"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex gap-1.5 border-t border-line pt-2">
+                      <input
+                        type="text"
+                        dir="auto"
+                        maxLength={8}
+                        value={customEmoji}
+                        onChange={(event) => setCustomEmoji(event.target.value)}
+                        placeholder="Custom..."
+                        aria-label="Custom emoji"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (customEmoji.trim()) {
+                            handleIconChange(customEmoji.trim());
+                            setCustomEmoji("");
+                          }
+                        }}
+                        className="h-8 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
+                      >
+                        Set
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <label htmlFor="note-title-input" className="sr-only">
+                  Page title
+                </label>
+                <input
+                  id="note-title-input"
+                  type="text"
+                  dir="auto"
+                  maxLength={300}
+                  value={title}
+                  onChange={(event) => handleTitleChange(event.target.value)}
+                  onBlur={() => void flushPendingSave()}
+                  placeholder="Untitled"
+                  className="w-full bg-transparent text-2xl font-bold tracking-tight text-fg outline-none placeholder:text-muted/60 sm:text-3xl"
+                />
+              </div>
+            </div>
+
+            {/* Metadata Controls: Project, Parent Folder, Tags */}
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-bg/50 px-3.5 py-2.5 text-xs">
+              <label className="flex items-center gap-1.5 text-muted">
+                <FolderKanban className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>Project</span>
+                <select
+                  value={projectId ?? ""}
+                  onChange={(event) => handleProjectChange(event.target.value)}
+                  className="ms-1 h-7 rounded-md border border-line bg-surface px-2 text-xs text-fg"
+                >
+                  <option value="">None</option>
+                  {projects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-muted">
+                <FolderTree className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>Parent</span>
+                <select
+                  value={parentId ?? ""}
+                  onChange={(event) => handleParentChange(event.target.value)}
+                  className="ms-1 h-7 max-w-[160px] rounded-md border border-line bg-surface px-2 text-xs text-fg"
+                >
+                  <option value="">Top level</option>
+                  {eligibleParents.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {/* Tags */}
+              <div className="flex flex-1 flex-wrap items-center gap-1.5">
+                <TagIcon className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+                {pageTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-accent-fg"
+                  >
+                    <span dir="auto">#{tag}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeTagFromPage(tag)}
+                      aria-label={`Remove tag ${tag}`}
+                      className="rounded-full p-0.5 hover:bg-indigo-500/25"
+                    >
+                      <X className="size-2.5" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+                <div className="relative">
+                  <input
+                    type="text"
+                    dir="auto"
+                    list="note-tag-suggestions"
+                    aria-label="Add tag"
+                    placeholder="+ Add tag"
+                    value={tagDraft}
+                    onChange={(event) => setTagDraft(event.target.value)}
+                    onKeyDown={handleTagKeyDown}
+                    onBlur={() => {
+                      if (tagDraft.trim()) void addTagToPage(tagDraft);
+                    }}
+                    className="h-7 w-28 rounded-md border border-transparent bg-transparent px-1.5 text-xs text-fg outline-none placeholder:text-muted focus:border-line focus:bg-surface"
+                  />
+                  <datalist id="note-tag-suggestions">
+                    {tagSuggestions.map((t) => (
+                      <option key={t.id} value={t.name} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+            </div>
+
+            {/* Rich Block Editor */}
+            <BlockEditor blocks={blocks} onChange={handleBlocksChange} />
+          </div>
+        )}
+      </section>
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <Modal label="Delete note" onClose={() => setDeleteTarget(null)}>
+          <div className="space-y-4 p-5">
+            <h2 className="text-lg font-semibold">Delete note?</h2>
+            <p className="text-sm text-muted">
+              Are you sure you want to delete{" "}
+              <strong className="text-fg" dir="auto">
+                {deleteTarget.title}
+              </strong>
+              ? Any subpages inside it will be moved up one level.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDeletePage()}
+                className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting ? "Deleting..." : "Delete note"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
