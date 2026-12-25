@@ -3,9 +3,13 @@
 import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkles, Sun, Trophy } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useTranslation } from "react-i18next";
 import { apiRequest } from "@/components/dashboard/ui-utils";
 import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import { useShell } from "@/components/shell/shell-context";
+import { errorText } from "@/i18n/error-text";
+import { useFormat } from "@/i18n/use-format";
+import { apiErrorFromBody } from "@/lib/client-api";
 import { addDays } from "@/lib/date";
 import {
   findOutdatedDates,
@@ -33,31 +37,23 @@ export type JournalSummaryItem = {
   updatedAt: string;
 };
 
-const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
+// Saved and compared verbatim in the database; translated only when shown.
+export const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
 
-function formatDateHeading(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(y, m - 1, d));
-}
-
-function formatShortDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", weekday: "short" }).format(
-    new Date(y, m - 1, d),
-  );
-}
+export const MOOD_KEY_MAP = {
+  "😊 Great": "journal.moods.great",
+  "🙂 Good": "journal.moods.good",
+  "😐 Okay": "journal.moods.okay",
+  "😔 Low": "journal.moods.low",
+  "😤 Stressed": "journal.moods.stressed",
+} as const;
 
 async function fetchJournalEntry(date: string): Promise<JournalEntryItem | null> {
   const response = await fetch(`/api/journal/${date}`);
   if (response.status === 404) return null;
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
+    throw apiErrorFromBody(failure, `Could not load journal (${response.status})`, response.status);
   }
   return response.json();
 }
@@ -80,6 +76,10 @@ export function DailyJournal({
   serverEntry: JournalEntryItem | null;
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
+  const { t } = useTranslation(["habits", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const fmt = useFormat();
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const originPathRef = useRef(pathname);
@@ -108,6 +108,21 @@ export function DailyJournal({
   const onEntrySavedRef = useRef(onEntrySaved);
   onEntrySavedRef.current = onEntrySaved;
 
+  function formatDateHeading(iso: string): string {
+    const [y, m, d] = iso.split("-").map(Number);
+    return fmt.date(new Date(y, m - 1, d), {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+  }
+
+  function formatShortDate(iso: string): string {
+    const [y, m, d] = iso.split("-").map(Number);
+    return fmt.date(new Date(y, m - 1, d), { month: "short", day: "numeric", weekday: "short" });
+  }
+
   // Per-date autosave queue using shared apiRequest
   const queueRef = useRef<AutosaveQueue<JournalPayload, JournalEntryItem> | null>(null);
   if (!queueRef.current) {
@@ -128,7 +143,7 @@ export function DailyJournal({
         onEntrySavedRef.current(saved);
       },
       onError: (_date, cause) => {
-        notifyRef.current(cause instanceof Error ? cause.message : "Could not save journal entry.");
+        notifyRef.current(errorText(tRef.current, cause, tRef.current("journal.saveError")));
       },
       onStatusChange: (date, status) => {
         if (activeDateRef.current === date) {
@@ -182,7 +197,7 @@ export function DailyJournal({
           journalCacheRef.current.set(nextDate, loaded);
         } catch (cause) {
           if (seq === switchSeqRef.current) {
-            notify(cause instanceof Error ? cause.message : "Could not load journal entry.");
+            notify(errorText(tRef.current, cause, tRef.current("journal.loadError")));
             setLoadingDate(false);
           }
           return;
@@ -234,7 +249,7 @@ export function DailyJournal({
           setMood(entry?.mood ?? null);
         })
         .catch((cause) => {
-          notifyRef.current(cause instanceof Error ? cause.message : "Could not load journal entry.");
+          notifyRef.current(errorText(tRef.current, cause, tRef.current("journal.loadError")));
         });
     }
   }, [recentEntries, serverEntry, journalCacheRef]);
@@ -285,7 +300,7 @@ export function DailyJournal({
           <div>
             <div className="flex items-center gap-2 text-xs font-medium text-accent-fg">
               <BookOpen className="size-3.5" aria-hidden="true" />
-              <span>{selectedDate === today ? "Today's Journal" : "Daily Journal"}</span>
+              <span>{selectedDate === today ? t("journal.todaysJournal") : t("journal.dailyJournal")}</span>
             </div>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">{formatDateHeading(selectedDate)}</h2>
           </div>
@@ -304,14 +319,14 @@ export function DailyJournal({
               {saveState === "saved" && !loadingDate && <Check className="size-3 text-emerald-500" aria-hidden="true" />}
               <span>
                 {loadingDate
-                  ? "Loading..."
+                  ? t("journal.statusLoading")
                   : saveState === "saving"
-                    ? "Saving..."
+                    ? t("journal.statusSaving")
                     : saveState === "unsaved"
-                      ? "Editing..."
+                      ? t("journal.statusEditing")
                       : saveState === "error"
-                        ? "Save failed"
-                        : "Saved"}
+                        ? t("journal.statusSaveFailed")
+                        : t("journal.statusSaved")}
               </span>
               {saveState === "error" && (
                 <button
@@ -320,7 +335,7 @@ export function DailyJournal({
                   className="ms-1 inline-flex items-center gap-0.5 font-semibold underline hover:no-underline"
                 >
                   <RotateCcw className="size-3" aria-hidden="true" />
-                  <span>Retry</span>
+                  <span>{t("journal.retry")}</span>
                 </button>
               )}
             </span>
@@ -329,13 +344,13 @@ export function DailyJournal({
               <button
                 type="button"
                 onClick={() => void switchDate(addDays(selectedDate, -1))}
-                aria-label="Previous day"
+                aria-label={t("journal.previousDay")}
                 className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface hover:text-fg"
               >
                 <ChevronLeft className="size-4 rtl:-scale-x-100" aria-hidden="true" />
               </button>
               <label htmlFor={dateInputId} className="sr-only">
-                Select journal date
+                {t("journal.selectDateAria")}
               </label>
               <input
                 id={dateInputId}
@@ -347,7 +362,7 @@ export function DailyJournal({
               <button
                 type="button"
                 onClick={() => void switchDate(addDays(selectedDate, 1))}
-                aria-label="Next day"
+                aria-label={t("journal.nextDay")}
                 className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface hover:text-fg"
               >
                 <ChevronRight className="size-4 rtl:-scale-x-100" aria-hidden="true" />
@@ -360,7 +375,7 @@ export function DailyJournal({
                 onClick={() => void switchDate(today)}
                 className="h-9 rounded-lg border border-line bg-bg px-3 text-xs font-medium hover:border-accent"
               >
-                Today
+                {t("common:labels.today")}
               </button>
             )}
           </div>
@@ -368,7 +383,7 @@ export function DailyJournal({
 
         {/* Mood Picker */}
         <div className="space-y-2">
-          <p className="text-xs font-medium text-muted">How are you feeling?</p>
+          <p className="text-xs font-medium text-muted">{t("journal.feelingPrompt")}</p>
           <div className="flex flex-wrap gap-2">
             {MOODS.map((option) => {
               const active = mood === option;
@@ -384,7 +399,7 @@ export function DailyJournal({
                       : "border-line bg-bg text-muted hover:border-accent/50 hover:text-fg"
                   }`}
                 >
-                  {option}
+                  {t(MOOD_KEY_MAP[option])}
                 </button>
               );
             })}
@@ -395,9 +410,9 @@ export function DailyJournal({
         <div className="space-y-2 rounded-xl border border-line bg-bg/50 p-4">
           <label htmlFor={focusId} className="flex items-center gap-2 text-sm font-semibold text-fg">
             <Sun className="size-4 text-amber-500" aria-hidden="true" />
-            <span>Today&apos;s Focus</span>
+            <span>{t("journal.focusTitle")}</span>
           </label>
-          <p className="text-xs text-muted">What are the 1–3 things that would make today a success?</p>
+          <p className="text-xs text-muted">{t("journal.focusPrompt")}</p>
           <textarea
             id={focusId}
             rows={4}
@@ -405,7 +420,7 @@ export function DailyJournal({
             value={sections.focus}
             onChange={(event) => updateSection("focus", event.target.value)}
             onBlur={() => void flushCurrentDate()}
-            placeholder="Write your main priorities and intentions for the day..."
+            placeholder={t("journal.focusPlaceholder")}
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />
         </div>
@@ -414,9 +429,9 @@ export function DailyJournal({
         <div className="space-y-2 rounded-xl border border-line bg-bg/50 p-4">
           <label htmlFor={reflectionsId} className="flex items-center gap-2 text-sm font-semibold text-fg">
             <Sparkles className="size-4 text-accent-fg" aria-hidden="true" />
-            <span>Reflections</span>
+            <span>{t("journal.reflectionsTitle")}</span>
           </label>
-          <p className="text-xs text-muted">Thoughts, lessons learned, challenges, or ideas on your mind.</p>
+          <p className="text-xs text-muted">{t("journal.reflectionsPrompt")}</p>
           <textarea
             id={reflectionsId}
             rows={5}
@@ -424,7 +439,7 @@ export function DailyJournal({
             value={sections.reflections}
             onChange={(event) => updateSection("reflections", event.target.value)}
             onBlur={() => void flushCurrentDate()}
-            placeholder="Reflect freely on how the day went..."
+            placeholder={t("journal.reflectionsPlaceholder")}
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />
         </div>
@@ -433,9 +448,9 @@ export function DailyJournal({
         <div className="space-y-2 rounded-xl border border-line bg-bg/50 p-4">
           <label htmlFor={winsId} className="flex items-center gap-2 text-sm font-semibold text-fg">
             <Trophy className="size-4 text-emerald-500" aria-hidden="true" />
-            <span>Wins &amp; Gratitude</span>
+            <span>{t("journal.winsTitle")}</span>
           </label>
-          <p className="text-xs text-muted">Celebrate small wins and note what you&apos;re grateful for.</p>
+          <p className="text-xs text-muted">{t("journal.winsPrompt")}</p>
           <textarea
             id={winsId}
             rows={4}
@@ -443,7 +458,7 @@ export function DailyJournal({
             value={sections.wins}
             onChange={(event) => updateSection("wins", event.target.value)}
             onBlur={() => void flushCurrentDate()}
-            placeholder="Three wins or things you appreciate today..."
+            placeholder={t("journal.winsPlaceholder")}
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />
         </div>
@@ -452,12 +467,10 @@ export function DailyJournal({
       {/* Recent Journal Entries Sidebar */}
       <aside className="rounded-2xl border border-line bg-surface p-4">
         <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted uppercase">
-          Recent Entries ({visibleRecentEntries.length})
+          {t("journal.recentEntries", { count: visibleRecentEntries.length })}
         </h3>
         {visibleRecentEntries.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted">
-            Your saved journal entries will appear here as you write.
-          </p>
+          <p className="py-6 text-center text-xs text-muted">{t("journal.recentEmpty")}</p>
         ) : (
           <ul className="space-y-1.5">
             {visibleRecentEntries.map((entry) => {

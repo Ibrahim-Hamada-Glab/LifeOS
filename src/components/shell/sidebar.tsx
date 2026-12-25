@@ -3,27 +3,29 @@
 import { LogOut } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
+import { useTranslation } from "react-i18next";
 import { LifeOSLogo } from "@/components/logo";
 import { APP_NAME } from "@/lib/brand";
 import { ApiError, apiFetch } from "@/lib/client-api";
 import { NAV_ITEMS } from "@/lib/nav";
 import { useShell } from "./shell-context";
 
-async function logOut(onError: (message: string) => void) {
+async function logOut(onError: (message: string) => void, errorMessage: string) {
   try {
     await apiFetch("/api/auth/logout", { method: "POST" });
   } catch (error) {
     // An expired session is already logged out.
-    if (!(error instanceof ApiError && error.status === 401)) return onError("Could not log out. Try again.");
+    if (!(error instanceof ApiError && error.status === 401)) return onError(errorMessage);
   }
   // A full page load, so no data stays in memory.
   window.location.assign("/login");
 }
 
 function NavLinkPending({ collapsed }: { collapsed: boolean }) {
+  const { t } = useTranslation("shell");
   const { pending } = useLinkStatus();
   if (!pending || collapsed) return null;
-  return <progress aria-label="Loading" className="loading-spinner ms-auto shrink-0" />;
+  return <progress aria-label={t("loading")} className="loading-spinner ms-auto shrink-0" />;
 }
 
 /** Brand header and navigation, shared by the desktop sidebar and the mobile drawer. */
@@ -36,8 +38,9 @@ export function SidebarContent({
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
+  const { t } = useTranslation("shell");
   const { isGuest, notify } = useShell();
-  const logOutLabel = isGuest ? "End guest session" : "Log out";
+  const logOutLabel = isGuest ? t("endGuestSession") : t("logOut");
   const pathname = usePathname();
   const labelClass = collapsed ? "sr-only" : "truncate";
 
@@ -47,8 +50,9 @@ export function SidebarContent({
         <LifeOSLogo className="size-8 shrink-0" />
         <span className={`text-lg font-semibold tracking-tight ${labelClass}`}>{APP_NAME}</span>
       </Link>
-      <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto p-3">
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+      <nav aria-label={t("mainNav")} className="flex-1 space-y-1 overflow-y-auto p-3">
+        {NAV_ITEMS.map(({ href, labelKey, icon: Icon }) => {
+          const label = t(labelKey);
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (
             <Link
@@ -72,7 +76,7 @@ export function SidebarContent({
         <div className="shrink-0 border-t border-line p-3">
           <button
             type="button"
-            onClick={() => logOut(notify)}
+            onClick={() => logOut(notify, t("logOutFailed"))}
             title={collapsed ? logOutLabel : undefined}
             className="flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-sm font-medium text-muted hover:bg-indigo-500/10 hover:text-fg"
           >

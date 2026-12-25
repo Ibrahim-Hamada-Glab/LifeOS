@@ -31,10 +31,10 @@ function detectImageType(bytes: Buffer): ImageType | undefined {
 /** Stores an image in private Vercel Blob storage when its token is set, otherwise on this computer. */
 export async function saveImage(file: Blob): Promise<{ url: string }> {
   await requireOwner();
-  if (file.size > MAX_IMAGE_BYTES) throw new InvalidInputError(MAX_IMAGE_MESSAGE);
+  if (file.size > MAX_IMAGE_BYTES) throw new InvalidInputError(MAX_IMAGE_MESSAGE, "imageTooLarge");
   const bytes = Buffer.from(await file.arrayBuffer());
   const type = detectImageType(bytes);
-  if (!type) throw new InvalidInputError(IMAGE_TYPES_MESSAGE);
+  if (!type) throw new InvalidInputError(IMAGE_TYPES_MESSAGE, "imageType");
 
   const name = `${randomUUID()}.${EXTENSIONS[type]}`;
   const token = blobToken();
@@ -42,7 +42,7 @@ export async function saveImage(file: Blob): Promise<{ url: string }> {
     const { put } = await import("@vercel/blob");
     await put(blobPath(name), bytes, { access: "private", contentType: type, token });
   } else if (process.env.VERCEL) {
-    throw new InvalidInputError("Set BLOB_READ_WRITE_TOKEN to add images: files are not kept on Vercel");
+    throw new InvalidInputError("Set BLOB_READ_WRITE_TOKEN to add images: files are not kept on Vercel", "blobTokenMissing");
   } else {
     const target = localPath(name);
     await mkdir(path.dirname(target), { recursive: true });

@@ -169,8 +169,8 @@ describe("isolation", () => {
       expect((await getTask(task.id)).tags).toEqual(["renamed"]);
       await deleteTag(tag.id);
       expect((await getTask(task.id)).tags).toEqual([]);
-      await updateSettings({ direction: "rtl" });
-      expect(await getSettings()).toMatchObject({ theme: "dark", direction: "rtl" });
+      await updateSettings({ language: "ar" });
+      expect(await getSettings()).toMatchObject({ theme: "dark", language: "ar" });
     });
     expect(await rowsOf(schema.OWNER_TENANT)).toEqual(before);
   });
@@ -337,14 +337,14 @@ it("gives data from before guests existed to the owner", async () => {
     await client.batch([
       "INSERT INTO projects (id, title, createdAt) VALUES ('p', 'Old', '')",
       "INSERT INTO tasks (id, title, projectId, createdAt, updatedAt) VALUES ('t', 'Old', 'p', '', '')",
-      `INSERT INTO settings (key, value) VALUES ('theme', '"light"'), ('direction', '"rtl"')`,
+      `INSERT INTO settings (key, value) VALUES ('theme', '"light"'), ('language', '"ar"')`,
     ]);
     await client.migrate(migrations[guestMigration].sql);
     expect((await client.execute("SELECT tenantId, projectId FROM tasks")).rows).toMatchObject([
       { tenantId: "owner", projectId: "p" },
     ]);
     expect((await client.execute("SELECT * FROM settings ORDER BY key")).rows).toMatchObject([
-      { tenantId: "owner", key: "direction", value: '"rtl"' },
+      { tenantId: "owner", key: "language", value: '"ar"' },
       { tenantId: "owner", key: "theme", value: '"light"' },
     ]);
     expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);

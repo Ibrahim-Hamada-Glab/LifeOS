@@ -1,7 +1,10 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { DIALOG_CARD, Modal } from "@/components/modal";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
 import { apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 
@@ -37,6 +40,7 @@ function downloadJson(value: unknown, fileName: string) {
 
 /** Export, import and clear all data. */
 export function BackupTab() {
+  const { t } = useTranslation(["settings", "common", "errors"]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +52,7 @@ export function BackupTab() {
     try {
       await action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Something went wrong");
+      setError(errorText(t, cause, t("errors:unexpected")));
     } finally {
       setBusy(false);
     }
@@ -66,7 +70,7 @@ export function BackupTab() {
       try {
         setPending({ kind: "import", fileName: file.name, backup: JSON.parse(text) });
       } catch {
-        throw new Error(`${file.name} is not a valid JSON file`);
+        setError(t("backup.invalidJsonFile", { fileName: file.name }));
       }
     });
   }
@@ -84,30 +88,27 @@ export function BackupTab() {
   return (
     <div>
       <div className="divide-y divide-line px-1">
-        <Row
-          title="Export all data"
-          description="Download everything except AI settings and API keys as one JSON file. It includes your chats, so keep it private."
-        >
+        <Row title={t("backup.exportTitle")} description={t("backup.exportDescription")}>
           <button type="button" className={BUTTON} disabled={busy} onClick={exportData}>
-            Export JSON
+            {t("backup.exportAction")}
           </button>
         </Row>
-        <Row title="Import data" description="Restore a LifeOS export. It replaces everything you have now except your AI settings.">
+        <Row title={t("backup.importTitle")} description={t("backup.importDescription", { app: APP_NAME })}>
           <input
             ref={fileInput}
             type="file"
             accept="application/json,.json"
-            aria-label="Backup file"
+            aria-label={t("backup.fileInputAria")}
             className="hidden"
             onChange={chooseFile}
           />
           <button type="button" className={BUTTON} disabled={busy} onClick={() => fileInput.current?.click()}>
-            Import JSON
+            {t("backup.importAction")}
           </button>
         </Row>
-        <Row title="Clear all data" description="Delete all content, settings and saved API keys. Export a backup first.">
+        <Row title={t("backup.clearTitle")} description={t("backup.clearDescription")}>
           <button type="button" className={DANGER_BUTTON} disabled={busy} onClick={() => setPending({ kind: "clear" })}>
-            Clear all data
+            {t("backup.clearAction")}
           </button>
         </Row>
       </div>
@@ -120,27 +121,26 @@ export function BackupTab() {
 
       {pending && (
         <Modal
-          label={pending.kind === "import" ? "Replace all data?" : "Clear all data?"}
+          label={pending.kind === "import" ? t("backup.confirmReplaceTitle") : t("backup.confirmClearTitle")}
           className={`${DIALOG_CARD} p-5`}
           onClose={() => setPending(null)}
         >
           <h2 className="text-base font-semibold">
-            {pending.kind === "import" ? "Replace all data?" : "Clear all data?"}
+            {pending.kind === "import" ? t("backup.confirmReplaceTitle") : t("backup.confirmClearTitle")}
           </h2>
           <p className="mt-2 text-sm break-words text-muted">
             <bdi>
               {pending.kind === "import"
-                ? `Everything in LifeOS except your AI settings will be replaced with ${pending.fileName}.`
-                : "All notes, tasks, projects, habits, journal entries, tags, chats, settings and saved API keys will be deleted."}{" "}
-              This cannot be undone.
+                ? t("backup.confirmReplaceBody", { app: APP_NAME, fileName: pending.fileName })
+                : t("backup.confirmClearBody")}
             </bdi>
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button type="button" className={BUTTON} onClick={() => setPending(null)}>
-              Cancel
+              {t("common:actions.cancel")}
             </button>
             <button type="button" className={DANGER_BUTTON} onClick={() => confirm(pending)}>
-              {pending.kind === "import" ? "Replace data" : "Clear all data"}
+              {pending.kind === "import" ? t("backup.replaceAction") : t("backup.clearAction")}
             </button>
           </div>
         </Modal>

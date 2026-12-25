@@ -1,15 +1,17 @@
 "use client";
 
+import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
+import { LANGUAGE_NAMES, LANGUAGES } from "@/i18n/languages";
 import type { AppSettings } from "@/services/settings";
 
-type ChoiceProps<K extends "theme" | "direction"> = {
+type ChoiceProps<K extends "theme" | "language"> = {
   name: K;
   legend: string;
   options: { value: AppSettings[K]; label: string }[];
 };
 
-function Choice<K extends "theme" | "direction">({ name, legend, options }: ChoiceProps<K>) {
+function Choice<K extends "theme" | "language">({ name, legend, options }: ChoiceProps<K>) {
   const { settings, saveSettings } = useShell();
   return (
     <fieldset className="flex flex-wrap items-center justify-between gap-3 py-4">
@@ -36,23 +38,21 @@ function Choice<K extends "theme" | "direction">({ name, legend, options }: Choi
 }
 
 export function SettingsForm() {
+  const { t } = useTranslation("settings");
   return (
     <div className="divide-y divide-line px-1">
       <Choice
         name="theme"
-        legend="Theme"
+        legend={t("appearance.theme")}
         options={[
-          { value: "dark", label: "Dark" },
-          { value: "light", label: "Light" },
+          { value: "dark", label: t("appearance.dark") },
+          { value: "light", label: t("appearance.light") },
         ]}
       />
       <Choice
-        name="direction"
-        legend="Layout direction"
-        options={[
-          { value: "ltr", label: "Left to right" },
-          { value: "rtl", label: "Right to left" },
-        ]}
+        name="language"
+        legend={t("appearance.language")}
+        options={LANGUAGES.map((value) => ({ value, label: LANGUAGE_NAMES[value] }))}
       />
     </div>
   );

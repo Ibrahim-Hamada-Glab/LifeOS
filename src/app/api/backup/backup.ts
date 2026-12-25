@@ -99,7 +99,7 @@ function assertCurrentSchema(rows: { field: string }[]) {
     ALL_TABLES.flatMap(({ name, table }) => Object.values(getTableColumns(table)).map((column) => `${name}.${column.name}`)),
   );
   if (actual.size !== expected.size || [...actual].some((field) => !expected.has(field))) {
-    throw new InvalidInputError("LifeOS was updated. Restart it, then try again");
+    throw new InvalidInputError("LifeOS was updated. Restart it, then try again", "backupOutdatedApp");
   }
 }
 
@@ -137,16 +137,16 @@ async function loadRows(client: Client, data: Backup["data"]) {
     columnsByTable.set(String(tableName), [...columns, String(columnName)]);
   }
   const unknownTable = Object.keys(data).find((name) => !columnsByTable.has(name));
-  if (unknownTable) throw new InvalidInputError(`The backup has an unknown table: ${unknownTable}`);
+  if (unknownTable) throw new InvalidInputError(`The backup has an unknown table: ${unknownTable}`, "backupInvalid");
 
   const inserts = [...columnsByTable].flatMap(([table, columns]) => {
     const rows = data[table];
-    if (!rows) throw new InvalidInputError(`The backup is missing a table: ${table}`);
+    if (!rows) throw new InvalidInputError(`The backup is missing a table: ${table}`, "backupInvalid");
     const known = new Set(columns);
     const insert = `INSERT INTO "${table}" (${columns.map((name) => `"${name}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
     return rows.map((row) => {
       const unknownColumn = Object.keys(row).find((name) => !known.has(name));
-      if (unknownColumn) throw new InvalidInputError(`The backup has an unknown column: ${table}.${unknownColumn}`);
+      if (unknownColumn) throw new InvalidInputError(`The backup has an unknown column: ${table}.${unknownColumn}`, "backupInvalid");
       return { sql: insert, args: columns.map((name) => (name === TENANT_COLUMN ? schema.OWNER_TENANT : (row[name] ?? null))) };
     });
   });
@@ -162,7 +162,10 @@ export async function upgradeBackup(
   migrations = readMigrations(),
 ): Promise<Record<string, Rows>> {
   if (schemaVersion > migrations.length) {
-    throw new InvalidInputError("This backup was made by a newer version of LifeOS. Update LifeOS, then import it again");
+    throw new InvalidInputError(
+      "This backup was made by a newer version of LifeOS. Update LifeOS, then import it again",
+      "backupNewer",
+    );
   }
   const client = createClient({ url: ":memory:" });
   try {
@@ -180,7 +183,7 @@ export async function upgradeBackup(
     return z.object(Object.fromEntries(TABLES.map(({ name, table }) => [name, rowsSchema(table)]))).parse(rows);
   } catch (error) {
     if (brokenConstraint(error)) {
-      throw new InvalidInputError(`The backup has invalid rows: ${(error as Error).message}`);
+      throw new InvalidInputError(`The backup has invalid rows: ${(error as Error).message}`, "backupInvalid");
     }
     throw error;
   } finally {

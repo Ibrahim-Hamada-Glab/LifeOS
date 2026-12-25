@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ChatContext } from "@/app/api/chat/_lib/types";
 import { useOptionalChatSlideOver } from "./chat-context";
 import { ChatPanelContent } from "./chat-panel-content";
@@ -40,6 +41,7 @@ export function ChatSlideOver({
   initialSessionId = null,
   disableShortcut = false,
 }: ChatSlideOverProps) {
+  const { t } = useTranslation("chat");
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutsideRef = useRef(false);
@@ -130,7 +132,7 @@ export function ChatSlideOver({
           sessionId={sessionId}
           onSessionIdChange={setSessionId}
           onClose={() => setOpen(false)}
-          closeTitle="Close (Esc)"
+          closeTitle={t("panel.closeWithShortcut")}
           shortcutHint="Ctrl J"
           context={mergedContext}
         />

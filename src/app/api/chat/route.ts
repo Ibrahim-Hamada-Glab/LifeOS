@@ -119,7 +119,7 @@ async function trySaveResult(
 
 export async function POST(request: Request): Promise<Response> {
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
-    return Response.json({ error: "Send the body as application/json" }, { status: 415 });
+    return Response.json({ error: "Send the body as application/json", code: "wrongMediaType" }, { status: 415 });
   }
 
   let parsedBody: z.infer<typeof chatRequestSchema>;
@@ -130,7 +130,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof z.ZodError) {
       return Response.json({ error: z.prettifyError(error) }, { status: 400 });
     }
-    return Response.json({ error: "The body is not valid JSON" }, { status: 400 });
+    return Response.json({ error: "The body is not valid JSON", code: "invalidJson" }, { status: 400 });
   }
 
   // Validate active provider readiness BEFORE creating a session or saving a user message.
@@ -155,10 +155,10 @@ export async function POST(request: Request): Promise<Response> {
     }
   } catch (error) {
     if (error instanceof NotFoundError) {
-      return Response.json({ error: error.message }, { status: 404 });
+      return Response.json({ error: error.message, code: error.code }, { status: 404 });
     }
     console.error(error);
-    return Response.json({ error: "Could not open chat session" }, { status: 500 });
+    return Response.json({ error: "Could not open chat session", code: "chatOpenFailed" }, { status: 500 });
   }
 
   const systemPrompt = await buildSystemPrompt(parsedBody.context);
@@ -167,7 +167,7 @@ export async function POST(request: Request): Promise<Response> {
   const startedId = await startReply(session.id, parsedBody.message);
   if (startedId === null) {
     return Response.json(
-      { error: "A reply is still running in this chat. Wait for it to finish, or stop it first." },
+      { error: "A reply is still running in this chat. Wait for it to finish, or stop it first.", code: "replyRunning" },
       { status: 409 },
     );
   }

@@ -1,7 +1,7 @@
 import { insertImages, type EditorBlock, type InsertPoint } from "./blocks";
 import type { uploadImages } from "./image-upload";
 
-export const LEFT_NOTE_MESSAGE = "The image was not added, because you left the note during the upload.";
+export const LEFT_NOTE_ERROR = "leftNote" as const;
 
 /** The open note, always read at the moment images are inserted. */
 type NoteAccess = {
@@ -24,7 +24,7 @@ export class NoteImageInserter {
   ) {}
 
   /** Resolves to the block to continue writing in, if images were inserted, and to any error to show. */
-  add(noteId: string, files: File[], point: InsertPoint): Promise<{ focusId: string | null; error: string | null }> {
+  add(noteId: string, files: File[], point: InsertPoint): Promise<{ focusId: string | null; error: unknown }> {
     const entry = { point };
     this.waiting.push(entry);
     const work = this.finish(noteId, this.upload(files), this.last, entry);
@@ -32,7 +32,7 @@ export class NoteImageInserter {
     return work;
   }
 
-  /** Never rejects, because `upload` reports its failures as a message. */
+  /** Never rejects, because `upload` reports its failures in the result. */
   private async finish(
     noteId: string,
     upload: ReturnType<typeof uploadImages>,
@@ -42,7 +42,7 @@ export class NoteImageInserter {
     const [{ images, error }] = await Promise.all([upload, previous]);
     this.waiting = this.waiting.filter((other) => other !== entry);
     if (images.length === 0) return { focusId: null, error };
-    if (this.note.id() !== noteId) return { focusId: null, error: LEFT_NOTE_MESSAGE };
+    if (this.note.id() !== noteId) return { focusId: null, error: LEFT_NOTE_ERROR };
 
     const { blocks, focusId, movePoint } = insertImages(this.note.blocks(), entry.point, images);
     this.note.change(noteId, blocks);

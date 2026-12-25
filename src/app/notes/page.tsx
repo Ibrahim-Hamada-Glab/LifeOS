@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import { NotesWorkspace, type FullNote } from "@/components/notes/notes-workspace";
+import { getServerT } from "@/i18n/server";
 import { NotFoundError } from "@/services/errors";
 import { getDefaultPage, getPage, listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
 
-export const metadata: Metadata = { title: "Notes" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getServerT("shell");
+  return { title: t("nav.notes") };
+}
 
 type NotesPageProps = {
   searchParams: Promise<{ id?: string; tag?: string }>;

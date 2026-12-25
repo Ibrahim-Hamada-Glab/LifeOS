@@ -7,9 +7,9 @@ import {
   FileText,
   FolderKanban,
   Keyboard,
+  Languages,
   ListPlus,
   Moon,
-  PilcrowLeft,
   Repeat,
   Search,
   Sparkles,
@@ -17,17 +17,20 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
-import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
+import { errorText } from "@/i18n/error-text";
+import { LANGUAGE_NAMES } from "@/i18n/languages";
+import { APP_NAME } from "@/lib/brand";
+import { apiFetch, fetchAll } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 import { MAX_SEARCH } from "@/lib/limits";
 import { NAV_ITEMS } from "@/lib/nav";
 import type { SearchResult } from "@/services/search";
 
 const SEARCH_DELAY_MS = 120;
-const OUTAGE = "Search is not responding. Check that LifeOS is still running.";
 
 type TagRecord = {
   id: string;
@@ -46,43 +49,43 @@ type PaletteItem = {
   run: () => void;
 };
 
-const RESULT_META: Record<
-  SearchResult["type"],
-  { section: string; label: string; icon: LucideIcon; href: (r: SearchResult) => string }
-> = {
+const RESULT_META = {
   page: {
-    section: "Notes",
-    label: "Note",
+    sectionKey: "nav.notes",
+    labelKey: "palette.resultType.page",
     icon: FileText,
-    href: (r) => `/notes?id=${encodeURIComponent(r.id)}`,
+    href: (r: SearchResult) => `/notes?id=${encodeURIComponent(r.id)}`,
   },
   task: {
-    section: "Tasks",
-    label: "Task",
+    sectionKey: "nav.tasks",
+    labelKey: "palette.resultType.task",
     icon: CircleCheckBig,
-    href: (r) => `/tasks?id=${encodeURIComponent(r.id)}`,
+    href: (r: SearchResult) => `/tasks?id=${encodeURIComponent(r.id)}`,
   },
   project: {
-    section: "Projects",
-    label: "Project",
+    sectionKey: "nav.projects",
+    labelKey: "palette.resultType.project",
     icon: FolderKanban,
-    href: (r) => `/projects?id=${encodeURIComponent(r.id)}`,
+    href: (r: SearchResult) => `/projects?id=${encodeURIComponent(r.id)}`,
   },
   habit: {
-    section: "Habits & Journal",
-    label: "Habit",
+    sectionKey: "nav.habits",
+    labelKey: "palette.resultType.habit",
     icon: Repeat,
     href: () => "/habits",
   },
   journal: {
-    section: "Habits & Journal",
-    label: "Journal",
+    sectionKey: "nav.habits",
+    labelKey: "palette.resultType.journal",
     icon: BookOpen,
-    href: (r) => `/habits?tab=journal&date=${encodeURIComponent(r.title)}`,
+    href: (r: SearchResult) => `/habits?tab=journal&date=${encodeURIComponent(r.title)}`,
   },
-};
+} as const;
 
 export function CommandPalette({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation(["shell", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const router = useRouter();
   const { settings, saveSettings, openOverlay, toggleChat } = useShell();
   const [query, setQuery] = useState("");
@@ -138,7 +141,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         if (stale) return;
         setResults([]);
         setResultsQuery(searchTerm);
-        setSearchError(cause instanceof ApiError ? cause.message : OUTAGE);
+        setSearchError(errorText(tRef.current, cause, tRef.current("palette.searchUnavailable", { app: APP_NAME })));
       }
     }, SEARCH_DELAY_MS);
 
@@ -161,67 +164,67 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const quickActions: PaletteItem[] = [
       {
         id: "cmd-note",
-        section: "Quick Actions",
-        title: "New note",
+        section: t("palette.sections.quickActions"),
+        title: t("shortcuts.note"),
         hint: "Alt N",
         icon: FilePlus,
         run: () => openOverlay("note"),
       },
       {
         id: "cmd-task",
-        section: "Quick Actions",
-        title: "Quick task",
+        section: t("palette.sections.quickActions"),
+        title: t("shortcuts.task"),
         hint: "Alt T",
         icon: ListPlus,
         run: () => openOverlay("task"),
       },
       {
         id: "cmd-journal",
-        section: "Quick Actions",
-        title: "Open Today's Journal",
-        hint: "Journal",
+        section: t("palette.sections.quickActions"),
+        title: t("palette.openJournal"),
+        hint: t("palette.resultType.journal"),
         icon: BookOpen,
         run: goTo(`/habits?tab=journal&date=${todayLocal()}`),
       },
       {
         id: "cmd-ai",
-        section: "Quick Actions",
-        title: "Ask AI Assistant",
-        hint: "Chat",
+        section: t("palette.sections.quickActions"),
+        title: t("palette.askAi"),
+        hint: t("palette.hints.chat"),
         icon: Sparkles,
         run: () => {
           toggleChat();
           onClose();
         },
       },
-      ...NAV_ITEMS.map(({ href, label, icon }) => ({
+      ...NAV_ITEMS.map(({ href, labelKey, icon }) => ({
         id: `nav-${href}`,
-        section: "Navigation",
-        title: `Go to ${label}`,
-        hint: "Page",
+        section: t("palette.sections.navigation"),
+        title: t("palette.goTo", { page: t(labelKey) }),
+        hint: t("palette.hints.page"),
         icon,
         run: goTo(href),
       })),
       {
         id: "cmd-theme",
-        section: "Preferences",
-        title: `Switch to ${settings.theme === "dark" ? "light" : "dark"} theme`,
-        hint: "Theme",
+        section: t("palette.sections.preferences"),
+        title: settings.theme === "dark" ? t("palette.switchToLightTheme") : t("palette.switchToDarkTheme"),
+        hint: t("palette.hints.theme"),
         icon: Moon,
         run: change({ theme: settings.theme === "dark" ? "light" : "dark" }),
       },
       {
-        id: "cmd-direction",
-        section: "Preferences",
-        title: `Switch to ${settings.direction === "ltr" ? "RTL" : "LTR"} layout`,
-        hint: "Layout",
-        icon: PilcrowLeft,
-        run: change({ direction: settings.direction === "ltr" ? "rtl" : "ltr" }),
+        id: "cmd-language",
+        section: t("palette.sections.preferences"),
+        title: t("switchLanguage", { language: LANGUAGE_NAMES[settings.language === "en" ? "ar" : "en"] }),
+        hint: t("palette.hints.language"),
+        icon: Languages,
+        run: change({ language: settings.language === "en" ? "ar" : "en" }),
       },
       {
         id: "cmd-help",
-        section: "Preferences",
-        title: "Keyboard shortcuts",
+        section: t("palette.sections.preferences"),
+        title: t("keyboardShortcuts"),
         hint: "?",
         icon: Keyboard,
         run: () => openOverlay("help"),
@@ -229,16 +232,16 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     ];
 
     const matchedTags: PaletteItem[] = tags
-      .filter((t) => (!normalizedQuery ? true : t.name.toLowerCase().includes(normalizedQuery)))
+      .filter((tag) => (!normalizedQuery ? true : tag.name.toLowerCase().includes(normalizedQuery)))
       .slice(0, text ? 8 : 5)
       .flatMap((tag): PaletteItem[] => {
         const entries: PaletteItem[] = [
           {
             id: `tag-tasks-${tag.id}`,
-            section: "Tags",
+            section: t("common:labels.tags"),
             title: `#${tag.name}`,
-            subtitle: "Filter tasks with this tag",
-            hint: "Tasks Tag",
+            subtitle: t("palette.filterTasksTag"),
+            hint: t("palette.hints.tasksTag"),
             icon: TagIcon,
             dotColor: tag.color,
             run: goTo(`/tasks?tag=${encodeURIComponent(tag.name)}`),
@@ -247,10 +250,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         if (text) {
           entries.push({
             id: `tag-notes-${tag.id}`,
-            section: "Tags",
+            section: t("common:labels.tags"),
             title: `#${tag.name}`,
-            subtitle: "Filter notes with this tag",
-            hint: "Notes Tag",
+            subtitle: t("palette.filterNotesTag"),
+            hint: t("palette.hints.notesTag"),
             icon: TagIcon,
             dotColor: tag.color,
             run: goTo(`/notes?tag=${encodeURIComponent(tag.name)}`),
@@ -265,10 +268,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       const meta = RESULT_META[result.type];
       return {
         id: `${result.type}-${result.id}`,
-        section: meta.section,
+        section: t(meta.sectionKey),
         title: result.title,
         subtitle: result.snippet?.trim() || undefined,
-        hint: meta.label,
+        hint: t(meta.labelKey),
         icon: meta.icon,
         run: goTo(meta.href(result)),
       };
@@ -300,6 +303,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     saveSettings,
     openOverlay,
     toggleChat,
+    t,
   ]);
 
   const activeIndex = items.length > 0 ? Math.min(active, items.length - 1) : 0;
@@ -317,17 +321,17 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal label="Command palette" onClose={onClose}>
+    <Modal label={t("palette.label")} onClose={onClose}>
       <div className="flex items-center gap-3 border-b border-line px-4">
         <Search className="size-5 shrink-0 text-muted" aria-hidden="true" />
         <input
           autoFocus
           role="combobox"
-          aria-label="Search notes, tasks, projects, tags, or run a command"
+          aria-label={t("palette.searchAria")}
           aria-expanded="true"
           aria-controls="palette-list"
           aria-activedescendant={items.length > 0 ? `palette-${activeIndex}` : undefined}
-          placeholder="Search notes, tasks, projects, #tags, or commands..."
+          placeholder={t("palette.searchPlaceholder")}
           dir="auto"
           maxLength={MAX_SEARCH}
           value={query}
@@ -343,7 +347,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         </kbd>
       </div>
 
-      <ul id="palette-list" role="listbox" aria-label="Search results and commands" className="max-h-96 overflow-y-auto p-2">
+      <ul id="palette-list" role="listbox" aria-label={t("palette.resultsAria")} className="max-h-96 overflow-y-auto p-2">
         {items.map((item, index) => {
           const prevSection = index > 0 ? items[index - 1].section : null;
           const showHeading = item.section !== prevSection;
@@ -399,11 +403,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       {items.length === 0 && !error && (
         <p className="px-5 py-6 text-center text-sm text-muted">
           {pending ? (
-            "Searching..."
+            t("palette.searching")
           ) : (
-            <>
-              Nothing matches &ldquo;<bdi>{text}</bdi>&rdquo;.
-            </>
+            <Trans i18nKey="palette.noMatches" ns="shell" values={{ query: text }} components={{ query: <bdi /> }} />
           )}
         </p>
       )}

@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ChatContext } from "@/app/api/chat/_lib/types";
 import { ChatPanelContent } from "@/components/chat/chat-panel-content";
 import { GuestPlaceholder } from "@/components/guest-placeholder";
@@ -12,6 +13,7 @@ import { useShell } from "./shell-context";
 const SESSION_KEY = "lifeos:chat-panel-session";
 
 export function ChatPanel() {
+  const { t } = useTranslation(["shell", "common"]);
   const { isGuest, toggleChat } = useShell();
   const titleId = useId();
   const pathname = usePathname();
@@ -42,13 +44,18 @@ export function ChatPanel() {
         <>
           <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
             <h2 id={titleId} className="text-sm font-semibold">
-              AI Chat
+              {t("nav.chat")}
             </h2>
-            <button type="button" aria-label="Close" onClick={toggleChat} className="rounded-lg p-2 text-muted hover:text-fg">
+            <button
+              type="button"
+              aria-label={t("common:actions.close")}
+              onClick={toggleChat}
+              className="rounded-lg p-2 text-muted hover:text-fg"
+            >
               <X className="size-5" aria-hidden="true" />
             </button>
           </header>
-          <GuestPlaceholder feature="AI Chat" />
+          <GuestPlaceholder feature={t("nav.chat")} />
         </>
       ) : (
         <ChatPanelContent
@@ -56,7 +63,7 @@ export function ChatPanel() {
           sessionId={sessionId}
           onSessionIdChange={changeSession}
           onClose={toggleChat}
-          closeTitle="Close"
+          closeTitle={t("common:actions.close")}
           context={context}
         />
       )}

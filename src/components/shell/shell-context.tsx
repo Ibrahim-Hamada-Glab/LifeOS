@@ -1,6 +1,10 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { NAMESPACES } from "@/i18n/create-i18n";
+import { directionOf } from "@/i18n/languages";
+import { loadResources } from "@/i18n/load";
 import { apiFetch } from "@/lib/client-api";
 import { createSaveQueue } from "@/lib/settings-patch";
 import { matchShortcut } from "@/lib/shortcuts";
@@ -37,22 +41,24 @@ export function useShell(): Shell {
   return shell;
 }
 
-function applyToDocument({ theme, direction }: AppSettings) {
+function applyToDocument(theme: AppSettings["theme"]) {
   const root = document.documentElement;
   if (root.dataset.theme !== theme) {
     root.dataset.themeSwitching = "";
     setTimeout(() => delete root.dataset.themeSwitching, THEME_FADE_MS);
   }
   root.dataset.theme = theme;
-  root.dir = direction;
 }
 
 type ShellProviderProps = { initialSettings: AppSettings; isGuest: boolean; children: ReactNode };
 
 export function ShellProvider({ initialSettings, isGuest, children }: ShellProviderProps) {
+  const { i18n } = useTranslation();
   const [settings, setSettings] = useState(initialSettings);
   const [enqueueSave] = useState(() =>
-    createSaveQueue(initialSettings, (patch) => apiFetch("/api/settings", { method: "PATCH", body: patch })),
+    createSaveQueue(initialSettings, (patch) =>
+      apiFetch("/api/settings", { method: "PATCH", body: patch, forceRefresh: "language" in patch }),
+    ),
   );
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [quickTaskDueDate, setQuickTaskDueDate] = useState("");
@@ -71,13 +77,34 @@ export function ShellProvider({ initialSettings, isGuest, children }: ShellProvi
       setSettings((current) => ({ ...current, ...patch }));
       void enqueueSave(patch, (undo) => {
         setSettings(undo);
-        notify("Your setting could not be saved. Try again.");
+        notify(i18n.t("shell:settingSaveFailed"));
       });
     },
-    [enqueueSave, notify],
+    [enqueueSave, i18n, notify],
   );
 
-  useEffect(() => applyToDocument(settings), [settings]);
+  useEffect(() => applyToDocument(settings.theme), [settings.theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const language = settings.language;
+      if (!i18n.hasResourceBundle(language, "common")) {
+        const resources = await loadResources(language);
+        if (cancelled) return;
+        for (const ns of NAMESPACES) i18n.addResourceBundle(language, ns, resources[ns]);
+      }
+      await i18n.changeLanguage(language);
+      if (cancelled) return;
+      document.documentElement.lang = language;
+      document.documentElement.dir = directionOf(language);
+    })().catch(() => {
+      if (!cancelled) notify(i18n.t("shell:languageLoadFailed"));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.language, i18n, notify]);
 
   const toggleSidebar = useCallback(() => {
     if (matchMedia(DESKTOP_QUERY).matches) saveSettings({ sidebarCollapsed: !settings.sidebarCollapsed });

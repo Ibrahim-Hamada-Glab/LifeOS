@@ -2,8 +2,10 @@
 
 import { Trash2, X } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { ACCENT_SWATCHES, DEFAULT_ACCENT } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
+import { errorText } from "@/i18n/error-text";
 
 export type ProjectStatus = "active" | "on_hold" | "completed" | "archived";
 
@@ -39,6 +41,7 @@ export function ProjectModal({
   onDelete?: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
   const titleId = useId();
   const descId = useId();
   const statusId = useId();
@@ -58,7 +61,7 @@ export function ProjectModal({
     event.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      setError("Project title is required.");
+      setError(t("modal.titleRequired"));
       return;
     }
     setSaving(true);
@@ -76,7 +79,7 @@ export function ProjectModal({
       );
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save project.");
+      setError(errorText(t, cause, t("modal.saveError")));
       setSaving(false);
     }
   }
@@ -88,20 +91,20 @@ export function ProjectModal({
       await onDelete(project.id);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete project.");
+      setError(errorText(t, cause, t("modal.deleteError")));
       setSaving(false);
     }
   }
 
   return (
-    <Modal label={project ? "Edit project" : "New project"} onClose={onClose}>
+    <Modal label={project ? t("modal.editLabel") : t("modal.newLabel")} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4 p-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">{project ? "Edit Project" : "New Project"}</h2>
+          <h2 className="text-lg font-semibold">{project ? t("modal.editHeading") : t("modal.newHeading")}</h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("modal.closeAria")}
             className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
           >
             <X className="size-4" aria-hidden="true" />
@@ -110,7 +113,7 @@ export function ProjectModal({
 
         <div className="space-y-1.5">
           <label htmlFor={titleId} className="block text-xs font-medium text-muted">
-            Title
+            {t("common:labels.title")}
           </label>
           <input
             id={titleId}
@@ -121,14 +124,14 @@ export function ProjectModal({
             maxLength={300}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="e.g. Launch Personal Website"
+            placeholder={t("modal.titlePlaceholder")}
             className={FIELD}
           />
         </div>
 
         <div className="space-y-1.5">
           <label htmlFor={descId} className="block text-xs font-medium text-muted">
-            Description &amp; Goal
+            {t("modal.descriptionLabel")}
           </label>
           <textarea
             id={descId}
@@ -136,7 +139,7 @@ export function ProjectModal({
             dir="auto"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="Define what success looks like for this project..."
+            placeholder={t("modal.descriptionPlaceholder")}
             className="w-full rounded-lg border border-line bg-bg p-3 text-sm text-fg outline-none focus:border-accent"
           />
         </div>
@@ -144,7 +147,7 @@ export function ProjectModal({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor={statusId} className="block text-xs font-medium text-muted">
-              Status
+              {t("common:labels.status")}
             </label>
             <select
               id={statusId}
@@ -152,16 +155,16 @@ export function ProjectModal({
               onChange={(event) => setStatus(event.target.value as ProjectStatus)}
               className={FIELD}
             >
-              <option value="active">Active</option>
-              <option value="on_hold">On Hold</option>
-              <option value="completed">Completed</option>
-              <option value="archived">Archived</option>
+              <option value="active">{t("statuses.active")}</option>
+              <option value="on_hold">{t("statuses.on_hold")}</option>
+              <option value="completed">{t("statuses.completed")}</option>
+              <option value="archived">{t("statuses.archived")}</option>
             </select>
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor={dateId} className="block text-xs font-medium text-muted">
-              Target date
+              {t("modal.targetDateLabel")}
             </label>
             <input
               id={dateId}
@@ -176,7 +179,7 @@ export function ProjectModal({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label htmlFor={colorId} className="text-xs font-medium text-muted">
-              Color
+              {t("modal.colorLabel")}
             </label>
             <input
               id={colorId}
@@ -192,7 +195,7 @@ export function ProjectModal({
                 key={swatch}
                 type="button"
                 onClick={() => setColor(swatch)}
-                aria-label={`Select color ${swatch}`}
+                aria-label={t("modal.selectColorAria", { color: swatch })}
                 aria-pressed={color.toLowerCase() === swatch.toLowerCase()}
                 className={`size-8 rounded-full border-2 transition-transform ${
                   color.toLowerCase() === swatch.toLowerCase()
@@ -215,23 +218,21 @@ export function ProjectModal({
           {project && onDelete ? (
             confirmDelete ? (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-rose-600 dark:text-rose-400">
-                  Delete project? (Tasks &amp; notes stay)
-                </span>
+                <span className="text-xs text-rose-600 dark:text-rose-400">{t("modal.deleteConfirm")}</span>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleDelete()}
                   className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white hover:bg-rose-700"
                 >
-                  Confirm
+                  {t("common:actions.confirm")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
                   className="h-9 rounded-lg border border-line px-2.5 text-xs"
                 >
-                  Keep
+                  {t("modal.keep")}
                 </button>
               </div>
             ) : (
@@ -241,7 +242,7 @@ export function ProjectModal({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
-                <span>Delete</span>
+                <span>{t("common:actions.delete")}</span>
               </button>
             )
           ) : (
@@ -254,14 +255,14 @@ export function ProjectModal({
               onClick={onClose}
               className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
             >
-              Cancel
+              {t("common:actions.cancel")}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
             >
-              {saving ? "Saving..." : project ? "Save changes" : "Create project"}
+              {saving ? t("modal.saving") : project ? t("modal.saveChanges") : t("modal.createProject")}
             </button>
           </div>
         </div>

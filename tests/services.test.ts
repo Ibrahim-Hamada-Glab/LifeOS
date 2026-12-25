@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { addDays, todayLocal } from "@/lib/date";
 import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
+import { runAsTenant } from "@/lib/tenant";
+import { createGuest, deleteGuest } from "@/services/guests";
 import { createHabit, deleteHabit, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, saveJournalEntry } from "@/services/journal";
 import {
@@ -18,7 +20,7 @@ import {
 } from "@/services/pages";
 import { createProject, deleteProject, listProjects } from "@/services/projects";
 import { search } from "@/services/search";
-import { getSettings, updateSettings } from "@/services/settings";
+import { getSettings, parseSettings, updateSettings, updateSettingsSchema } from "@/services/settings";
 import { createTag, deleteTag, updateTag } from "@/services/tags";
 import { createTask, getTask, listTasks, taskFilterSchema } from "@/services/tasks";
 
@@ -146,9 +148,26 @@ describe("daily records", () => {
 
 describe("settings and search", () => {
   it("starts dark and left to right, and saves changes", async () => {
-    expect(await getSettings()).toMatchObject({ theme: "dark", direction: "ltr" });
-    await updateSettings({ direction: "rtl" });
-    expect(await getSettings()).toMatchObject({ theme: "dark", direction: "rtl" });
+    expect(await getSettings()).toMatchObject({ theme: "dark", language: "en" });
+    await updateSettings({ language: "ar" });
+    expect(await getSettings()).toMatchObject({ theme: "dark", language: "ar" });
+  });
+
+  it("saves language per tenant, refuses unknown languages, and ignores legacy direction", async () => {
+    await updateSettings({ language: "en" });
+    const guest = await createGuest(null);
+    try {
+      await runAsTenant(guest, () => updateSettings({ language: "ar" }));
+      expect((await runAsTenant(guest, getSettings)).language).toBe("ar");
+      expect((await getSettings()).language).toBe("en");
+    } finally {
+      await deleteGuest(guest);
+    }
+
+    expect(updateSettingsSchema.safeParse({ language: "fr" }).success).toBe(false);
+    expect(updateSettingsSchema.safeParse({ language: "" }).success).toBe(false);
+    expect(updateSettingsSchema.safeParse({ direction: "rtl" }).success).toBe(false);
+    expect(parseSettings([{ key: "direction", value: '"rtl"' }])).toMatchObject({ language: "en" });
   });
 
   it("treats % as text and finds Arabic", async () => {

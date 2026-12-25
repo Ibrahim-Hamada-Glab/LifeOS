@@ -2,6 +2,7 @@
 
 import { Check, Copy } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 const COPY_FEEDBACK_MS = 1800;
 
@@ -85,6 +86,7 @@ function renderInline(text: string): ReactNode[] {
 }
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
+  const { t } = useTranslation(["chat", "common"]);
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -100,14 +102,14 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   return (
     <div dir="ltr" className="my-2 overflow-hidden rounded-lg border border-line bg-bg">
       <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-xs text-muted">
-        <span className="font-mono">{language || "code"}</span>
+        <span className="font-mono">{language || t("codeBlock.fallbackLabel")}</span>
         <button
           type="button"
           onClick={copy}
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:bg-indigo-500/10 hover:text-fg"
         >
           {copied ? <Check className="size-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-          <span>{copied ? "Copied" : "Copy"}</span>
+          <span>{copied ? t("common:actions.copied") : t("common:actions.copy")}</span>
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-fg">

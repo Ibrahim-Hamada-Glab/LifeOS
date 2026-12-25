@@ -156,7 +156,12 @@ it("keeps the current data when an import is rejected", async () => {
   await reject(({ data }) => (data.pages[0]['x") --'] = 1), /unknown column/);
   await reject(({ data }) => (data.surprise = []), /unknown table/);
   await reject(({ data }) => delete data.habits, /missing a table: habits/);
-  await reject(({ data }) => data.settings.push({ key: "direction", value: '"sideways"' }), /direction/);
+  await reject(({ data }) => data.settings.push({ key: "language", value: '"klingon"' }), /language/);
   await reject((backup) => (backup.schemaVersion = 99), /newer version/);
   expect((await post({ hello: "world" })).status).toBe(400);
+
+  const legacyDirection = structuredClone(before);
+  legacyDirection.data.settings.push({ key: "direction", value: '"sideways"' });
+  expect((await post(legacyDirection)).status).toBe(200);
+  expect(await getSettings()).toMatchObject({ language: "en" });
 });

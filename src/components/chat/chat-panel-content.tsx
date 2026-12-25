@@ -2,9 +2,11 @@
 
 import { ExternalLink, MessageSquarePlus, Settings, Sparkles, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ChatContext, ChatSessionDTO } from "@/app/api/chat/_lib/types";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
+import { errorText } from "@/i18n/error-text";
 import { fetchChatSessions, upsertSessionList } from "./chat-client";
 import { ChatThreadView } from "./chat-thread-view";
 
@@ -29,6 +31,9 @@ export function ChatPanelContent({
   shortcutHint,
   context,
 }: ChatPanelContentProps) {
+  const { t } = useTranslation(["chat", "shell"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const [sessions, setSessions] = useState<ChatSessionDTO[]>([]);
   const [sessionsError, setSessionsError] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -40,7 +45,7 @@ export function ChatPanelContent({
         if (active) setSessions(loaded);
       })
       .catch((cause) => {
-        if (active) setSessionsError(cause instanceof Error ? cause.message : "Could not load chat threads.");
+        if (active) setSessionsError(errorText(tRef.current, cause, tRef.current("panel.loadThreadsError")));
       });
     return () => {
       active = false;
@@ -57,7 +62,7 @@ export function ChatPanelContent({
   );
 
   const handleSessionMissing = useCallback(() => {
-    setSessionsError("That chat was deleted, so this is a new one.");
+    setSessionsError(tRef.current("panel.deletedThreadError"));
     setSessions((prev) => prev.filter((session) => session.id !== sessionId));
     onSessionIdChange(null);
   }, [onSessionIdChange, sessionId]);
@@ -73,7 +78,7 @@ export function ChatPanelContent({
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
           <h2 id={titleId} className="truncate text-sm font-semibold">
-            AI Chat
+            {t("shell:nav.chat")}
           </h2>
           {shortcutHint && (
             <kbd className="hidden rounded border border-line bg-bg px-1.5 py-0.5 font-sans text-[11px] text-muted sm:inline">
@@ -85,8 +90,8 @@ export function ChatPanelContent({
         <div className="flex items-center gap-0.5">
           <button
             type="button"
-            aria-label="New chat"
-            title="New chat"
+            aria-label={t("panel.newChat")}
+            title={t("panel.newChat")}
             onClick={() => {
               selectSession(null);
               setShowSettings(false);
@@ -98,9 +103,9 @@ export function ChatPanelContent({
 
           <button
             type="button"
-            aria-label="AI settings"
+            aria-label={t("panel.aiSettings")}
             aria-pressed={showSettings}
-            title="AI settings"
+            title={t("panel.aiSettings")}
             onClick={() => setShowSettings((current) => !current)}
             className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg aria-pressed:bg-indigo-500/15 aria-pressed:text-accent-fg"
           >
@@ -109,8 +114,8 @@ export function ChatPanelContent({
 
           <Link
             href={sessionId ? `/chat?session=${encodeURIComponent(sessionId)}` : "/chat"}
-            aria-label="Open full-page AI Chat"
-            title="Open full-page AI Chat"
+            aria-label={t("panel.openFullPage")}
+            title={t("panel.openFullPage")}
             onClick={onClose}
             className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
           >
@@ -119,7 +124,7 @@ export function ChatPanelContent({
 
           <button
             type="button"
-            aria-label="Close AI Chat"
+            aria-label={t("panel.closeChat")}
             title={closeTitle}
             onClick={onClose}
             className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
@@ -139,7 +144,7 @@ export function ChatPanelContent({
           {sessions.length > 0 && (
             <div className="flex items-center gap-2">
               <label htmlFor={`${titleId}-thread`} className="sr-only">
-                Switch conversation thread
+                {t("panel.switchThreadLabel")}
               </label>
               <select
                 id={`${titleId}-thread`}
@@ -148,10 +153,10 @@ export function ChatPanelContent({
                 dir="auto"
                 className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
               >
-                <option value="">New conversation</option>
+                <option value="">{t("newConversation")}</option>
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.title}
+                    {s.title === "New chat" ? t("newChat") : s.title}
                   </option>
                 ))}
               </select>

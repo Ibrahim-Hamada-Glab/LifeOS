@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createBlock, createImageBlock, type EditorBlock, type InsertPoint } from "@/components/notes/blocks";
 import { MIN_IMAGE_WIDTH, resizedWidth } from "@/components/notes/image-resize";
-import { LEFT_NOTE_MESSAGE, NoteImageInserter } from "@/components/notes/note-image-inserter";
+import { LEFT_NOTE_ERROR, NoteImageInserter } from "@/components/notes/note-image-inserter";
 import { OpenNote } from "@/components/notes/open-note";
 
-type Upload = { images: EditorBlock[]; error: string | null };
+type Upload = { images: EditorBlock[]; error: unknown };
 
 const pointIn = (block: EditorBlock, start: number, end = start): InsertPoint => ({
   blockId: block.id,
@@ -77,7 +77,7 @@ describe("NoteImageInserter", () => {
     const done = add(pointIn(block, 4));
     note.id = null;
     finish(1);
-    expect((await done).error).toBe(LEFT_NOTE_MESSAGE);
+    expect((await done).error).toBe(LEFT_NOTE_ERROR);
     expect(texts()).toEqual(["text"]);
   });
 
@@ -87,7 +87,7 @@ describe("NoteImageInserter", () => {
     const done = add(pointIn(block, 4));
     Object.assign(note, { id: "b", blocks: [createBlock("paragraph", "other")] });
     finish(1);
-    expect(await done).toEqual({ focusId: null, error: LEFT_NOTE_MESSAGE });
+    expect(await done).toEqual({ focusId: null, error: LEFT_NOTE_ERROR });
     expect(texts()).toEqual(["other"]);
   });
 

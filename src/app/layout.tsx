@@ -5,11 +5,12 @@ import { Analytics } from "@vercel/analytics/next";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { OWNER_TENANT } from "@/db/schema";
+import { directionOf } from "@/i18n/languages";
+import { loadResources } from "@/i18n/load";
+import { I18nProvider } from "@/i18n/provider";
+import { getServerSettings, getServerT } from "@/i18n/server";
 import { isAuthEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
-import { findTenantId, runAsTenant } from "@/lib/tenant";
-import { GuestEndedError } from "@/services/errors";
-import { DEFAULT_SETTINGS, getSettings } from "@/services/settings";
 import "./globals.css";
 
 // Inter's automatic fallback is a local font with Arabic letters, which would be used before Plex Arabic.
@@ -23,30 +24,31 @@ const plexArabic = IBM_Plex_Sans_Arabic({
 // Every page reads the database, so nothing is rendered at build time.
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: { default: APP_NAME, template: `%s | ${APP_NAME}` },
-  description: "Your notes, tasks, habits, journal and projects.",
-  icons: { icon: "/favicon.svg" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getServerT("common");
+  return {
+    title: { default: APP_NAME, template: `%s | ${APP_NAME}` },
+    description: t("appDescription"),
+    icons: { icon: "/favicon.svg" },
+  };
+}
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  // The login page has no tenant yet and keeps the owner's theme.
-  const tenantId = (await findTenantId()) ?? OWNER_TENANT;
-  const settings = await runAsTenant(tenantId, getSettings).catch((error) => {
-    if (error instanceof GuestEndedError) return DEFAULT_SETTINGS;
-    throw error;
-  });
+  const { tenantId, settings } = await getServerSettings();
+  const resources = await loadResources(settings.language);
   return (
     <html
-      lang="en"
-      dir={settings.direction}
+      lang={settings.language}
+      dir={directionOf(settings.language)}
       data-theme={settings.theme}
       className={`${inter.variable} ${plexArabic.variable}`}
     >
       <body>
-        <ShellProvider initialSettings={settings} isGuest={tenantId !== OWNER_TENANT}>
-          <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
-        </ShellProvider>
+        <I18nProvider language={settings.language} resources={resources}>
+          <ShellProvider initialSettings={settings} isGuest={tenantId !== OWNER_TENANT}>
+            <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
+          </ShellProvider>
+        </I18nProvider>
         <Analytics />
       </body>
     </html>

@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { APP_NAME } from "@/lib/brand";
 import { ApiError, apiFetch } from "@/lib/client-api";
 
 const HEARTBEAT_MS = 60_000;
 
 /** Tells the server while a guest's tab is open and when it closes, so the guest's data can be removed. */
 export function GuestSession() {
+  const { t } = useTranslation("shell");
+
   useEffect(() => {
     const keep = async () => {
       try {
@@ -36,7 +40,7 @@ export function GuestSession() {
 
   return (
     <p className="shrink-0 border-b border-line bg-indigo-500/10 px-4 py-1.5 text-center text-xs text-muted">
-      You are using LifeOS as a guest. Your data is removed after you close this tab.
+      {t("guestBanner", { app: APP_NAME })}
     </p>
   );
 }

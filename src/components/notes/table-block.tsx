@@ -2,6 +2,7 @@
 
 import { Plus, Trash2, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { deleteColumn, deleteRow, insertColumn, insertRow, setCell, type TableData } from "./table";
 
 const CELL_CLASS = "border border-line px-2.5 py-1.5 align-top text-sm leading-relaxed";
@@ -91,6 +92,7 @@ export function TableBlock({
   onBlur?: () => void;
   blockRef: (el: HTMLElement | null) => void;
 }) {
+  const { t } = useTranslation("notes");
   const cellRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const pendingFocusRef = useRef<CellPosition | null>(null);
   const [active, setActive] = useState<CellPosition | null>(null);
@@ -154,18 +156,18 @@ export function TableBlock({
 
   return (
     <div className="my-2">
-      <div role="toolbar" aria-label="Table" className="mb-1 flex flex-wrap items-center gap-1">
-        <TableButton icon={Plus} label="Row" onClick={addRow} />
-        <TableButton icon={Plus} label="Column" onClick={addColumn} />
+      <div role="toolbar" aria-label={t("table.toolbarAria")} className="mb-1 flex flex-wrap items-center gap-1">
+        <TableButton icon={Plus} label={t("table.row")} onClick={addRow} />
+        <TableButton icon={Plus} label={t("table.column")} onClick={addColumn} />
         <TableButton
           icon={Trash2}
-          label="Delete row"
+          label={t("table.deleteRow")}
           disabled={!active || active.row === 0}
           onClick={() => active && change(deleteRow(table, active.row), active)}
         />
         <TableButton
           icon={Trash2}
-          label="Delete column"
+          label={t("table.deleteColumn")}
           disabled={!active || columnCount === 1}
           onClick={() => active && change(deleteColumn(table, active.column), active)}
         />
@@ -203,8 +205,11 @@ export function TableBlock({
                           dir="auto"
                           aria-label={
                             row === 0
-                              ? `Header of column ${column + 1}`
-                              : `${table.rows[0][column] || `Column ${column + 1}`}, row ${row}`
+                              ? t("table.headerAria", { column: column + 1 })
+                              : t("table.cellAria", {
+                                  header: table.rows[0][column] || t("table.columnFallback", { column: column + 1 }),
+                                  row,
+                                })
                           }
                           value={cell}
                           style={textStyle}

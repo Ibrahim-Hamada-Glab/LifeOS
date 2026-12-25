@@ -30,8 +30,8 @@ export type EditorBlock = {
 
 export type SlashCommand = {
   type: BlockType;
-  label: string;
-  description: string;
+  labelKey: `slash.${BlockType}.label`;
+  descriptionKey: `slash.${BlockType}.description`;
   shortcut: string;
   keywords: string[];
 };
@@ -39,85 +39,85 @@ export type SlashCommand = {
 export const SLASH_COMMANDS: SlashCommand[] = [
   {
     type: "paragraph",
-    label: "Text",
-    description: "Plain paragraph block",
+    labelKey: "slash.paragraph.label",
+    descriptionKey: "slash.paragraph.description",
     shortcut: "p",
     keywords: ["text", "paragraph", "plain", "p"],
   },
   {
     type: "h1",
-    label: "Heading 1",
-    description: "Large section heading",
+    labelKey: "slash.h1.label",
+    descriptionKey: "slash.h1.description",
     shortcut: "#",
     keywords: ["h1", "heading", "title", "large"],
   },
   {
     type: "h2",
-    label: "Heading 2",
-    description: "Medium section heading",
+    labelKey: "slash.h2.label",
+    descriptionKey: "slash.h2.description",
     shortcut: "##",
     keywords: ["h2", "heading", "subtitle", "medium"],
   },
   {
     type: "h3",
-    label: "Heading 3",
-    description: "Small subsection heading",
+    labelKey: "slash.h3.label",
+    descriptionKey: "slash.h3.description",
     shortcut: "###",
     keywords: ["h3", "heading", "small"],
   },
   {
     type: "bullet",
-    label: "Bullet List",
-    description: "Unordered bullet point",
+    labelKey: "slash.bullet.label",
+    descriptionKey: "slash.bullet.description",
     shortcut: "-",
     keywords: ["bullet", "list", "ul", "unordered", "point"],
   },
   {
     type: "numbered",
-    label: "Numbered List",
-    description: "Ordered list item",
+    labelKey: "slash.numbered.label",
+    descriptionKey: "slash.numbered.description",
     shortcut: "1.",
     keywords: ["numbered", "ordered", "list", "ol", "1"],
   },
   {
     type: "checklist",
-    label: "Checklist",
-    description: "Track to-do items with checkboxes",
+    labelKey: "slash.checklist.label",
+    descriptionKey: "slash.checklist.description",
     shortcut: "[]",
     keywords: ["todo", "checklist", "checkbox", "task", "check"],
   },
   {
     type: "quote",
-    label: "Quote",
-    description: "Highlight a quote or callout",
+    labelKey: "slash.quote.label",
+    descriptionKey: "slash.quote.description",
     shortcut: ">",
     keywords: ["quote", "blockquote", "callout"],
   },
   {
     type: "code",
-    label: "Code Block",
-    description: "Monospace code snippet",
+    labelKey: "slash.code.label",
+    descriptionKey: "slash.code.description",
     shortcut: "```",
     keywords: ["code", "snippet", "pre", "fence"],
   },
   {
     type: "divider",
-    label: "Divider",
-    description: "Visual horizontal separator",
+    labelKey: "slash.divider.label",
+    descriptionKey: "slash.divider.description",
     shortcut: "---",
     keywords: ["divider", "hr", "line", "separator", "rule"],
   },
   {
     type: "image",
-    label: "Image",
-    description: "Upload, paste or drop a picture",
+    labelKey: "slash.image.label",
+    descriptionKey: "slash.image.description",
     shortcut: "img",
     keywords: ["image", "img", "picture", "photo", "screenshot", "upload"],
   },
   {
     type: "table",
-    label: "Table",
-    description: "Rows and columns",
+    labelKey: "slash.table.label",
+    descriptionKey: "slash.table.description",
     shortcut: "table",
     keywords: ["table", "grid", "rows", "columns", "cells"],
   },

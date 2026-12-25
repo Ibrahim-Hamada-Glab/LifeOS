@@ -35,6 +35,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { IMAGE_TYPES } from "@/lib/limits";
 import {
   computeNumberedIndices,
@@ -217,6 +218,7 @@ export function BlockEditor({
   onAddImages: (files: File[], point: InsertPoint) => Promise<string | null>;
   uploading: boolean;
 }) {
+  const { t } = useTranslation("notes");
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<string | null>(blocks[0]?.id ?? null);
@@ -241,11 +243,11 @@ export function BlockEditor({
     if (!q) return SLASH_COMMANDS;
     return SLASH_COMMANDS.filter(
       (cmd) =>
-        cmd.label.toLowerCase().includes(q) ||
-        cmd.description.toLowerCase().includes(q) ||
+        t(cmd.labelKey).toLowerCase().includes(q) ||
+        t(cmd.descriptionKey).toLowerCase().includes(q) ||
         cmd.keywords.some((kw) => kw.includes(q)),
     );
-  }, [slash]);
+  }, [slash, t]);
 
   function focusBlock(id: string, caret: "start" | "end" = "end") {
     pendingFocusRef.current = { id, caret };
@@ -686,12 +688,13 @@ export function BlockEditor({
       {/* Editor Toolbar */}
       <div
         role="toolbar"
-        aria-label="Block formatting"
+        aria-label={t("editor.toolbarAria")}
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-bg/70 px-2.5 py-1.5"
       >
         <div className="flex flex-wrap items-center gap-1">
           {SLASH_COMMANDS.map((cmd) => {
             const Icon = BLOCK_ICONS[cmd.type];
+            const label = t(cmd.labelKey);
             return (
               <button
                 key={cmd.type}
@@ -700,12 +703,12 @@ export function BlockEditor({
                   setMode("edit");
                   appendBlockType(cmd.type);
                 }}
-                aria-label={`Insert ${cmd.label}`}
-                title={`${cmd.label} (${cmd.shortcut})`}
+                aria-label={t("editor.insertAria", { label })}
+                title={`${label} (${cmd.shortcut})`}
                 className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted hover:bg-surface hover:text-fg"
               >
                 <Icon className="size-3.5" aria-hidden="true" />
-                <span className="hidden xl:inline">{cmd.label}</span>
+                <span className="hidden xl:inline">{label}</span>
               </button>
             );
           })}
@@ -721,7 +724,7 @@ export function BlockEditor({
             }`}
           >
             <Pencil className="size-3.5" aria-hidden="true" />
-            <span>Edit</span>
+            <span>{t("editor.modeEdit")}</span>
           </button>
           <button
             type="button"
@@ -732,7 +735,7 @@ export function BlockEditor({
             }`}
           >
             <Eye className="size-3.5" aria-hidden="true" />
-            <span>Preview</span>
+            <span>{t("editor.modePreview")}</span>
           </button>
         </div>
       </div>
@@ -743,7 +746,7 @@ export function BlockEditor({
         accept={IMAGE_TYPES.join(",")}
         multiple
         hidden
-        aria-label="Choose images"
+        aria-label={t("editor.chooseImagesAria")}
         onChange={(event) => {
           const files = [...(event.target.files ?? [])];
           // Lets the same file be chosen again
@@ -755,7 +758,7 @@ export function BlockEditor({
         {uploading && (
           <p className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-muted shadow-sm">
             <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-            Uploading image...
+            {t("editor.uploadingImage")}
           </p>
         )}
       </div>
@@ -823,7 +826,7 @@ export function BlockEditor({
                     <button
                       type="button"
                       onClick={() => updateBlock(block.id, { checked: !block.checked })}
-                      aria-label={block.checked ? "Uncheck item" : "Check item"}
+                      aria-label={block.checked ? t("editor.uncheckItem") : t("editor.checkItem")}
                       aria-pressed={Boolean(block.checked)}
                       className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded border ${
                         block.checked
@@ -926,8 +929,8 @@ export function BlockEditor({
                             : { blockId: block.id, query: "", selectedIndex: 0, triggeredByButton: true },
                         )
                       }
-                      aria-label="Change block type or insert block"
-                      title="Block menu (/)"
+                      aria-label={t("editor.blockMenuAria")}
+                      title={t("editor.blockMenuTitle")}
                       className="grid size-6 place-items-center rounded text-muted hover:bg-bg hover:text-fg"
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
@@ -936,7 +939,7 @@ export function BlockEditor({
                       type="button"
                       onClick={() => moveBlock(index, -1)}
                       disabled={index === 0}
-                      aria-label="Move block up"
+                      aria-label={t("editor.moveUpAria")}
                       className="grid size-6 place-items-center rounded text-muted hover:bg-bg hover:text-fg disabled:opacity-30"
                     >
                       <ArrowUp className="size-3" aria-hidden="true" />
@@ -945,7 +948,7 @@ export function BlockEditor({
                       type="button"
                       onClick={() => moveBlock(index, 1)}
                       disabled={index === blocks.length - 1}
-                      aria-label="Move block down"
+                      aria-label={t("editor.moveDownAria")}
                       className="grid size-6 place-items-center rounded text-muted hover:bg-bg hover:text-fg disabled:opacity-30"
                     >
                       <ArrowDown className="size-3" aria-hidden="true" />
@@ -996,19 +999,19 @@ export function BlockEditor({
                           <input
                             type="text"
                             dir="ltr"
-                            aria-label="Code language"
-                            placeholder="language (e.g. ts, sql, bash)"
+                            aria-label={t("editor.codeLanguageAria")}
+                            placeholder={t("editor.codeLanguagePlaceholder")}
                             value={block.language ?? ""}
                             onChange={(event) => updateBlock(block.id, { language: event.target.value })}
                             onBlur={onBlur}
                             className="w-44 bg-transparent font-mono text-xs text-muted outline-none placeholder:text-muted/60"
                           />
-                          <span className="text-[11px] text-muted">Shift+Enter for next block</span>
+                          <span className="text-[11px] text-muted">{t("editor.codeExitHint")}</span>
                         </div>
                         <AutoTextarea
                           dir="ltr"
-                          ariaLabel="Code block"
-                          placeholder="Write code..."
+                          ariaLabel={t("editor.codeBlockAria")}
+                          placeholder={t("editor.codePlaceholder")}
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
                           onBlur={onBlur}
@@ -1026,7 +1029,9 @@ export function BlockEditor({
                         <button
                           type="button"
                           onClick={() => updateBlock(block.id, { checked: !block.checked })}
-                          aria-label={block.checked ? "Mark checklist item incomplete" : "Mark checklist item complete"}
+                          aria-label={
+                            block.checked ? t("editor.markChecklistIncomplete") : t("editor.markChecklistComplete")
+                          }
                           aria-pressed={Boolean(block.checked)}
                           className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded border transition-colors ${
                             block.checked
@@ -1037,8 +1042,8 @@ export function BlockEditor({
                           {block.checked && <Check className="size-3.5 stroke-[3]" aria-hidden="true" />}
                         </button>
                         <AutoTextarea
-                          ariaLabel="Checklist item"
-                          placeholder="To-do item..."
+                          ariaLabel={t("editor.checklistItemAria")}
+                          placeholder={t("editor.checklistPlaceholder")}
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
                           onBlur={onBlur}
@@ -1055,8 +1060,8 @@ export function BlockEditor({
                       <div className="flex items-start gap-2.5 py-0.5">
                         <span className="mt-2.5 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                         <AutoTextarea
-                          ariaLabel="Bullet list item"
-                          placeholder="List item..."
+                          ariaLabel={t("editor.bulletItemAria")}
+                          placeholder={t("editor.listItemPlaceholder")}
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
                           onBlur={onBlur}
@@ -1075,8 +1080,8 @@ export function BlockEditor({
                           {listNum}.
                         </span>
                         <AutoTextarea
-                          ariaLabel="Numbered list item"
-                          placeholder="List item..."
+                          ariaLabel={t("editor.numberedItemAria")}
+                          placeholder={t("editor.listItemPlaceholder")}
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
                           onBlur={onBlur}
@@ -1092,8 +1097,8 @@ export function BlockEditor({
                     ) : block.type === "quote" ? (
                       <div className="border-s-4 border-accent/60 ps-3.5 py-0.5">
                         <AutoTextarea
-                          ariaLabel="Quote block"
-                          placeholder="Quote..."
+                          ariaLabel={t("editor.quoteBlockAria")}
+                          placeholder={t("editor.quotePlaceholder")}
                           value={block.text}
                           onFocus={() => setActiveBlockId(block.id)}
                           onBlur={onBlur}
@@ -1110,23 +1115,23 @@ export function BlockEditor({
                       <AutoTextarea
                         ariaLabel={
                           block.type === "h1"
-                            ? "Heading 1"
+                            ? t("slash.h1.label")
                             : block.type === "h2"
-                              ? "Heading 2"
+                              ? t("slash.h2.label")
                               : block.type === "h3"
-                                ? "Heading 3"
-                                : "Paragraph"
+                                ? t("slash.h3.label")
+                                : t("editor.paragraphAria")
                         }
                         placeholder={
                           block.type === "h1"
-                            ? "Heading 1"
+                            ? t("slash.h1.label")
                             : block.type === "h2"
-                              ? "Heading 2"
+                              ? t("slash.h2.label")
                               : block.type === "h3"
-                                ? "Heading 3"
+                                ? t("slash.h3.label")
                                 : index === blocks.length - 1
-                                  ? "Type '/' for commands, or start writing..."
-                                  : "Type '/' for commands..."
+                                  ? t("editor.paragraphLastPlaceholder")
+                                  : t("editor.paragraphPlaceholder")
                         }
                         value={block.text}
                         onFocus={() => setActiveBlockId(block.id)}
@@ -1153,15 +1158,15 @@ export function BlockEditor({
                     {isSlashOpen && (
                       <div
                         role="listbox"
-                        aria-label="Block commands"
+                        aria-label={t("editor.slashMenuAria")}
                         className="absolute start-0 top-full z-20 mt-1 w-64 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
                       >
                         <div className="border-b border-line px-3 py-1.5 text-[11px] font-medium text-muted">
-                          Turn into block
+                          {t("editor.slashMenuHeading")}
                         </div>
                         <div className="max-h-64 overflow-y-auto p-1">
                           {filteredCommands.length === 0 ? (
-                            <p className="px-3 py-2 text-xs text-muted">No matching blocks</p>
+                            <p className="px-3 py-2 text-xs text-muted">{t("editor.noMatchingBlocks")}</p>
                           ) : (
                             filteredCommands.map((cmd, cmdIdx) => {
                               const Icon = BLOCK_ICONS[cmd.type];
@@ -1187,8 +1192,10 @@ export function BlockEditor({
                                     <Icon className="size-3.5" aria-hidden="true" />
                                   </span>
                                   <span className="min-w-0 flex-1">
-                                    <span className="block font-medium">{cmd.label}</span>
-                                    <span className="block truncate text-[11px] text-muted">{cmd.description}</span>
+                                    <span className="block font-medium">{t(cmd.labelKey)}</span>
+                                    <span className="block truncate text-[11px] text-muted">
+                                      {t(cmd.descriptionKey)}
+                                    </span>
                                   </span>
                                   <kbd className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted">
                                     {cmd.shortcut}
@@ -1206,7 +1213,7 @@ export function BlockEditor({
                   <button
                     type="button"
                     onClick={() => removeBlockAt(index)}
-                    aria-label="Delete block"
+                    aria-label={t("editor.deleteBlockAria")}
                     className="mt-0.5 grid size-6 shrink-0 place-items-center rounded text-muted opacity-60 transition-opacity hover:bg-rose-500/10 hover:text-rose-600 group-focus-within:opacity-100 group-hover:opacity-100 sm:opacity-0"
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
@@ -1222,7 +1229,7 @@ export function BlockEditor({
             className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-bg hover:text-fg"
           >
             <Plus className="size-3.5" aria-hidden="true" />
-            <span>Add block (or type &apos;/&apos; in any line)</span>
+            <span>{t("editor.addBlockHint")}</span>
           </button>
         </div>
       )}

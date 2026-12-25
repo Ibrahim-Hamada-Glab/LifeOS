@@ -2,6 +2,7 @@
 
 import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Server, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AI_PROVIDERS,
   AI_PROVIDER_DEFAULTS,
@@ -9,15 +10,17 @@ import {
   type AiProvider,
   type PublicAiSettings,
 } from "@/app/api/chat/_lib/types";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
 import { apiFetch } from "@/lib/client-api";
 
 export const AI_SETTINGS_CHANGED_EVENT = "lifeos:ai-settings-changed";
 
 const OPENAI_PRESETS = [
-  { label: "Ollama (Local)", baseUrl: "http://localhost:11434/v1", model: "llama3.2" },
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "LM Studio", baseUrl: "http://localhost:1234/v1", model: "local-model" },
-  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+  { id: "ollama", label: null, baseUrl: "http://localhost:11434/v1", model: "llama3.2" },
+  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { id: "lmstudio", label: "LM Studio", baseUrl: "http://localhost:1234/v1", model: "local-model" },
+  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
 ] as const;
 
 const INPUT_CLASS =
@@ -31,6 +34,9 @@ export type AiSettingsTabProps = {
 };
 
 export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSettingsTabProps) {
+  const { t } = useTranslation(["settings", "common"]);
+  const tRef = useRef(t);
+  tRef.current = t;
   const idPrefix = useId();
   const modelInputRef = useRef<HTMLInputElement>(null);
   const baseUrlInputRef = useRef<HTMLInputElement>(null);
@@ -64,7 +70,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
       })
       .catch((cause) => {
         if (!active) return;
-        setErrorMessage(cause instanceof Error ? cause.message : "Could not load AI settings.");
+        setErrorMessage(errorText(tRef.current, cause, tRef.current("ai.loadFailed")));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -75,6 +81,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
   }, [endpoint]);
 
   const providerMeta = AI_PROVIDER_DEFAULTS[provider];
+  const providerLabel = t(`ai.providers.${provider}.label`);
   const savedForProvider = serverState?.providerConfigs?.[provider];
   const hasSavedKey = savedForProvider?.hasApiKey ?? false;
   const savedKeyPreview = savedForProvider?.apiKeyPreview ?? "";
@@ -95,15 +102,15 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
   }
 
   function validateModel(value: string): string {
-    return value.trim() ? "" : "Enter a model name (for example, claude-sonnet-4-20250514 or llama3.2).";
+    return value.trim() ? "" : t("ai.modelRequired");
   }
 
   function validateBaseUrl(value: string): string {
     if (provider === "openai" && !value.trim()) {
-      return "Enter a Base URL (for example, http://localhost:11434/v1).";
+      return t("ai.baseUrlRequired");
     }
     if (value.trim() && !isHttpUrl(value)) {
-      return "Base URL must be a valid http:// or https:// address.";
+      return t("ai.baseUrlInvalid");
     }
     return "";
   }
@@ -129,13 +136,15 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
       setBaseUrl(saved.baseUrl);
       setApiKeyInput("");
       setShowApiKey(false);
-      setStatusMessage(`Saved ${AI_PROVIDER_DEFAULTS[saved.provider].label} (${saved.model}).`);
+      setStatusMessage(
+        t("ai.savedStatus", { provider: t(`ai.providers.${saved.provider}.label`), model: saved.model }),
+      );
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent(AI_SETTINGS_CHANGED_EVENT, { detail: saved }));
       }
       onSaved?.(saved);
     } catch (cause) {
-      setErrorMessage(cause instanceof Error ? cause.message : "Could not save AI settings.");
+      setErrorMessage(errorText(t, cause, t("ai.saveFailed")));
     } finally {
       setSaving(false);
     }
@@ -187,7 +196,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
     return (
       <div className="flex items-center gap-2 py-6 text-sm text-muted">
         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-        <span>Loading AI assistant settings…</span>
+        <span>{t("ai.loading")}</span>
       </div>
     );
   }
@@ -198,26 +207,27 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
         <div>
           <h2 id={`${idPrefix}-heading`} className="flex items-center gap-2 text-base font-semibold">
             <Sparkles className="size-4 text-accent-fg" aria-hidden="true" />
-            <span>AI Assistant Provider</span>
+            <span>{t("ai.heading")}</span>
           </h2>
           <p className="mt-1 text-sm text-muted">
-            <bdi>
-              Credentials are stored locally in your LifeOS SQLite database and only sent to the provider you choose.
-            </bdi>
+            <bdi>{t("ai.privacyHint", { app: APP_NAME })}</bdi>
           </p>
         </div>
         {serverState && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-xs text-muted">
             <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" />
             <span>
-              Active: {AI_PROVIDER_DEFAULTS[serverState.provider].shortLabel} · {serverState.model}
+              {t("ai.activeBadge", {
+                provider: AI_PROVIDER_DEFAULTS[serverState.provider].shortLabel,
+                model: serverState.model,
+              })}
             </span>
           </span>
         )}
       </div>
 
       <fieldset className="space-y-2.5">
-        <legend className="text-sm font-medium text-fg">Provider</legend>
+        <legend className="text-sm font-medium text-fg">{t("ai.providerLegend")}</legend>
         <div className="grid gap-2.5 sm:grid-cols-3">
           {AI_PROVIDERS.map((id) => {
             const meta = AI_PROVIDER_DEFAULTS[id];
@@ -250,14 +260,14 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
                   {(configured?.hasApiKey || configured?.envKeyAvailable || meta.apiKeyOptional) && (
                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-400">
                       {configured?.hasApiKey
-                        ? "Key set"
+                        ? t("ai.keySetBadge")
                         : configured?.envKeyAvailable
-                          ? "Env key"
-                          : "Local"}
+                          ? t("ai.envKeyBadge")
+                          : t("ai.localBadge")}
                     </span>
                   )}
                 </span>
-                <span className="text-xs leading-relaxed text-muted">{meta.description}</span>
+                <span className="text-xs leading-relaxed text-muted">{t(`ai.providers.${id}.description`)}</span>
               </label>
             );
           })}
@@ -266,11 +276,11 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
 
       {provider === "openai" && (
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-muted">Quick presets</p>
+          <p className="text-xs font-medium text-muted">{t("ai.quickPresets")}</p>
           <div className="flex flex-wrap gap-1.5">
             {OPENAI_PRESETS.map((preset) => (
               <button
-                key={preset.label}
+                key={preset.id}
                 type="button"
                 onClick={() => {
                   setBaseUrl(preset.baseUrl);
@@ -281,7 +291,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium text-muted hover:border-accent hover:text-fg"
               >
                 <Server className="size-3.5" aria-hidden="true" />
-                {preset.label}
+                {preset.label ?? t("ai.ollamaLocalPreset")}
               </button>
             ))}
           </div>
@@ -291,16 +301,17 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
       <div className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor={modelId} className="block text-sm font-medium text-fg">
-            Model name <span aria-hidden="true" className="text-red-500">*</span>
+            {t("ai.modelLabel")} <span aria-hidden="true" className="text-red-500">*</span>
           </label>
           <p id={modelHelpId} className="text-xs text-muted">
-            Pick a suggested model or type any model identifier supported by {providerMeta.label}.
+            {t("ai.modelHelp", { provider: providerLabel })}
           </p>
           <input
             ref={modelInputRef}
             id={modelId}
             name="aiModel"
             type="text"
+            dir="ltr"
             required
             value={model}
             onChange={(event) => {
@@ -327,6 +338,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
               <button
                 key={candidate}
                 type="button"
+                dir="ltr"
                 onClick={() => {
                   setModel(candidate);
                   setModelError("");
@@ -345,17 +357,17 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
 
         <div className="space-y-1.5">
           <label htmlFor={baseUrlId} className="block text-sm font-medium text-fg">
-            Base URL{" "}
+            {t("ai.baseUrlLabel")}{" "}
             {provider === "openai" ? (
               <span aria-hidden="true" className="text-red-500">*</span>
             ) : (
-              <span className="text-xs font-normal text-muted">(optional custom endpoint)</span>
+              <span className="text-xs font-normal text-muted">{t("ai.optionalCustomEndpoint")}</span>
             )}
           </label>
           <p id={baseUrlHelpId} className="text-xs text-muted">
             {provider === "openai"
-              ? "For local Ollama, use http://localhost:11434/v1. For OpenAI, use https://api.openai.com/v1."
-              : `Leave as default (${providerMeta.defaultBaseUrl}) unless routing through a custom proxy.`}
+              ? t("ai.baseUrlOpenAiHelp")
+              : t("ai.baseUrlDefaultHelp", { url: providerMeta.defaultBaseUrl })}
           </p>
           <input
             ref={baseUrlInputRef}
@@ -389,15 +401,15 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={apiKeyId} className="text-sm font-medium text-fg">
-              API key{" "}
+              {t("ai.apiKeyLabel")}{" "}
               {providerMeta.apiKeyOptional && (
-                <span className="text-xs font-normal text-muted">(optional for local Ollama)</span>
+                <span className="text-xs font-normal text-muted">{t("ai.optionalForLocalOllama")}</span>
               )}
             </label>
             {hasSavedKey && (
               <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
                 <KeyRound className="size-3.5" aria-hidden="true" />
-                <span>Saved ({savedKeyPreview})</span>
+                <span>{t("ai.savedKeyPreview", { preview: savedKeyPreview })}</span>
                 <button
                   type="button"
                   disabled={saving}
@@ -405,19 +417,19 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted hover:bg-red-500/10 hover:text-red-500"
                 >
                   <Trash2 className="size-3" aria-hidden="true" />
-                  Clear
+                  {t("common:actions.clear")}
                 </button>
               </span>
             )}
           </div>
           <p id={apiKeyHelpId} className="text-xs text-muted">
             {hasSavedKey
-              ? "Leave blank to keep your saved key for the current host (changing the Base URL host clears it automatically), or paste a new key."
+              ? t("ai.apiKeyHelpSaved")
               : envKeyAvailable
-                ? "An environment variable key is detected for this official HTTPS endpoint. You can override it here."
+                ? t("ai.apiKeyHelpEnv")
                 : providerMeta.apiKeyOptional
-                  ? "Required for OpenAI/OpenRouter; leave empty for local Ollama or LM Studio."
-                  : `Paste your ${providerMeta.label} API key.`}
+                  ? t("ai.apiKeyHelpOpenAi")
+                  : t("ai.apiKeyHelpDefault", { provider: providerLabel })}
           </p>
           <div className="relative flex items-center">
             <input
@@ -426,7 +438,13 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
               type={showApiKey ? "text" : "password"}
               value={apiKeyInput}
               onChange={(event) => setApiKeyInput(event.target.value)}
-              placeholder={hasSavedKey ? "Enter new API key to replace saved key" : providerMeta.apiKeyPlaceholder}
+              placeholder={
+                hasSavedKey
+                  ? t("ai.replaceKeyPlaceholder")
+                  : provider === "openai"
+                    ? t("ai.providers.openai.apiKeyPlaceholder")
+                    : providerMeta.apiKeyPlaceholder
+              }
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="none"
@@ -438,7 +456,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
             <button
               type="button"
               aria-pressed={showApiKey}
-              aria-label={showApiKey ? "Hide API key" : "Show API key"}
+              aria-label={showApiKey ? t("ai.hideApiKey") : t("ai.showApiKey")}
               onClick={() => setShowApiKey((visible) => !visible)}
               className="absolute end-1.5 grid size-9 place-items-center rounded-md text-muted hover:bg-indigo-500/10 hover:text-fg"
             >
@@ -464,7 +482,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
           className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
         >
           {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-          <span>{saving ? "Saving…" : "Save AI settings"}</span>
+          <span>{saving ? t("common:actions.saving") : t("ai.saveButton")}</span>
         </button>
       </div>
     </form>

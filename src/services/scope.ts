@@ -42,7 +42,7 @@ export async function assertLinked(
 ): Promise<void> {
   if (!id) return;
   const row = await db.select({ id: table.id }).from(table).where(and(own(table), eq(table.id, id))).get();
-  if (!row) throw new InvalidInputError("A linked item does not exist");
+  if (!row) throw new InvalidInputError("A linked item does not exist", "linkedItemMissing");
 }
 
 type InsertOptions = {
@@ -70,6 +70,6 @@ export async function insertOwn<T>(
     return await insert(sql<string>`CASE WHEN ${hasRoom} OR ${isUpdate} THEN ${tenantId} END`);
   } catch (error) {
     if (!isMissingValue(error, `${getTableName(table)}.tenantId`)) throw error;
-    throw new InvalidInputError(`Guest users can add up to ${max} of these`);
+    throw new InvalidInputError(`Guest users can add up to ${max} of these`, "guestRowLimit", { max });
   }
 }

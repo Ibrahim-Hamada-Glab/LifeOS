@@ -1,18 +1,19 @@
 import { and, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { settings } from "@/db/schema";
+import { DEFAULT_LANGUAGE, LANGUAGES } from "@/i18n/languages";
 import { getScope } from "./scope";
 import { patchOf } from "./validation";
 
 const settingsSchema = z.strictObject({
   theme: z.enum(["dark", "light"]),
-  direction: z.enum(["ltr", "rtl"]),
+  language: z.enum(LANGUAGES),
   sidebarCollapsed: z.boolean(),
 });
 export const updateSettingsSchema = patchOf(settingsSchema);
 export type AppSettings = z.infer<typeof settingsSchema>;
 
-export const DEFAULT_SETTINGS: AppSettings = { theme: "dark", direction: "ltr", sidebarCollapsed: false };
+export const DEFAULT_SETTINGS: AppSettings = { theme: "dark", language: DEFAULT_LANGUAGE, sidebarCollapsed: false };
 const KEYS = Object.keys(DEFAULT_SETTINGS);
 
 /** Values are stored as JSON; only the known app settings are returned. */

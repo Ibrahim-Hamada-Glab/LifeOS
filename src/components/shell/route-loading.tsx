@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 type StatusListener = (loading: boolean) => void;
 
@@ -17,6 +18,9 @@ function notifyListeners() {
  * reliably announce route loading changes (including repeated navigations in VoiceOver).
  */
 export function RouteLoadingRegion() {
+  const { t } = useTranslation("shell");
+  const tRef = useRef(t);
+  tRef.current = t;
   const [message, setMessage] = useState("");
   const lastMessageRef = useRef("");
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -29,7 +33,7 @@ export function RouteLoadingRegion() {
         return;
       }
       timerRef.current = setTimeout(() => {
-        const base = "Loading page...";
+        const base = tRef.current("loadingPage");
         // VoiceOver skips identical consecutive status messages even after clearing.
         const next = lastMessageRef.current === base ? `${base}\u00A0` : base;
         lastMessageRef.current = next;

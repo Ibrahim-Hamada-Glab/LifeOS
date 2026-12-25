@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { StoredToolCall } from "@/app/api/chat/_lib/types";
 
 export type PendingToolCall = {
@@ -49,6 +50,7 @@ export function PendingToolBadge({ tool }: { tool: PendingToolCall }) {
 }
 
 export function ToolCallBadge({ toolCall }: { toolCall: StoredToolCall }) {
+  const { t } = useTranslation("chat");
   const [expanded, setExpanded] = useState(false);
   const Icon = toolCall.ok ? (toolCall.kind === "write" ? CheckCircle2 : toolIcon(toolCall.name)) : AlertCircle;
 
@@ -84,7 +86,7 @@ export function ToolCallBadge({ toolCall }: { toolCall: StoredToolCall }) {
           <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[11px] text-fg">
             <span>{toolCall.name}</span>
             <span className={toolCall.ok ? "text-emerald-500" : "text-red-500"}>
-              {toolCall.ok ? toolCall.kind : "error"}
+              {toolCall.ok ? t(`toolBadge.${toolCall.kind}`) : t("toolBadge.error")}
             </span>
           </div>
           {Object.keys(toolCall.args ?? {}).length > 0 && (

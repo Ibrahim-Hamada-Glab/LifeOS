@@ -2,6 +2,7 @@
 
 import { ImageOff } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useTranslation } from "react-i18next";
 import type { EditorBlock } from "./blocks";
 import { MIN_IMAGE_WIDTH, resizedWidth } from "./image-resize";
 
@@ -9,13 +10,14 @@ const KEYBOARD_STEP = 20;
 
 /** The image itself, shared by the editor and the preview. Height follows width, so its shape never changes. */
 export function NoteImage({ block, width = block.width }: { block: EditorBlock; width?: number }) {
+  const { t } = useTranslation("notes");
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   if (failedSrc === block.src) {
     return (
       <span className="flex items-center gap-2 rounded-lg border border-line bg-bg px-3 py-4 text-xs text-muted">
         <ImageOff className="size-4" aria-hidden="true" />
-        Image not found
+        {t("image.notFound")}
       </span>
     );
   }
@@ -47,6 +49,7 @@ export function ImageBlock({
   onBlur?: () => void;
   blockRef: (el: HTMLElement | null) => void;
 }) {
+  const { t } = useTranslation("notes");
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
@@ -93,7 +96,7 @@ export function ImageBlock({
         }}
         role="group"
         tabIndex={0}
-        aria-label={`Image: ${block.text || "no description"}. Press Delete to remove it.`}
+        aria-label={t("image.groupAria", { description: block.text || t("image.noDescription") })}
         onClick={() => frameRef.current?.focus()}
         onKeyDown={onKeyDown}
         onFocus={onFocus}
@@ -103,8 +106,8 @@ export function ImageBlock({
         <NoteImage block={block} width={dragWidth ?? block.width} />
         <button
           type="button"
-          aria-label="Resize image with the left and right arrow keys"
-          title="Drag to resize"
+          aria-label={t("image.resizeAria")}
+          title={t("image.resizeTitle")}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => finishDrag(true)}

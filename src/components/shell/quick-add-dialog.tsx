@@ -1,23 +1,39 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
-import { ApiError, apiFetch } from "@/lib/client-api";
+import { errorText } from "@/i18n/error-text";
+import { APP_NAME } from "@/lib/brand";
+import { apiFetch } from "@/lib/client-api";
 import { MAX_TITLE } from "@/lib/limits";
 import { useShell } from "./shell-context";
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm";
 
 const KINDS = {
-  note: { heading: "New note", action: "Create note", path: "/api/pages", done: "Note created" },
-  task: { heading: "Quick task", action: "Add task", path: "/api/tasks", done: "Task added" },
-};
+  note: {
+    headingKey: "quickAdd.noteHeading",
+    actionKey: "quickAdd.noteAction",
+    path: "/api/pages",
+    doneKey: "quickAdd.noteDone",
+  },
+  task: {
+    headingKey: "quickAdd.taskHeading",
+    actionKey: "quickAdd.taskAction",
+    path: "/api/tasks",
+    doneKey: "quickAdd.taskDone",
+  },
+} as const;
 
 export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: () => void }) {
+  const { t } = useTranslation(["shell", "common"]);
   const { notify, quickTaskDueDate } = useShell();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const { heading, action, path, done } = KINDS[kind];
+  const { headingKey, actionKey, path, doneKey } = KINDS[kind];
+  const heading = t(headingKey);
+  const action = t(actionKey);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,10 +45,10 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
     setSaving(true);
     try {
       await apiFetch(path, { method: "POST", body, forceRefresh: true });
-      notify(done);
+      notify(t(doneKey));
       onClose();
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "Could not save. Check that LifeOS is still running.");
+      setError(errorText(t, cause, t("quickAdd.saveFailed", { app: APP_NAME })));
       setSaving(false);
     }
   }
@@ -42,21 +58,21 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
       <form onSubmit={submit} className="space-y-4 p-5">
         <h2 className="text-lg font-semibold">{heading}</h2>
         <label className="block space-y-1.5 text-sm">
-          <span className="text-muted">Title</span>
+          <span className="text-muted">{t("common:labels.title")}</span>
           <input name="title" required autoFocus maxLength={MAX_TITLE} dir="auto" autoComplete="off" className={FIELD} />
         </label>
         {kind === "task" && (
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm">
-              <span className="text-muted">Due date</span>
+              <span className="text-muted">{t("common:labels.dueDate")}</span>
               <input name="dueDate" type="date" defaultValue={quickTaskDueDate} className={FIELD} />
             </label>
             <label className="space-y-1.5 text-sm">
-              <span className="text-muted">Priority</span>
+              <span className="text-muted">{t("common:labels.priority")}</span>
               <select name="priority" defaultValue="medium" className={FIELD}>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
+                <option value="low">{t("common:priority.low")}</option>
+                <option value="medium">{t("common:priority.medium")}</option>
+                <option value="high">{t("common:priority.high")}</option>
               </select>
             </label>
           </div>
@@ -72,7 +88,7 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
             onClick={onClose}
             className="h-10 rounded-lg border border-line px-4 text-sm font-medium hover:border-accent"
           >
-            Cancel
+            {t("common:actions.cancel")}
           </button>
           <button
             type="submit"

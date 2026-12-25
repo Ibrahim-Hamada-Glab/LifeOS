@@ -14,7 +14,10 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
+import { errorText } from "@/i18n/error-text";
+import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { ProjectModal, type ProjectItem, type ProjectStatus } from "./project-modal";
 
@@ -36,31 +39,14 @@ export type ProjectNoteSummary = {
   updatedAt: string;
 };
 
-const STATUS_META: Record<ProjectStatus, { label: string; className: string }> = {
-  active: {
-    label: "Active",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  on_hold: {
-    label: "On Hold",
-    className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  },
-  completed: {
-    label: "Completed",
-    className: "border-indigo-500/30 bg-indigo-500/10 text-accent-fg",
-  },
-  archived: {
-    label: "Archived",
-    className: "border-line bg-bg text-muted",
-  },
+const STATUS_CLASSES: Record<ProjectStatus, string> = {
+  active: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  on_hold: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  completed: "border-indigo-500/30 bg-indigo-500/10 text-accent-fg",
+  archived: "border-line bg-bg text-muted",
 };
 
-function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(
-    new Date(y, m - 1, d),
-  );
-}
+const STATUS_FILTER_IDS = ["all", "active", "on_hold", "completed", "archived"] as const;
 
 export function ProjectsWorkspace({
   today,
@@ -75,6 +61,8 @@ export function ProjectsWorkspace({
   initialNotes: ProjectNoteSummary[];
   initialSelectedId: string | null;
 }) {
+  const { t } = useTranslation(["projects", "common"]);
+  const fmt = useFormat();
   const router = useRouter();
   const { notify } = useShell();
   const addTaskInputId = useId();
@@ -100,6 +88,11 @@ export function ProjectsWorkspace({
   useEffect(() => {
     if (initialSelectedId) setSelectedId(initialSelectedId);
   }, [initialSelectedId]);
+
+  function formatDate(iso: string): string {
+    const [y, m, d] = iso.split("-").map(Number);
+    return fmt.date(new Date(y, m - 1, d), { month: "short", day: "numeric", year: "numeric" });
+  }
 
   const filteredProjects = useMemo(
     () => (statusFilter === "all" ? projects : projects.filter((p) => p.status === statusFilter)),
@@ -165,7 +158,7 @@ export function ProjectsWorkspace({
         body: input,
       });
       setProjects((prev) => prev.map((p) => (p.id === existingId ? updated : p)));
-      notify("Project updated");
+      notify(t("notices.updated"));
     } else {
       const created = await apiFetch<ProjectItem>("/api/projects", {
         method: "POST",
@@ -173,7 +166,7 @@ export function ProjectsWorkspace({
       });
       setProjects((prev) => [created, ...prev]);
       setSelectedId(created.id);
-      notify("Project created");
+      notify(t("notices.created"));
     }
   }
 
@@ -181,12 +174,12 @@ export function ProjectsWorkspace({
     await apiFetch<void>(`/api/projects/${id}`, { method: "DELETE" });
     const remaining = projects.filter((p) => p.id !== id);
     setProjects(remaining);
-    setTasks((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)));
+    setTasks((prev) => prev.map((task) => (task.projectId === id ? { ...task, projectId: null } : task)));
     setNotes((prev) => prev.map((n) => (n.projectId === id ? { ...n, projectId: null } : n)));
     if (selectedId === id) {
       setSelectedId(remaining[0]?.id ?? null);
     }
-    notify("Project deleted");
+    notify(t("notices.deleted"));
   }
 
   async function handleQuickStatusChange(project: ProjectItem, status: ProjectStatus) {
@@ -200,23 +193,23 @@ export function ProjectsWorkspace({
       setProjects((prev) => prev.map((p) => (p.id === project.id ? updated : p)));
     } catch {
       setProjects((prev) => prev.map((p) => (p.id === project.id ? { ...p, status: previousStatus } : p)));
-      notify("Could not update project status.");
+      notify(t("notices.statusError"));
     }
   }
 
   async function toggleLinkedTask(task: ProjectTaskSummary) {
     const previousStatus = task.status;
     const nextStatus: ProjectTaskSummary["status"] = task.status === "done" ? "todo" : "done";
-    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
+    setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
       const updated = await apiFetch<ProjectTaskSummary>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         body: { status: nextStatus },
       });
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      setTasks((prev) => prev.map((item) => (item.id === task.id ? updated : item)));
     } catch {
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: previousStatus } : t)));
-      notify("Could not update task.");
+      setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: previousStatus } : item)));
+      notify(t("notices.updateTaskError"));
     }
   }
 
@@ -233,9 +226,9 @@ export function ProjectsWorkspace({
       });
       setTasks((prev) => [...prev, created]);
       setNewTaskTitle("");
-      notify("Task added to project");
+      notify(t("notices.taskAdded"));
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not add task.");
+      notify(errorText(t, cause, t("notices.addTaskError")));
     } finally {
       setAddingTask(false);
     }
@@ -248,17 +241,17 @@ export function ProjectsWorkspace({
       const created = await apiFetch<ProjectNoteSummary>("/api/pages", {
         method: "POST",
         body: {
-          title: `${selectedProject.title} — Notes`,
+          title: t("linkedNoteTitle", { project: selectedProject.title }),
           icon: "📝",
           projectId: selectedProject.id,
           content: "",
         },
       });
       setNotes((prev) => [created, ...prev]);
-      notify("Linked note created");
+      notify(t("notices.noteCreated"));
       router.push(`/notes?id=${created.id}`);
     } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "Could not create note.");
+      notify(errorText(t, cause, t("notices.createNoteError")));
       setCreatingNote(false);
     }
   }
@@ -268,10 +261,8 @@ export function ProjectsWorkspace({
       {/* Header */}
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Projects &amp; Goals</h1>
-          <p className="mt-0.5 text-sm text-muted">
-            Group related tasks and notes under focused goals with live progress tracking.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
         <button
@@ -283,36 +274,27 @@ export function ProjectsWorkspace({
           className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
         >
           <Plus className="size-4" aria-hidden="true" />
-          <span>New project</span>
+          <span>{t("newProject")}</span>
         </button>
       </header>
 
       {/* Status Filter Pills */}
       <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: "all", label: "All" },
-            { id: "active", label: "Active" },
-            { id: "on_hold", label: "On Hold" },
-            { id: "completed", label: "Completed" },
-            { id: "archived", label: "Archived" },
-          ] as const
-        ).map((item) => {
-          const count =
-            item.id === "all" ? projects.length : projects.filter((p) => p.status === item.id).length;
+        {STATUS_FILTER_IDS.map((id) => {
+          const count = id === "all" ? projects.length : projects.filter((p) => p.status === id).length;
           return (
             <button
-              key={item.id}
+              key={id}
               type="button"
-              onClick={() => setStatusFilter(item.id)}
-              aria-pressed={statusFilter === item.id}
+              onClick={() => setStatusFilter(id)}
+              aria-pressed={statusFilter === id}
               className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                statusFilter === item.id
+                statusFilter === id
                   ? "border-accent bg-indigo-500/15 text-accent-fg"
                   : "border-line bg-surface text-muted hover:text-fg"
               }`}
             >
-              <span>{item.label}</span>
+              <span>{t(`statuses.${id}`)}</span>
               <span className="rounded-full bg-bg px-1.5 py-0.2 text-[11px]">{count}</span>
             </button>
           );
@@ -322,10 +304,8 @@ export function ProjectsWorkspace({
       {projects.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-line bg-surface p-12 text-center">
           <FolderKanban className="mx-auto size-10 text-muted" aria-hidden="true" />
-          <h2 className="mt-3 text-lg font-semibold">No projects yet</h2>
-          <p className="mx-auto mt-1 max-w-sm text-sm text-muted">
-            Create your first project to organize milestones, linked tasks, and reference notes.
-          </p>
+          <h2 className="mt-3 text-lg font-semibold">{t("emptyTitle")}</h2>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-muted">{t("emptyDescription")}</p>
           <button
             type="button"
             onClick={() => {
@@ -335,7 +315,7 @@ export function ProjectsWorkspace({
             className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
           >
             <Plus className="size-4" aria-hidden="true" />
-            <span>Create project</span>
+            <span>{t("createProject")}</span>
           </button>
         </section>
       ) : (
@@ -344,7 +324,7 @@ export function ProjectsWorkspace({
           <div className="space-y-3">
             {filteredProjects.length === 0 ? (
               <p className="rounded-2xl border border-line bg-surface p-6 text-center text-sm text-muted">
-                No projects with this status.
+                {t("emptyForStatus")}
               </p>
             ) : (
               filteredProjects.map((project) => {
@@ -356,7 +336,6 @@ export function ProjectsWorkspace({
                   notes: [],
                 };
                 const isSelected = selectedProject?.id === project.id;
-                const statusInfo = STATUS_META[project.status];
                 const pastDue =
                   project.targetDate !== null &&
                   project.targetDate < today &&
@@ -386,8 +365,10 @@ export function ProjectsWorkspace({
                           {project.title}
                         </h2>
                       </div>
-                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusInfo.className}`}>
-                        {statusInfo.label}
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_CLASSES[project.status]}`}
+                      >
+                        {t(`statuses.${project.status}`)}
                       </span>
                     </div>
 
@@ -401,13 +382,14 @@ export function ProjectsWorkspace({
                     <div className="mt-3">
                       <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
                         <span>
-                          {stats.completed}/{stats.total} tasks · {stats.notes.length} notes
+                          <bdi>{t("cardTasksCount", { done: stats.completed, count: stats.total })}</bdi> ·{" "}
+                          <bdi>{t("cardNotesCount", { count: stats.notes.length })}</bdi>
                         </span>
                         <span className="font-semibold text-fg">{stats.pct}%</span>
                       </div>
                       <div
                         role="progressbar"
-                        aria-label={`${project.title} progress`}
+                        aria-label={t("progressAria", { title: project.title })}
                         aria-valuenow={stats.pct}
                         aria-valuemin={0}
                         aria-valuemax={100}
@@ -427,7 +409,7 @@ export function ProjectsWorkspace({
                         }`}
                       >
                         <Calendar className="size-3" aria-hidden="true" />
-                        <span>Target: {formatDate(project.targetDate)}</span>
+                        <span>{t("targetColon", { date: formatDate(project.targetDate) })}</span>
                       </p>
                     )}
                   </button>
@@ -461,11 +443,11 @@ export function ProjectsWorkspace({
                     {selectedProject.targetDate && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1">
                         <Calendar className="size-3.5" aria-hidden="true" />
-                        <span>Target {formatDate(selectedProject.targetDate)}</span>
+                        <span>{t("targetDate", { date: formatDate(selectedProject.targetDate) })}</span>
                       </span>
                     )}
                     <label className="inline-flex items-center gap-1.5">
-                      <span>Status:</span>
+                      <span>{t("statusColon")}</span>
                       <select
                         value={selectedProject.status}
                         onChange={(event) =>
@@ -473,10 +455,10 @@ export function ProjectsWorkspace({
                         }
                         className="h-7 rounded-md border border-line bg-bg px-2 text-xs font-medium text-fg"
                       >
-                        <option value="active">Active</option>
-                        <option value="on_hold">On Hold</option>
-                        <option value="completed">Completed</option>
-                        <option value="archived">Archived</option>
+                        <option value="active">{t("statuses.active")}</option>
+                        <option value="on_hold">{t("statuses.on_hold")}</option>
+                        <option value="completed">{t("statuses.completed")}</option>
+                        <option value="archived">{t("statuses.archived")}</option>
                       </select>
                     </label>
                   </div>
@@ -491,21 +473,27 @@ export function ProjectsWorkspace({
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg px-3 text-xs font-medium hover:border-accent"
                 >
                   <Pencil className="size-3.5" aria-hidden="true" />
-                  <span>Edit project</span>
+                  <span>{t("editProject")}</span>
                 </button>
               </div>
 
               {/* Overall Progress Summary */}
               <div className="rounded-xl bg-bg p-4">
                 <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-medium text-muted">Overall task completion</span>
+                  <span className="font-medium text-muted">{t("overallCompletionLabel")}</span>
                   <span className="font-semibold text-fg">
-                    {selectedStats.completed} of {selectedStats.total} tasks ({selectedStats.pct}%)
+                    <bdi>
+                      {t("overallCompletion", {
+                        done: selectedStats.completed,
+                        count: selectedStats.total,
+                        pct: selectedStats.pct,
+                      })}
+                    </bdi>
                   </span>
                 </div>
                 <div
                   role="progressbar"
-                  aria-label={`${selectedProject.title} task completion`}
+                  aria-label={t("taskCompletionAria", { title: selectedProject.title })}
                   aria-valuenow={selectedStats.pct}
                   aria-valuemin={0}
                   aria-valuemax={100}
@@ -521,19 +509,19 @@ export function ProjectsWorkspace({
               {/* Linked Tasks */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Linked Tasks ({selectedStats.total})</h3>
+                  <h3 className="text-sm font-semibold">{t("linkedTasksHeading", { count: selectedStats.total })}</h3>
                   <Link
                     href={`/tasks?project=${selectedProject.id}`}
                     className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-accent-fg"
                   >
-                    <span>Open in Tasks</span>
+                    <span>{t("openInTasks")}</span>
                     <ExternalLink className="size-3" aria-hidden="true" />
                   </Link>
                 </div>
 
                 {selectedStats.tasks.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-line bg-bg/40 px-4 py-5 text-center text-xs text-muted">
-                    No tasks linked to this project yet. Add one below.
+                    {t("noLinkedTasks")}
                   </p>
                 ) : (
                   <ul className="space-y-1.5">
@@ -547,7 +535,11 @@ export function ProjectsWorkspace({
                           <button
                             type="button"
                             onClick={() => void toggleLinkedTask(task)}
-                            aria-label={done ? `Mark "${task.title}" incomplete` : `Mark "${task.title}" complete`}
+                            aria-label={
+                              done
+                                ? t("markIncomplete", { title: task.title })
+                                : t("markComplete", { title: task.title })
+                            }
                             aria-pressed={done}
                             className="shrink-0 text-muted hover:text-accent-fg"
                           >
@@ -567,7 +559,7 @@ export function ProjectsWorkspace({
                             {task.title}
                           </Link>
                           {task.dueDate && (
-                            <span className="shrink-0 text-xs text-muted">{task.dueDate}</span>
+                            <span className="shrink-0 text-xs text-muted">{fmt.shortDate(task.dueDate)}</span>
                           )}
                         </li>
                       );
@@ -577,7 +569,7 @@ export function ProjectsWorkspace({
 
                 <form onSubmit={handleAddTaskToProject} className="flex gap-2">
                   <label htmlFor={addTaskInputId} className="sr-only">
-                    Add task to {selectedProject.title}
+                    {t("addTaskAria", { project: selectedProject.title })}
                   </label>
                   <input
                     id={addTaskInputId}
@@ -586,7 +578,7 @@ export function ProjectsWorkspace({
                     maxLength={300}
                     value={newTaskTitle}
                     onChange={(event) => setNewTaskTitle(event.target.value)}
-                    placeholder={`Add a task to ${selectedProject.title}...`}
+                    placeholder={t("addTaskPlaceholder", { project: selectedProject.title })}
                     className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 text-sm outline-none placeholder:text-muted focus:border-accent"
                   />
                   <button
@@ -595,7 +587,7 @@ export function ProjectsWorkspace({
                     className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
-                    <span>Add</span>
+                    <span>{t("common:actions.add")}</span>
                   </button>
                 </form>
               </div>
@@ -603,7 +595,9 @@ export function ProjectsWorkspace({
               {/* Linked Notes */}
               <div className="space-y-3 border-t border-line pt-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Linked Notes ({selectedStats.notes.length})</h3>
+                  <h3 className="text-sm font-semibold">
+                    {t("linkedNotesHeading", { count: selectedStats.notes.length })}
+                  </h3>
                   <button
                     type="button"
                     disabled={creatingNote}
@@ -611,13 +605,13 @@ export function ProjectsWorkspace({
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs font-medium hover:border-accent hover:text-accent-fg disabled:opacity-50"
                   >
                     <FilePlus className="size-3.5" aria-hidden="true" />
-                    <span>New linked note</span>
+                    <span>{t("newLinkedNote")}</span>
                   </button>
                 </div>
 
                 {selectedStats.notes.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-line bg-bg/40 px-4 py-5 text-center text-xs text-muted">
-                    No notes linked yet. Create one above or link an existing note in the Notes editor.
+                    {t("noLinkedNotes")}
                   </p>
                 ) : (
                   <ul className="grid gap-2 sm:grid-cols-2">
