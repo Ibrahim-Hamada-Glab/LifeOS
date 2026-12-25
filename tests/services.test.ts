@@ -118,6 +118,7 @@ describe("daily records", () => {
     setHabitLog({ habitId: habit.id, date: "2026-01-05", completed: false });
     const range = { from: "2026-01-05", to: "2026-01-05" };
     expect(listHabitLogs(range).map((log) => log.completed)).toEqual([false]);
+    expect(listHabitLogs().filter((log) => log.habitId === habit.id)).toHaveLength(1);
     deleteHabit(habit.id);
     expect(listHabitLogs(range)).toEqual([]);
   });

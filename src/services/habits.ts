@@ -49,11 +49,12 @@ export function deleteHabit(id: string) {
   found(getDb().delete(habits).where(eq(habits.id, id)).returning({ id: habits.id }).get(), "Habit");
 }
 
-export function listHabitLogs({ from, to }: z.infer<typeof habitLogRangeSchema>) {
+/** API requests must give a range. Calls from inside the app may leave it out, because best streaks need every log. */
+export function listHabitLogs({ from, to }: Partial<z.infer<typeof habitLogRangeSchema>> = {}) {
   return getDb()
     .select()
     .from(habitLogs)
-    .where(and(gte(habitLogs.date, from), lte(habitLogs.date, to)))
+    .where(and(from ? gte(habitLogs.date, from) : undefined, to ? lte(habitLogs.date, to) : undefined))
     .orderBy(asc(habitLogs.date))
     .all();
 }

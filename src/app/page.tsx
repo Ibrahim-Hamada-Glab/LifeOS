@@ -1,38 +1,52 @@
-import { Card, ItemList, PageHeader } from "@/components/section";
+import { DashboardClient } from "@/components/dashboard/dashboard-client";
+import { greetingForHour } from "@/components/dashboard/ui-utils";
 import { todayLocal } from "@/lib/date";
-import { listHabits } from "@/services/habits";
+import { listHabitLogs, listHabits } from "@/services/habits";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
 export default function DashboardPage() {
-  const dueTasks = listTasks({ dueTo: todayLocal(), open: true });
-  const pinnedNotes = listPages({ isFavorite: true });
-  const activeProjects = listProjects({ status: "active" });
+  const today = todayLocal();
+  const initialGreeting = greetingForHour(new Date().getHours());
+
+  // Project only the columns needed by the Dashboard to minimize SSR serialization payload
+  const tasks = listTasks().map(({ id, title, status, priority, dueDate, projectId, order }) => ({
+    id,
+    title,
+    status,
+    priority,
+    dueDate,
+    projectId,
+    order,
+  }));
+  const habits = listHabits().map(({ id, title, icon, color }) => ({ id, title, icon, color }));
+  const habitLogs = listHabitLogs().map(({ habitId, date, completed }) => ({ habitId, date, completed }));
+  const projects = listProjects().map(({ id, title, color, status, targetDate }) => ({
+    id,
+    title,
+    color,
+    status,
+    targetDate,
+  }));
+  const notes = listPages().map(({ id, title, icon, tags, isFavorite, updatedAt }) => ({
+    id,
+    title,
+    icon,
+    tags,
+    isFavorite,
+    updatedAt,
+  }));
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader title="Dashboard" description="What needs your attention today." />
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card title="Due today or overdue">
-          <ItemList
-            items={dueTasks.map((task) => ({ ...task, detail: task.dueDate }))}
-            empty="Nothing due. Press Alt + T to add a task."
-          />
-        </Card>
-        <Card title="Pinned notes">
-          <ItemList items={pinnedNotes} empty="No pinned notes yet." />
-        </Card>
-        <Card title="Active projects">
-          <ItemList
-            items={activeProjects.map((project) => ({ ...project, detail: project.targetDate }))}
-            empty="No active projects."
-          />
-        </Card>
-        <Card title="Daily habits">
-          <ItemList items={listHabits()} empty="No habits yet." />
-        </Card>
-      </div>
-    </div>
+    <DashboardClient
+      today={today}
+      initialGreeting={initialGreeting}
+      initialTasks={tasks}
+      initialHabits={habits}
+      initialHabitLogs={habitLogs}
+      initialProjects={projects}
+      initialNotes={notes}
+    />
   );
 }
