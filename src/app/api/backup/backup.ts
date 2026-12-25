@@ -73,21 +73,29 @@ const readMigrations = (): Migrations => readMigrationFiles({ migrationsFolder: 
 
 const isLocalSetting = (key: unknown) => key === SEEDED_KEY || String(key).startsWith(AI_PREFIX);
 
-/** The MCP server may have updated the shared database while this older app was still running. */
-function assertKnownTables(tx: Transaction) {
-  const names = tx.all<{ name: string }>(
-    sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name <> '__drizzle_migrations' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
+/**
+ * Stops when the database differs from the schema this app was built with. The MCP server may
+ * have updated the shared database while an older web app was still running, which would then
+ * skip the tables and columns it does not know.
+ */
+function assertCurrentSchema(tx: Transaction) {
+  const rows = tx.all<{ field: string }>(
+    sql`SELECT t.name || '.' || c.name AS field FROM sqlite_master t JOIN pragma_table_info(t.name) c
+      WHERE t.type = 'table' AND t.name <> '__drizzle_migrations' AND substr(t.name, 1, 7) <> 'sqlite_'`,
   );
-  const known = new Set(TABLES.map(({ name }) => name));
-  if (names.some(({ name }) => !known.has(name))) {
-    throw new InvalidInputError("LifeOS was updated. Restart it, then export again");
+  const actual = new Set(rows.map((row) => row.field));
+  const expected = new Set(
+    TABLES.flatMap(({ name, table }) => Object.values(getTableColumns(table)).map((column) => `${name}.${column.name}`)),
+  );
+  if (actual.size !== expected.size || [...actual].some((field) => !expected.has(field))) {
+    throw new InvalidInputError("LifeOS was updated. Restart it, then try again");
   }
 }
 
 export function exportBackup(): Backup {
   // One transaction, so a write by another process cannot land between two tables.
   const { schemaVersion, data } = getDb().transaction((tx) => {
-    assertKnownTables(tx);
+    assertCurrentSchema(tx);
     return {
       // Counted in the database: the files on disk may already be newer than the open database.
       schemaVersion: tx.get<{ applied: number }>(sql`SELECT count(*) AS applied FROM __drizzle_migrations`).applied,
@@ -165,10 +173,11 @@ function deleteContent(tx: Transaction) {
 
 /** Replaces everything except AI settings with the backup. On any error the current data stays as it was. */
 export function importBackup(backup: Backup) {
-  const data = upgradeBackup(backup);
   const { key } = schema.settings;
   getDb().transaction(
     (tx) => {
+      assertCurrentSchema(tx);
+      const data = upgradeBackup(backup);
       deleteContent(tx);
       tx.delete(schema.settings)
         .where(and(ne(key, SEEDED_KEY), notLike(key, `${AI_PREFIX}%`)))
@@ -189,6 +198,7 @@ export function importBackup(backup: Backup) {
 export function clearAllData() {
   getDb().transaction(
     (tx) => {
+      assertCurrentSchema(tx);
       deleteContent(tx);
       tx.delete(schema.settings).where(ne(schema.settings.key, SEEDED_KEY)).run();
     },

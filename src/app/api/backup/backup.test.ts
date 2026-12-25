@@ -117,13 +117,21 @@ it("labels an export with the version of the open database, not of the files on 
   getDb().run(sql`DELETE FROM __drizzle_migrations WHERE hash = 'test'`);
 });
 
-it("refuses to export when an update added a table this app does not know", async () => {
-  getDb().run(sql`CREATE TABLE goals (id TEXT PRIMARY KEY)`);
-  const response = await GET(new Request(URL_), context);
-  getDb().run(sql`DROP TABLE goals`);
-  expect(response.status).toBe(400);
-  expect((await response.json()).error).toMatch(/Restart it/);
-  expect((await GET(new Request(URL_), context)).status).toBe(200);
+it.each([
+  ["table", "CREATE TABLE goals (id TEXT PRIMARY KEY)", "DROP TABLE goals"],
+  ["column", "ALTER TABLE tasks ADD COLUMN effort TEXT", "ALTER TABLE tasks DROP COLUMN effort"],
+])("refuses to export, import or clear when an update added a %s this app does not know", async (_kind, add, remove) => {
+  const before = exported();
+  getDb().run(sql.raw(add));
+  const responses = [
+    await GET(new Request(URL_), context),
+    await post(before),
+    await DELETE(new Request(URL_, { method: "DELETE" }), context),
+  ];
+  getDb().run(sql.raw(remove));
+  expect(responses.map((response) => response.status)).toEqual([400, 400, 400]);
+  for (const response of responses) expect((await response.json()).error).toMatch(/Restart it/);
+  expect(exported().data).toEqual(before.data);
 });
 
 it("keeps the current data when an import is rejected", async () => {
