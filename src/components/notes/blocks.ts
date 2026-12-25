@@ -123,6 +123,35 @@ export function createBlock(type: BlockType = "paragraph", text = "", extra?: Pa
   };
 }
 
+/**
+ * Computes sequential 1-based numbering for every `numbered` block, scoped per indent level.
+ * Shared by both Markdown serialization and live editor/preview rendering so numbering stays identical.
+ */
+export function computeNumberedIndices(blocks: readonly EditorBlock[]): Map<string, number> {
+  const map = new Map<string, number>();
+  const counters = new Map<number, number>();
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    const prev = i > 0 ? blocks[i - 1] : null;
+    const indent = Math.max(0, block.indent ?? 0);
+    if (block.type === "numbered") {
+      if (!prev || !isListType(prev.type)) {
+        counters.clear();
+      } else {
+        for (const lvl of [...counters.keys()]) {
+          if (lvl > indent) counters.delete(lvl);
+        }
+      }
+      const nextNum = (counters.get(indent) ?? 0) + 1;
+      counters.set(indent, nextNum);
+      map.set(block.id, nextNum);
+    } else if (!isListType(block.type)) {
+      counters.clear();
+    }
+  }
+  return map;
+}
+
 function leadingSpacesToIndent(leading: string): number {
   const spaces = leading.replace(/\t/g, "  ").length;
   return Math.floor(spaces / 2);
@@ -133,6 +162,49 @@ const BLOCK_START_RE =
 
 function isListStartLine(line: string): boolean {
   return /^\s*(?:[-*+](?:\s|$)|\d+\.(?:\s|$))/.test(line);
+}
+
+/**
+ * Reads continuation lines belonging to a single list item (checklist, bullet, or numbered).
+ * Supports both hard-break `\` continuations (which preserve blank lines and `- `/`1. ` prefixes
+ * inserted via Shift+Enter) and standard indented plain continuation lines from external Markdown.
+ */
+function readListContinuationLines(
+  lines: readonly string[],
+  firstText: string,
+  startIndex: number,
+  indent: number,
+): { text: string; nextIndex: number } {
+  const contPad = "  ".repeat(indent + 1);
+  const itemLines = [firstText];
+  let i = startIndex;
+
+  while (i < lines.length) {
+    const prevLine = itemLines[itemLines.length - 1];
+    const rawNext = lines[i].replace(/\t/g, "  ");
+
+    if (prevLine.endsWith("\\") && rawNext.startsWith(contPad)) {
+      // Explicit Shift+Enter hard-break continuation: consume unconditionally even if blank or starts with `- ` / `1. `
+      itemLines[itemLines.length - 1] = prevLine.slice(0, -1);
+      itemLines.push(rawNext.slice(contPad.length));
+      i += 1;
+      continue;
+    }
+
+    if (
+      rawNext.trim() !== "" &&
+      !isListStartLine(rawNext) &&
+      leadingSpacesToIndent(rawNext.match(/^(\s*)/)?.[1] ?? "") > indent
+    ) {
+      itemLines.push(rawNext.slice(contPad.length));
+      i += 1;
+      continue;
+    }
+
+    break;
+  }
+
+  return { text: itemLines.join("\n"), nextIndex: i };
 }
 
 /** Parses standard Markdown into structured editor blocks, preserving nested lists, multi-line items, and nested code fences. */
@@ -178,7 +250,7 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Headings (allow empty heading markers like "#" so trailing empty headings round-trip)
+    // Headings
     const h3 = line.match(/^###(?:\s+(.*)|\s*)$/);
     if (h3) {
       blocks.push(createBlock("h3", h3[1] ?? ""));
@@ -198,24 +270,14 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Checklist (preserves indentation & indented continuation lines)
+    // Checklist
     const checkMatch = line.match(/^(\s*)[-*+]\s+\[([ xX])\](?:\s+(.*)|\s*)$/);
     if (checkMatch) {
       const indent = leadingSpacesToIndent(checkMatch[1]);
-      const contPrefixLen = (indent + 1) * 2;
-      const itemLines = [checkMatch[3] ?? ""];
-      i += 1;
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        !isListStartLine(lines[i]) &&
-        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
-      ) {
-        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
-        i += 1;
-      }
+      const { text, nextIndex } = readListContinuationLines(lines, checkMatch[3] ?? "", i + 1, indent);
+      i = nextIndex;
       blocks.push(
-        createBlock("checklist", itemLines.join("\n"), {
+        createBlock("checklist", text, {
           checked: checkMatch[2].toLowerCase() === "x",
           indent,
         }),
@@ -223,43 +285,23 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Bullet list (preserves indentation, empty items, & indented continuation lines)
+    // Bullet list
     const bulletMatch = line.match(/^(\s*)[-*+](?:\s+(.*)|\s*)$/);
     if (bulletMatch) {
       const indent = leadingSpacesToIndent(bulletMatch[1]);
-      const contPrefixLen = (indent + 1) * 2;
-      const itemLines = [bulletMatch[2] ?? ""];
-      i += 1;
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        !isListStartLine(lines[i]) &&
-        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
-      ) {
-        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
-        i += 1;
-      }
-      blocks.push(createBlock("bullet", itemLines.join("\n"), { indent }));
+      const { text, nextIndex } = readListContinuationLines(lines, bulletMatch[2] ?? "", i + 1, indent);
+      i = nextIndex;
+      blocks.push(createBlock("bullet", text, { indent }));
       continue;
     }
 
-    // Numbered list (preserves indentation, empty items, & indented continuation lines)
+    // Numbered list
     const numMatch = line.match(/^(\s*)\d+\.(?:\s+(.*)|\s*)$/);
     if (numMatch) {
       const indent = leadingSpacesToIndent(numMatch[1]);
-      const contPrefixLen = (indent + 1) * 2;
-      const itemLines = [numMatch[2] ?? ""];
-      i += 1;
-      while (
-        i < lines.length &&
-        lines[i].trim() !== "" &&
-        !isListStartLine(lines[i]) &&
-        leadingSpacesToIndent(lines[i].match(/^(\s*)/)?.[1] ?? "") > indent
-      ) {
-        itemLines.push(lines[i].replace(/\t/g, "  ").slice(contPrefixLen));
-        i += 1;
-      }
-      blocks.push(createBlock("numbered", itemLines.join("\n"), { indent }));
+      const { text, nextIndex } = readListContinuationLines(lines, numMatch[2] ?? "", i + 1, indent);
+      i = nextIndex;
+      blocks.push(createBlock("numbered", text, { indent }));
       continue;
     }
 
@@ -274,7 +316,7 @@ export function markdownToBlocks(markdown: string): EditorBlock[] {
       continue;
     }
 
-    // Regular paragraph (group consecutive plain lines)
+    // Regular paragraph
     const paraLines: string[] = [line];
     i += 1;
     while (i < lines.length && lines[i].trim() !== "" && !BLOCK_START_RE.test(lines[i])) {
@@ -301,35 +343,29 @@ function formatListLines(prefix: string, text: string, indent: number): string {
   const basePad = "  ".repeat(indent);
   const contPad = "  ".repeat(indent + 1);
   const lines = text.split("\n");
-  const first = lines[0] ? `${basePad}${prefix} ${lines[0]}` : `${basePad}${prefix}`;
-  if (lines.length === 1) return first;
-  return [first, ...lines.slice(1).map((line) => `${contPad}${line}`)].join("\n");
+  if (lines.length === 1) {
+    return lines[0] ? `${basePad}${prefix} ${lines[0]}` : `${basePad}${prefix}`;
+  }
+  return lines
+    .map((line, idx) => {
+      const suffix = idx < lines.length - 1 ? "\\" : "";
+      if (idx === 0) {
+        return `${basePad}${prefix} ${line}${suffix}`;
+      }
+      return `${contPad}${line}${suffix}`;
+    })
+    .join("\n");
 }
 
 /** Serializes editor blocks back into clean, round-trip-safe Markdown. */
 export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
   const out: string[] = [];
-  const numberedCounters = new Map<number, number>();
+  const numberedIndices = computeNumberedIndices(blocks);
 
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i];
     const prev = i > 0 ? blocks[i - 1] : null;
     const indent = Math.max(0, block.indent ?? 0);
-
-    if (block.type === "numbered") {
-      // Reset counters deeper than current indent; reset current indent if previous block wasn't a list
-      if (!prev || !isListType(prev.type)) {
-        numberedCounters.clear();
-      } else {
-        for (const level of [...numberedCounters.keys()]) {
-          if (level > indent) numberedCounters.delete(level);
-        }
-      }
-      const nextNum = (numberedCounters.get(indent) ?? 0) + 1;
-      numberedCounters.set(indent, nextNum);
-    } else if (!isListType(block.type)) {
-      numberedCounters.clear();
-    }
 
     let chunk = "";
     switch (block.type) {
@@ -352,7 +388,7 @@ export function blocksToMarkdown(blocks: readonly EditorBlock[]): string {
         chunk = formatListLines("-", block.text, indent);
         break;
       case "numbered":
-        chunk = formatListLines(`${numberedCounters.get(indent) ?? 1}.`, block.text, indent);
+        chunk = formatListLines(`${numberedIndices.get(block.id) ?? 1}.`, block.text, indent);
         break;
       case "checklist":
         chunk = formatListLines(`- [${block.checked ? "x" : " "}]`, block.text, indent);

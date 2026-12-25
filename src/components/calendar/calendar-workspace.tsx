@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { isDateRangeCovered, mergeDateRanges, type IsoDateRange } from "@/components/calendar/date-ranges";
 import { formatShortDate } from "@/components/dashboard/ui-utils";
-import { extractJournalPreview, type JournalEntryItem } from "@/components/habits/daily-journal";
+import type { JournalEntryItem } from "@/components/habits/daily-journal";
+import { extractJournalPreview } from "@/components/habits/journal-markdown";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { addDays, toLocalDate } from "@/lib/date";
@@ -165,14 +167,26 @@ export function CalendarWorkspace({
   const [newTaskProject, setNewTaskProject] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const loadedRangeRef = useRef<{ from: string; to: string }>(initialRange);
-  const fetchSeqRef = useRef(0);
+  const [refreshGen, setRefreshGen] = useState(0);
+  const loadedRangesRef = useRef<IsoDateRange[]>([initialRange]);
+  const refreshGenRef = useRef(0);
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const inFlightCountRef = useRef(0);
+  const initialMountRef = useRef(true);
 
   useEffect(() => {
     setTasks(initialTasks);
-    loadedRangeRef.current = initialRange;
-  }, [initialTasks, initialRange]);
-  useEffect(() => setJournals(initialJournals), [initialJournals]);
+    setJournals(initialJournals);
+    loadedRangesRef.current = [initialRange];
+    inFlightKeysRef.current.clear();
+    if (initialMountRef.current) {
+      initialMountRef.current = false;
+      return;
+    }
+    // Bump refresh generation so router.refresh() refetches the currently viewed month outside initialRange
+    refreshGenRef.current += 1;
+    setRefreshGen(refreshGenRef.current);
+  }, [initialTasks, initialJournals, initialRange]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
 
   const monthCells = useMemo(() => getMonthGridDates(cursorDate), [cursorDate]);
@@ -186,18 +200,23 @@ export function CalendarWorkspace({
   }, [view, monthCells, weekDays]);
 
   const ensureRangeLoaded = useCallback(
-    async (from: string, to: string) => {
-      const current = loadedRangeRef.current;
-      if (from >= current.from && to <= current.to) return;
+    async (from: string, to: string, generation: number) => {
+      const target: IsoDateRange = { from, to };
+      if (isDateRangeCovered(loadedRangesRef.current, target)) return;
 
-      const seq = (fetchSeqRef.current += 1);
+      const key = `${generation}:${from}:${to}`;
+      if (inFlightKeysRef.current.has(key)) return;
+      inFlightKeysRef.current.add(key);
+      inFlightCountRef.current += 1;
       setLoadingRange(true);
+
       try {
         const [fetchedTasks, fetchedJournals] = await Promise.all([
           apiFetch<CalendarTask[]>(`/api/tasks?${new URLSearchParams({ dueFrom: from, dueTo: to })}`),
           apiFetch<JournalEntryItem[]>(`/api/journal?${new URLSearchParams({ from, to })}`),
         ]);
-        if (seq !== fetchSeqRef.current) return;
+        // Only ignore results from before a full router.refresh(); keep all in-session navigations
+        if (generation !== refreshGenRef.current) return;
 
         setTasks((prev) => {
           const byId = new Map(prev.map((t) => [t.id, t]));
@@ -228,24 +247,24 @@ export function CalendarWorkspace({
           return [...byDate.values()];
         });
 
-        loadedRangeRef.current = {
-          from: from < current.from ? from : current.from,
-          to: to > current.to ? to : current.to,
-        };
+        // Merge only overlapping/adjacent ranges so skipped months stay unfetched and will load when visited
+        loadedRangesRef.current = mergeDateRanges(loadedRangesRef.current, target);
       } catch {
-        if (seq === fetchSeqRef.current) {
+        if (generation === refreshGenRef.current) {
           notify("Could not load calendar items for this range.");
         }
       } finally {
-        if (seq === fetchSeqRef.current) setLoadingRange(false);
+        inFlightKeysRef.current.delete(key);
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) setLoadingRange(false);
       }
     },
     [notify],
   );
 
   useEffect(() => {
-    void ensureRangeLoaded(visibleBounds.from, visibleBounds.to);
-  }, [visibleBounds.from, visibleBounds.to, ensureRangeLoaded]);
+    void ensureRangeLoaded(visibleBounds.from, visibleBounds.to, refreshGen);
+  }, [visibleBounds.from, visibleBounds.to, refreshGen, ensureRangeLoaded]);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 

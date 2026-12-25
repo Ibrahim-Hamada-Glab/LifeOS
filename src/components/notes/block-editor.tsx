@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  computeNumberedIndices,
   createBlock,
   detectMarkdownShortcut,
   isListType,
@@ -538,31 +539,8 @@ export function BlockEditor({
     insertBlockAfter(idx, type, "");
   }
 
-  // Compute sequential indices for numbered list blocks, scoped per indent level
-  const numberedIndices = useMemo(() => {
-    const map = new Map<string, number>();
-    const counters = new Map<number, number>();
-    for (let i = 0; i < blocks.length; i += 1) {
-      const block = blocks[i];
-      const prev = i > 0 ? blocks[i - 1] : null;
-      const indent = Math.max(0, block.indent ?? 0);
-      if (block.type === "numbered") {
-        if (!prev || !isListType(prev.type)) {
-          counters.clear();
-        } else {
-          for (const lvl of [...counters.keys()]) {
-            if (lvl > indent) counters.delete(lvl);
-          }
-        }
-        const n = (counters.get(indent) ?? 0) + 1;
-        counters.set(indent, n);
-        map.set(block.id, n);
-      } else if (!isListType(block.type)) {
-        counters.clear();
-      }
-    }
-    return map;
-  }, [blocks]);
+  // Compute sequential indices for numbered list blocks via shared blocks helper
+  const numberedIndices = useMemo(() => computeNumberedIndices(blocks), [blocks]);
 
   return (
     <div className="space-y-4">

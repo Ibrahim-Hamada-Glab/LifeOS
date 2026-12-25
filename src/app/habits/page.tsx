@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
-import { extractJournalPreview, type JournalEntryItem, type JournalSummaryItem } from "@/components/habits/daily-journal";
+import type { JournalEntryItem, JournalSummaryItem } from "@/components/habits/daily-journal";
 import { HabitsWorkspace } from "@/components/habits/habits-workspace";
-import { todayLocal } from "@/lib/date";
+import { extractJournalPreview } from "@/components/habits/journal-markdown";
+import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { getJournalEntry, listJournalEntries } from "@/services/journal";
 
 export const metadata: Metadata = { title: "Habits & Journal" };
 
+const RECENT_JOURNAL_DAYS = 90;
 const RECENT_JOURNAL_LIMIT = 30;
 
 type HabitsPageProps = {
@@ -23,7 +25,7 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
   const habits = listHabits();
   const logs = listHabitLogs();
 
-  // Load only the active date's full journal entry + compact previews for the recent sidebar
+  // Load the active date's full entry + a SQL-bounded 90-day window of previews for the sidebar
   let initialActiveJournal: JournalEntryItem | null = null;
   try {
     initialActiveJournal = getJournalEntry(initialDate);
@@ -31,7 +33,10 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
     if (!(error instanceof NotFoundError)) throw error;
   }
 
-  const initialRecentJournals: JournalSummaryItem[] = listJournalEntries()
+  const initialRecentJournals: JournalSummaryItem[] = listJournalEntries({
+    from: addDays(today, -RECENT_JOURNAL_DAYS),
+    to: today,
+  })
     .slice(0, RECENT_JOURNAL_LIMIT)
     .map((entry) => ({
       id: entry.id,

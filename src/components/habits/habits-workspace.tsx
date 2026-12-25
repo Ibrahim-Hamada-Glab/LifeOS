@@ -12,17 +12,13 @@ import {
   Plus,
   Repeat,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "@/components/shell/shell-context";
 import { apiFetch } from "@/lib/client-api";
 import { addDays, toLocalDate } from "@/lib/date";
-import {
-  DailyJournal,
-  extractJournalPreview,
-  type JournalEntryItem,
-  type JournalSummaryItem,
-} from "./daily-journal";
+import { DailyJournal, type JournalEntryItem, type JournalSummaryItem } from "./daily-journal";
 import { HabitModal, type HabitItem } from "./habit-modal";
+import { extractJournalPreview } from "./journal-markdown";
 import { computeAllHabitStreaks, type HabitLogLike } from "./streak";
 
 type ActiveTab = "habits" | "journal";
@@ -84,6 +80,11 @@ export function HabitsWorkspace({
   const [logs, setLogs] = useState<HabitLogLike[]>(initialLogs);
   const [recentJournals, setRecentJournals] = useState<JournalSummaryItem[]>(initialRecentJournals);
 
+  // Persistent journal entry cache across tab switches so saved edits are never replaced by stale SSR props
+  const journalCacheRef = useRef<Map<string, JournalEntryItem | null>>(
+    new Map([[initialJournalDate, initialActiveJournal]]),
+  );
+
   const [period, setPeriod] = useState<GridPeriod>("week");
   const [cursorDate, setCursorDate] = useState(today);
   const [modalOpen, setModalOpen] = useState(false);
@@ -93,6 +94,11 @@ export function HabitsWorkspace({
   useEffect(() => setLogs(initialLogs), [initialLogs]);
   useEffect(() => setRecentJournals(initialRecentJournals), [initialRecentJournals]);
   useEffect(() => setTab(initialTab), [initialTab]);
+  useEffect(() => {
+    if (!journalCacheRef.current.has(initialJournalDate)) {
+      journalCacheRef.current.set(initialJournalDate, initialActiveJournal);
+    }
+  }, [initialJournalDate, initialActiveJournal]);
 
   const completedSet = useMemo(() => {
     const set = new Set<string>();
@@ -198,6 +204,7 @@ export function HabitsWorkspace({
   }
 
   const handleEntrySaved = useCallback((saved: JournalEntryItem) => {
+    journalCacheRef.current.set(saved.date, saved);
     const summaryItem: JournalSummaryItem = {
       id: saved.id,
       date: saved.date,
@@ -273,17 +280,17 @@ export function HabitsWorkspace({
         </div>
       </header>
 
-      {tab === "journal" ? (
+      <div role="tabpanel" hidden={tab !== "journal"}>
         <DailyJournal
-          key={initialJournalDate}
           today={today}
           initialDate={initialJournalDate}
-          initialActiveEntry={initialActiveJournal}
+          journalCacheRef={journalCacheRef}
           recentEntries={recentJournals}
           onEntrySaved={handleEntrySaved}
         />
-      ) : (
-        <div className="space-y-5">
+      </div>
+
+      <div role="tabpanel" hidden={tab !== "habits"} className="space-y-5">
           {/* Stats Strip */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-line bg-surface p-4">
@@ -644,8 +651,7 @@ export function HabitsWorkspace({
               </div>
             )}
           </section>
-        </div>
-      )}
+      </div>
 
       {modalOpen && (
         <HabitModal

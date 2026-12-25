@@ -8,6 +8,11 @@ const FOCUS_HEADING = "## Today's Focus";
 const REFLECTIONS_HEADING = "## Reflections";
 const WINS_HEADING = "## Wins & Gratitude";
 
+/** Strips Markdown headings/whitespace to produce a compact plain-text preview (safe in Server & Client components). */
+export function extractJournalPreview(content: string): string {
+  return content.replace(/^#{1,3}\s+.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
 /** Parses guided Markdown journal content into its three structured sections. */
 export function parseGuidedJournal(content: string): JournalSections {
   const normalized = content.replace(/\r\n/g, "\n").trim();
@@ -45,7 +50,6 @@ export function parseGuidedJournal(content: string): JournalSections {
     }
   }
 
-  // Preserve any unstructured content inside Reflections so nothing is ever lost
   if (preamble.length > 0) {
     const preText = preamble.join("\n").trim();
     if (preText) {

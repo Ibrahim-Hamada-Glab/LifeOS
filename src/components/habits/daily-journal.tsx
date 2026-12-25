@@ -1,9 +1,9 @@
 "use client";
 
 import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkles, Sun, Trophy } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import { useShell } from "@/components/shell/shell-context";
-import { apiFetch } from "@/lib/client-api";
 import { addDays } from "@/lib/date";
 import { parseGuidedJournal, serializeGuidedJournal, type JournalSections } from "./journal-markdown";
 
@@ -23,9 +23,12 @@ export type JournalSummaryItem = {
   updatedAt: string;
 };
 
-const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
+type JournalPayload = {
+  content: string;
+  mood: string | null;
+};
 
-type SaveState = "saved" | "saving" | "unsaved" | "error";
+const MOODS = ["😊 Great", "🙂 Good", "😐 Okay", "😔 Low", "😤 Stressed"] as const;
 
 function formatDateHeading(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -44,33 +47,34 @@ function formatShortDate(iso: string): string {
   );
 }
 
-export function extractJournalPreview(content: string): string {
-  return content.replace(/^#{1,3}\s+.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 180);
-}
-
-function sendKeepaliveJournalPut(payload: { date: string; content: string; mood: string | null }) {
-  try {
-    void fetch(`/api/journal/${payload.date}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: payload.content, mood: payload.mood }),
-      keepalive: true,
-    });
-  } catch {
-    // Best-effort flush during page unload
+async function putJournalEntry(
+  date: string,
+  payload: JournalPayload,
+  options: { keepalive: boolean },
+): Promise<JournalEntryItem> {
+  const response = await fetch(`/api/journal/${date}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    keepalive: options.keepalive,
+  });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(failure?.error ?? `Request failed (${response.status})`);
   }
+  return response.json();
 }
 
 export function DailyJournal({
   today,
   initialDate,
-  initialActiveEntry,
+  journalCacheRef,
   recentEntries,
   onEntrySaved,
 }: {
   today: string;
   initialDate: string;
-  initialActiveEntry: JournalEntryItem | null;
+  journalCacheRef: MutableRefObject<Map<string, JournalEntryItem | null>>;
   recentEntries: JournalSummaryItem[];
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
@@ -81,108 +85,67 @@ export function DailyJournal({
   const winsId = useId();
 
   const [selectedDate, setSelectedDate] = useState(initialDate);
+  const initialCached = journalCacheRef.current.get(initialDate) ?? null;
   const [loadingDate, setLoadingDate] = useState(false);
-
-  // Cache full entries by date as they are loaded or saved
-  const fullCacheRef = useRef<Map<string, JournalEntryItem | null>>(
-    new Map([[initialDate, initialActiveEntry]]),
-  );
-
   const [sections, setSections] = useState<JournalSections>(() =>
-    parseGuidedJournal(initialActiveEntry?.content ?? ""),
+    parseGuidedJournal(initialCached?.content ?? ""),
   );
-  const [mood, setMood] = useState<string | null>(initialActiveEntry?.mood ?? null);
-  const [saveState, setSaveState] = useState<SaveState>("saved");
+  const [mood, setMood] = useState<string | null>(initialCached?.mood ?? null);
+  const [saveState, setSaveState] = useState<KeySaveStatus>("saved");
 
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingRef = useRef<{ date: string; content: string; mood: string | null } | null>(null);
   const activeDateRef = useRef(initialDate);
+  const prevInitialDateRef = useRef(initialDate);
   const switchSeqRef = useRef(0);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const onEntrySavedRef = useRef(onEntrySaved);
+  onEntrySavedRef.current = onEntrySaved;
 
-  const persistEntry = useCallback(
-    async (payload: { date: string; content: string; mood: string | null }): Promise<boolean> => {
-      if (activeDateRef.current === payload.date) {
-        setSaveState("saving");
-      }
-      try {
-        const saved = await apiFetch<JournalEntryItem>(`/api/journal/${payload.date}`, {
-          method: "PUT",
-          body: { content: payload.content, mood: payload.mood },
-        });
-        fullCacheRef.current.set(saved.date, saved);
-        onEntrySaved(saved);
-        if (activeDateRef.current === payload.date) {
-          setSaveState(pendingRef.current?.date === payload.date ? "unsaved" : "saved");
+  // Per-date autosave queue so switching dates during an in-flight/failed PUT never cross-contaminates dates
+  const queueRef = useRef<AutosaveQueue<JournalPayload, JournalEntryItem> | null>(null);
+  if (!queueRef.current) {
+    queueRef.current = new AutosaveQueue<JournalPayload, JournalEntryItem>({
+      delayMs: 500,
+      merge: (_earlier, later) => later,
+      send: (date, payload, opts) => putJournalEntry(date, payload, opts),
+      estimateBytes: (payload) => new TextEncoder().encode(JSON.stringify(payload)).length,
+      onSaved: (_date, saved) => {
+        journalCacheRef.current.set(saved.date, saved);
+        onEntrySavedRef.current(saved);
+      },
+      onError: (_date, cause) => {
+        notifyRef.current(cause instanceof Error ? cause.message : "Could not save journal entry.");
+      },
+      onStatusChange: (date, status) => {
+        if (activeDateRef.current === date) {
+          setSaveState(status);
         }
-        return true;
-      } catch (cause) {
-        // Restore failed payload unless newer edits for the same date already superseded it
-        if (!pendingRef.current || pendingRef.current.date !== payload.date) {
-          pendingRef.current = payload;
-        }
-        if (activeDateRef.current === payload.date) {
-          setSaveState("error");
-        }
-        notify(cause instanceof Error ? cause.message : "Could not save journal entry.");
-        return false;
-      }
-    },
-    [notify, onEntrySaved],
-  );
+      },
+    });
+  }
 
-  const flushPending = useCallback(async (): Promise<boolean> => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const pending = pendingRef.current;
-    if (!pending) return true;
-    pendingRef.current = null;
-    return persistEntry(pending);
-  }, [persistEntry]);
+  const flushCurrentDate = useCallback(async (): Promise<boolean> => {
+    if (!queueRef.current) return true;
+    return queueRef.current.flush(activeDateRef.current);
+  }, []);
 
-  const scheduleSave = useCallback(
-    (date: string, nextSections: JournalSections, nextMood: string | null) => {
-      const content = serializeGuidedJournal(nextSections);
-      pendingRef.current = { date, content, mood: nextMood };
-      setSaveState("unsaved");
-
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        const current = pendingRef.current;
-        if (!current) return;
-        pendingRef.current = null;
-        void persistEntry(current);
-      }, 500);
-    },
-    [persistEntry],
-  );
-
-  // Flush unsaved journal text with keepalive on unmount, pagehide, or tab hide
+  // Flush with normal fetch on tab hide / unmount (updating journalCacheRef + parent cleanly), keepalive only on pagehide
   useEffect(() => {
-    const flushBestEffort = () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      const pending = pendingRef.current;
-      if (pending) {
-        pendingRef.current = null;
-        sendKeepaliveJournalPut(pending);
-      }
-    };
-
     const handleVisibility = () => {
-      if (document.visibilityState === "hidden") flushBestEffort();
+      if (document.visibilityState === "hidden") {
+        void queueRef.current?.flushAll();
+      }
+    };
+    const handlePageHide = () => {
+      void queueRef.current?.flushAll({ keepalive: true });
     };
 
-    window.addEventListener("pagehide", flushBestEffort);
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
     return () => {
-      window.removeEventListener("pagehide", flushBestEffort);
       document.removeEventListener("visibilitychange", handleVisibility);
-      flushBestEffort();
+      window.removeEventListener("pagehide", handlePageHide);
+      void queueRef.current?.flushAll();
     };
   }, []);
 
@@ -191,12 +154,14 @@ export function DailyJournal({
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || nextDate === activeDateRef.current) return;
       const seq = (switchSeqRef.current += 1);
 
-      const flushed = await flushPending();
+      const flushed = await flushCurrentDate();
       if (!flushed || seq !== switchSeqRef.current) return;
 
       let loaded: JournalEntryItem | null = null;
-      if (fullCacheRef.current.has(nextDate)) {
-        loaded = fullCacheRef.current.get(nextDate) ?? null;
+      if (journalCacheRef.current.has(nextDate)) {
+        // Clear any loading badge from an earlier superseded uncached request
+        setLoadingDate(false);
+        loaded = journalCacheRef.current.get(nextDate) ?? null;
       } else {
         setLoadingDate(true);
         try {
@@ -209,7 +174,7 @@ export function DailyJournal({
           } else {
             loaded = await response.json();
           }
-          fullCacheRef.current.set(nextDate, loaded);
+          journalCacheRef.current.set(nextDate, loaded);
         } catch (cause) {
           if (seq === switchSeqRef.current) {
             notify(cause instanceof Error ? cause.message : "Could not load journal entry.");
@@ -226,7 +191,7 @@ export function DailyJournal({
       setSelectedDate(nextDate);
       setSections(parseGuidedJournal(loaded?.content ?? ""));
       setMood(loaded?.mood ?? null);
-      setSaveState("saved");
+      setSaveState(queueRef.current?.getStatus(nextDate) ?? "saved");
 
       if (typeof window !== "undefined") {
         const url = new URL(window.location.href);
@@ -235,25 +200,36 @@ export function DailyJournal({
         window.history.replaceState(null, "", url.toString());
       }
     },
-    [flushPending, notify],
+    [flushCurrentDate, journalCacheRef, notify],
   );
+
+  // Sync only when the route's ?date= param actually changes (never hijacking date on router.refresh())
+  useEffect(() => {
+    if (initialDate !== prevInitialDateRef.current) {
+      prevInitialDateRef.current = initialDate;
+      if (initialDate !== activeDateRef.current) {
+        void switchDate(initialDate);
+      }
+    }
+  }, [initialDate, switchDate]);
 
   function updateSection(key: keyof JournalSections, value: string) {
     const next = { ...sections, [key]: value };
     setSections(next);
-    scheduleSave(selectedDate, next, mood);
+    queueRef.current?.schedule(activeDateRef.current, {
+      content: serializeGuidedJournal(next),
+      mood,
+    });
   }
 
   function toggleMood(option: string) {
     const nextMood = mood === option ? null : option;
     setMood(nextMood);
-    const content = serializeGuidedJournal(sections);
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    pendingRef.current = null;
-    void persistEntry({ date: selectedDate, content, mood: nextMood });
+    queueRef.current?.schedule(activeDateRef.current, {
+      content: serializeGuidedJournal(sections),
+      mood: nextMood,
+    });
+    void queueRef.current?.flush(activeDateRef.current);
   }
 
   const visibleRecentEntries = useMemo(
@@ -305,7 +281,7 @@ export function DailyJournal({
               {saveState === "error" && (
                 <button
                   type="button"
-                  onClick={() => void flushPending()}
+                  onClick={() => void flushCurrentDate()}
                   className="ms-1 inline-flex items-center gap-0.5 font-semibold underline hover:no-underline"
                 >
                   <RotateCcw className="size-3" aria-hidden="true" />
@@ -393,7 +369,7 @@ export function DailyJournal({
             dir="auto"
             value={sections.focus}
             onChange={(event) => updateSection("focus", event.target.value)}
-            onBlur={() => void flushPending()}
+            onBlur={() => void flushCurrentDate()}
             placeholder="Write your main priorities and intentions for the day..."
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />
@@ -412,7 +388,7 @@ export function DailyJournal({
             dir="auto"
             value={sections.reflections}
             onChange={(event) => updateSection("reflections", event.target.value)}
-            onBlur={() => void flushPending()}
+            onBlur={() => void flushCurrentDate()}
             placeholder="Reflect freely on how the day went..."
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />
@@ -431,7 +407,7 @@ export function DailyJournal({
             dir="auto"
             value={sections.wins}
             onChange={(event) => updateSection("wins", event.target.value)}
-            onBlur={() => void flushPending()}
+            onBlur={() => void flushCurrentDate()}
             placeholder="Three wins or things you appreciate today..."
             className="w-full rounded-lg border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/60 focus:border-accent"
           />

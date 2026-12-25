@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { CalendarWorkspace, type CalendarJournalSummary } from "@/components/calendar/calendar-workspace";
-import { extractJournalPreview } from "@/components/habits/daily-journal";
+import { extractJournalPreview } from "@/components/habits/journal-markdown";
 import { addDays, toLocalDate, todayLocal } from "@/lib/date";
 import { listJournalEntries } from "@/services/journal";
 import { listProjects } from "@/services/projects";
