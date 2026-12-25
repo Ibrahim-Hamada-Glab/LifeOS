@@ -15,3 +15,10 @@ export const IMAGE_TYPES_MESSAGE = "Only PNG, JPEG, GIF and WebP images are supp
 /** How many rows a list API returns when no limit is given, and the most a request can ask for. */
 export const DEFAULT_LIST_LIMIT = 200;
 export const MAX_LIST_LIMIT = 500;
+
+/** Guests share the owner's database, so these keep them from filling it. */
+export const MAX_ACTIVE_GUESTS = 50;
+export const MAX_GUESTS_PER_ADDRESS = 3;
+export const MAX_GUEST_ROWS = 100;
+export const MAX_GUEST_HABIT_LOGS = 1000;
+export const MAX_GUEST_BODY_CHARS = 20_000;

@@ -1,10 +1,10 @@
-import { count, eq } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { and, count, eq } from "drizzle-orm";
 import { tasks, type TASK_STATUSES } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listJournalEntries } from "@/services/journal";
 import { getProject, listProjects } from "@/services/projects";
+import { getScope } from "@/services/scope";
 import { listTasks } from "@/services/tasks";
 
 type StatusCounts = Partial<Record<(typeof TASK_STATUSES)[number], number>>;
@@ -16,11 +16,11 @@ function toProgress({ todo = 0, in_progress: inProgress = 0, done = 0 }: StatusC
 
 /** Counts tasks per project and status in SQL, for one project or for all. */
 async function countTasks(projectId?: string) {
-  const db = await getDb();
+  const { db, own } = await getScope();
   const rows = await db
     .select({ projectId: tasks.projectId, status: tasks.status, count: count() })
     .from(tasks)
-    .where(projectId ? eq(tasks.projectId, projectId) : undefined)
+    .where(and(own(tasks), projectId ? eq(tasks.projectId, projectId) : undefined))
     .groupBy(tasks.projectId, tasks.status)
     .all();
   const byProject = new Map<string | null, StatusCounts>();

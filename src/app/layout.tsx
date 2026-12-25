@@ -4,9 +4,12 @@ import type { ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/next";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
+import { OWNER_TENANT } from "@/db/schema";
 import { isAuthEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
-import { getSettings } from "@/services/settings";
+import { findTenantId, runAsTenant } from "@/lib/tenant";
+import { GuestEndedError } from "@/services/errors";
+import { DEFAULT_SETTINGS, getSettings } from "@/services/settings";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -26,7 +29,12 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const settings = await getSettings();
+  // The login page has no tenant yet and keeps the owner's theme.
+  const tenantId = (await findTenantId()) ?? OWNER_TENANT;
+  const settings = await runAsTenant(tenantId, getSettings).catch((error) => {
+    if (error instanceof GuestEndedError) return DEFAULT_SETTINGS;
+    throw error;
+  });
   return (
     <html
       lang="en"
@@ -35,7 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       className={`${inter.variable} ${plexArabic.variable}`}
     >
       <body>
-        <ShellProvider initialSettings={settings}>
+        <ShellProvider initialSettings={settings} isGuest={tenantId !== OWNER_TENANT}>
           <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
         </ShellProvider>
         <Analytics />

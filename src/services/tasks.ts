@@ -1,8 +1,8 @@
 import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/db/client";
-import { TASK_PRIORITIES, TASK_STATUSES, tasks } from "@/db/schema";
+import { TASK_PRIORITIES, TASK_STATUSES, projects, tasks } from "@/db/schema";
 import { found } from "./errors";
+import { assertLinked, getScope, insertOwn } from "./scope";
 import { dateSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
 export const createTaskSchema = z.strictObject({
@@ -28,12 +28,13 @@ export const taskFilterSchema = pagingSchema.extend({
 
 export async function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
-  const db = await getDb();
+  const { db, own } = await getScope();
   return db
     .select()
     .from(tasks)
     .where(
       and(
+        own(tasks),
         filter.status ? eq(tasks.status, filter.status) : undefined,
         filter.open ? ne(tasks.status, "done") : undefined,
         filter.projectId ? eq(tasks.projectId, filter.projectId) : undefined,
@@ -48,33 +49,38 @@ export async function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>
 }
 
 export async function getTask(id: string) {
-  const db = await getDb();
-  return found(await db.select().from(tasks).where(eq(tasks.id, id)).get(), "Task");
+  const { db, own } = await getScope();
+  return found(await db.select().from(tasks).where(and(own(tasks), eq(tasks.id, id))).get(), "Task");
 }
 
 /** Creates a task at the end of the list unless an order is given. */
 export async function createTask(input: z.infer<typeof createTaskSchema>) {
-  const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks)`;
-  const db = await getDb();
-  return db
-    .insert(tasks)
-    .values({ ...input, order: input.order ?? nextOrder })
-    .returning()
-    .get();
+  const scope = await getScope();
+  await assertLinked(scope, projects, input.projectId);
+  const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
+  return insertOwn(scope, tasks, (tenantId) =>
+    scope.db
+      .insert(tasks)
+      .values({ ...input, tenantId, order: input.order ?? nextOrder })
+      .returning()
+      .get(),
+  );
 }
 
 export async function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>) {
-  const db = await getDb();
+  const scope = await getScope();
+  await assertLinked(scope, projects, patch.projectId);
+  const { db, own } = scope;
   const row = await db
     .update(tasks)
     .set({ ...patch, updatedAt: new Date().toISOString() })
-    .where(eq(tasks.id, id))
+    .where(and(own(tasks), eq(tasks.id, id)))
     .returning()
     .get();
   return found(row, "Task");
 }
 
 export async function deleteTask(id: string) {
-  const db = await getDb();
-  found(await db.delete(tasks).where(eq(tasks.id, id)).returning({ id: tasks.id }).get(), "Task");
+  const { db, own } = await getScope();
+  found(await db.delete(tasks).where(and(own(tasks), eq(tasks.id, id))).returning({ id: tasks.id }).get(), "Task");
 }

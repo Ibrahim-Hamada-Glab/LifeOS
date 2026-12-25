@@ -40,6 +40,9 @@ More variables are optional:
 
 - `LIFEOS_TIMEZONE`, such as `Europe/London`. Vercel runs in UTC, so without it "today" can be the wrong date around midnight.
 - `AUTH_SECRET`, an extra secret for signing the session cookie.
+- `GUEST_MODE=1`, to add **Continue as guest** to the login page. Each guest gets separate sample data in your database. AI chat, image uploads, backups and MCP stay yours alone. A guest's access ends about 5 minutes after the last guest tab closes, or after 24 hours if the browser never reports it. The data is deleted when the next guest starts or by the daily job.
+  LifeOS allows 50 guests at once. On Vercel it also allows only 3 per address; elsewhere the address cannot be trusted, so limit requests in your own proxy.
+- `CRON_SECRET`, a random key that lets Vercel's daily job delete ended guests.
 - `LIFEOS_MIGRATE_ON_START=1`, to also run migrations and starter data on the first request of a serverless instance. Normally the build does this, so leave it unset.
 
 Changing `APP_PASSWORD` or `AUTH_SECRET` logs out every device. Without `APP_PASSWORD`, a deployed LifeOS refuses all requests.

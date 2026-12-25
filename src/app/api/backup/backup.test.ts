@@ -102,7 +102,7 @@ it("runs newer migrations on an older backup", async () => {
     ({ status: _status, heartbeatAt: _heartbeatAt, error: _error, ...message }) => message,
   );
   const upgraded = await upgradeBackup(backup, migrations);
-  expect(upgraded.journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+  expect(upgraded.journalEntries).toEqual([{ ...entry, tenantId: "owner", mood: "calm" }]);
   expect(upgraded.chatMessages).toMatchObject([{ status: "complete", heartbeatAt: null, error: null }]);
 });
 

@@ -10,6 +10,7 @@ import {
 } from "@/lib/router-cache";
 import { ChatPanel } from "./chat-panel";
 import { CommandPalette } from "./command-palette";
+import { GuestSession } from "./guest-session";
 import { QuickAddDialog } from "./quick-add-dialog";
 import { RouteLoadingRegion } from "./route-loading";
 import { useShell } from "./shell-context";
@@ -70,7 +71,7 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
 }
 
 export function AppShell({ canLogOut, children }: { canLogOut: boolean; children: ReactNode }) {
-  const { settings, chatOpen, notice } = useShell();
+  const { isGuest, settings, chatOpen, notice } = useShell();
   if (usePathname() === "/login") return children;
   return (
     <div className="flex h-dvh">
@@ -84,6 +85,7 @@ export function AppShell({ canLogOut, children }: { canLogOut: boolean; children
         <SidebarContent canLogOut={canLogOut} collapsed={settings.sidebarCollapsed} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
+        {isGuest && <GuestSession />}
         <TopBar />
         <main className="flex-1 overflow-y-auto p-4 sm:p-8">{children}</main>
       </div>

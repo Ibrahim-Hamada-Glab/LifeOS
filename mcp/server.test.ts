@@ -106,7 +106,7 @@ describe("tools", () => {
     expect(await callRaw("get_note", { id: "nope" })).toEqual({ isError: true, text: "Page not found" });
     expect(await callRaw("create_task", { title: "X", projectId: "nope" })).toEqual({
       isError: true,
-      text: "Linked item not found",
+      text: "A linked item does not exist",
     });
     const empty = await callRaw("update_task", { id: "nope" });
     expect(empty.isError).toBe(true);

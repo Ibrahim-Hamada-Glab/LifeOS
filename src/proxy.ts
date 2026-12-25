@@ -1,11 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, isAuthEnabled, isValidSession } from "@/lib/auth";
+import { GUEST_COOKIE, SESSION_COOKIE, isAuthEnabled, isValidSession, readGuestSession } from "@/lib/auth";
 import { isLocalHost } from "@/lib/host";
 
 const LOGIN_PATH = "/login";
 /** Checks its own API key, because AI agents cannot log in. */
 const MCP_PATH = "/api/mcp";
-const PUBLIC_PATHS = new Set([MCP_PATH, "/api/auth/login", "/favicon.svg"]);
+const PUBLIC_PATHS = new Set([MCP_PATH, "/api/auth/login", "/api/auth/guest", "/api/cron/guests", "/favicon.svg"]);
+/** Refused for guests. The routes check this again themselves. */
+const OWNER_PREFIXES = ["/api/chat", "/api/backup", "/api/uploads", "/uploads"];
 /** Scripts, styles and fonts, which hold no data. The dev server also needs its own /_next/ paths. */
 const ASSET_PREFIX = process.env.NODE_ENV === "development" ? "/_next/" : "/_next/static/";
 
@@ -33,6 +35,10 @@ export function proxy(request: NextRequest) {
   const loggedIn = isValidSession(request.cookies.get(SESSION_COOKIE)?.value);
   if (pathname === LOGIN_PATH) return loggedIn ? redirectTo("/") : NextResponse.next();
   if (loggedIn) return NextResponse.next();
+  if (readGuestSession(request.cookies.get(GUEST_COOKIE)?.value)) {
+    if (!OWNER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return NextResponse.next();
+    return NextResponse.json({ error: "This is not available for guest users" }, { status: 403 });
+  }
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Log in to continue" }, { status: 401 });
   return redirectTo(pathname === "/" ? LOGIN_PATH : `${LOGIN_PATH}?${new URLSearchParams({ next: pathname + search })}`);
 }

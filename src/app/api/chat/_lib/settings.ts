@@ -1,7 +1,7 @@
-import { inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/db/client";
-import { settings } from "@/db/schema";
+import { getOwnerDb } from "@/services/scope";
+import { OWNER_TENANT, settings } from "@/db/schema";
 import {
   AI_PROVIDERS,
   AI_PROVIDER_DEFAULTS,
@@ -104,11 +104,11 @@ function parseJsonSafe(raw: string): unknown {
 }
 
 async function readRawRows(): Promise<Record<string, unknown>> {
-  const db = await getDb();
+  const db = await getOwnerDb();
   const rows = await db
     .select()
     .from(settings)
-    .where(inArray(settings.key, [...SETTING_KEYS]))
+    .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, [...SETTING_KEYS])))
     .all();
   return Object.fromEntries(rows.map((row) => [row.key, parseJsonSafe(row.value)]));
 }
@@ -269,11 +269,11 @@ export async function updateAiSettings(patch: z.infer<typeof updateAiSettingsSch
     { key: "aiProviderConfigs", value: JSON.stringify(configs) },
   ];
 
-  const db = await getDb();
+  const db = await getOwnerDb();
   await db
     .insert(settings)
-    .values(rows)
-    .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } })
+    .values(rows.map((row) => ({ ...row, tenantId: OWNER_TENANT })))
+    .onConflictDoUpdate({ target: [settings.tenantId, settings.key], set: { value: sql`excluded.value` } })
     .run();
 
   return getPublicAiSettings();

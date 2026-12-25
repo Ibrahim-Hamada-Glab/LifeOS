@@ -1,10 +1,10 @@
 import { asc, count, desc, eq } from "drizzle-orm";
-import { getDb } from "@/db/client";
 import { pages, tasks } from "@/db/schema";
 import { todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { getPage } from "@/services/pages";
 import { getProject } from "@/services/projects";
+import { getOwnerDb } from "@/services/scope";
 import type { ChatContext } from "./types";
 
 const MAX_NOTE_CONTEXT_CHARS = 12_000;
@@ -69,7 +69,7 @@ export async function buildSystemPrompt(context?: ChatContext | null): Promise<s
   if (context?.projectId) {
     try {
       const project = await getProject(context.projectId);
-      const db = await getDb();
+      const db = await getOwnerDb();
 
       const totalTasks =
         (await db.select({ value: count() }).from(tasks).where(eq(tasks.projectId, project.id)).get())?.value ?? 0;

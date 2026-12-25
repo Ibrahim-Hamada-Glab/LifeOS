@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { IMAGE_TYPES, IMAGE_TYPES_MESSAGE, MAX_IMAGE_BYTES, MAX_IMAGE_MESSAGE, type ImageType } from "@/lib/limits";
+import { requireOwner } from "@/lib/tenant";
 import { InvalidInputError, NotFoundError } from "./errors";
 
 const EXTENSIONS: Record<ImageType, string> = {
@@ -29,6 +30,7 @@ function detectImageType(bytes: Buffer): ImageType | undefined {
 
 /** Stores an image in private Vercel Blob storage when its token is set, otherwise on this computer. */
 export async function saveImage(file: Blob): Promise<{ url: string }> {
+  await requireOwner();
   if (file.size > MAX_IMAGE_BYTES) throw new InvalidInputError(MAX_IMAGE_MESSAGE);
   const bytes = Buffer.from(await file.arrayBuffer());
   const type = detectImageType(bytes);
@@ -51,6 +53,7 @@ export async function saveImage(file: Blob): Promise<{ url: string }> {
 
 /** Looks on this computer first, so images saved before Blob storage was set up keep working. */
 export async function readImage(name: string): Promise<{ body: BodyInit; type: ImageType }> {
+  await requireOwner();
   const extension = NAME_PATTERN.exec(name)?.[1];
   const type = IMAGE_TYPES.find((candidate) => EXTENSIONS[candidate] === extension);
   if (!type) throw new NotFoundError("Image");

@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
 export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
@@ -23,20 +23,51 @@ const timestamp = () =>
 /** Tag names, stored as a JSON array in the tagsJson column. */
 const tagNames = () => text("tagsJson", { mode: "json" }).$type<string[]>().notNull().default([]);
 
-export const projects = sqliteTable("projects", {
-  id: id(),
-  title: text().notNull(),
-  description: text().notNull().default(""),
-  color: text().notNull().default(DEFAULT_COLOR),
-  status: text({ enum: PROJECT_STATUSES }).notNull().default("active"),
-  targetDate: text(),
-  createdAt: timestamp(),
-});
+/** The tenant of the person who runs this LifeOS. Every other tenant is a guest. */
+export const OWNER_TENANT = "owner";
+
+/** Whose data a row is. Guests are temporary: src/services/guests.ts deletes them with all their rows. */
+export const tenants = sqliteTable(
+  "tenants",
+  {
+    id: id(),
+    /** Limits how many guests one address can create. The address itself is not stored. */
+    ipHash: text(),
+    createdAt: timestamp(),
+    lastSeenAt: timestamp(),
+    /** Set when a guest's tab closes, and cleared when it turns out to be a refresh. */
+    closedAt: text(),
+  },
+  (t) => [index("tenants_ipHash_idx").on(t.ipHash)],
+);
+
+/** The database default only serves rows from before guests existed. Services always set the tenant. */
+const tenantId = () =>
+  text()
+    .notNull()
+    .default(OWNER_TENANT)
+    .references(() => tenants.id, { onDelete: "cascade" });
+
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    color: text().notNull().default(DEFAULT_COLOR),
+    status: text({ enum: PROJECT_STATUSES }).notNull().default("active"),
+    targetDate: text(),
+    createdAt: timestamp(),
+  },
+  (t) => [index("projects_tenantId_createdAt_idx").on(t.tenantId, t.createdAt)],
+);
 
 export const pages = sqliteTable(
   "pages",
   {
     id: id(),
+    tenantId: tenantId(),
     parentId: text().references((): AnySQLiteColumn => pages.id, { onDelete: "set null" }),
     title: text().notNull(),
     icon: text(),
@@ -50,7 +81,7 @@ export const pages = sqliteTable(
   (t) => [
     index("pages_parentId_idx").on(t.parentId),
     index("pages_projectId_idx").on(t.projectId),
-    index("pages_isFavorite_updatedAt_idx").on(t.isFavorite, t.updatedAt),
+    index("pages_tenantId_isFavorite_updatedAt_idx").on(t.tenantId, t.isFavorite, t.updatedAt),
   ],
 );
 
@@ -58,6 +89,7 @@ export const tasks = sqliteTable(
   "tasks",
   {
     id: id(),
+    tenantId: tenantId(),
     title: text().notNull(),
     description: text().notNull().default(""),
     status: text({ enum: TASK_STATUSES }).notNull().default("todo"),
@@ -71,45 +103,61 @@ export const tasks = sqliteTable(
   },
   (t) => [
     index("tasks_projectId_idx").on(t.projectId),
-    index("tasks_dueDate_idx").on(t.dueDate),
-    index("tasks_order_createdAt_idx").on(t.order, t.createdAt),
+    index("tasks_tenantId_dueDate_idx").on(t.tenantId, t.dueDate),
+    index("tasks_tenantId_order_createdAt_idx").on(t.tenantId, t.order, t.createdAt),
   ],
 );
 
-export const habits = sqliteTable("habits", {
-  id: id(),
-  title: text().notNull(),
-  icon: text(),
-  color: text().notNull().default(DEFAULT_COLOR),
-  createdAt: timestamp(),
-});
+export const habits = sqliteTable(
+  "habits",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    title: text().notNull(),
+    icon: text(),
+    color: text().notNull().default(DEFAULT_COLOR),
+    createdAt: timestamp(),
+  },
+  (t) => [index("habits_tenantId_createdAt_idx").on(t.tenantId, t.createdAt)],
+);
 
 export const habitLogs = sqliteTable(
   "habitLogs",
   {
     id: id(),
+    tenantId: tenantId(),
     habitId: text()
       .notNull()
       .references(() => habits.id, { onDelete: "cascade" }),
     date: text().notNull(),
     completed: integer({ mode: "boolean" }).notNull().default(true),
   },
-  (t) => [unique("habitLogs_habitId_date_unq").on(t.habitId, t.date), index("habitLogs_date_idx").on(t.date)],
+  (t) => [unique("habitLogs_habitId_date_unq").on(t.habitId, t.date), index("habitLogs_tenantId_date_idx").on(t.tenantId, t.date)],
 );
 
-export const journalEntries = sqliteTable("journalEntries", {
-  id: id(),
-  date: text().notNull().unique(),
-  content: text().notNull().default(""),
-  mood: text(),
-  updatedAt: timestamp(),
-});
+export const journalEntries = sqliteTable(
+  "journalEntries",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    date: text().notNull(),
+    content: text().notNull().default(""),
+    mood: text(),
+    updatedAt: timestamp(),
+  },
+  (t) => [unique("journalEntries_tenantId_date_unq").on(t.tenantId, t.date)],
+);
 
-export const tags = sqliteTable("tags", {
-  id: id(),
-  name: text().notNull().unique(),
-  color: text().notNull().default(DEFAULT_COLOR),
-});
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    name: text().notNull(),
+    color: text().notNull().default(DEFAULT_COLOR),
+  },
+  (t) => [unique("tags_tenantId_name_unq").on(t.tenantId, t.name)],
+);
 
 export const chatSessions = sqliteTable("chatSessions", {
   id: id(),
@@ -138,7 +186,12 @@ export const chatMessages = sqliteTable(
   (t) => [index("chatMessages_sessionId_idx").on(t.sessionId, t.createdAt)],
 );
 
-export const settings = sqliteTable("settings", {
-  key: text().primaryKey(),
-  value: text().notNull(),
-});
+export const settings = sqliteTable(
+  "settings",
+  {
+    tenantId: tenantId(),
+    key: text().notNull(),
+    value: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
+);

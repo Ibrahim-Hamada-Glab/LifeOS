@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { addDays, todayLocal } from "@/lib/date";
 import type { Db } from "./client";
 import { brokenConstraint } from "./errors";
-import { habits, pages, projects, settings, tasks } from "./schema";
+import { OWNER_TENANT, habits, pages, projects, settings, tasks } from "./schema";
 
 const SEEDED_KEY = "seededAt";
 
@@ -15,9 +15,9 @@ LifeOS keeps your notes, tasks, habits, journal and projects in one place.
 - Press **?** to see every shortcut
 `;
 
-/** Adds starter data once. The marker keeps deleted starter items from coming back. */
+/** Adds the owner's starter data once. The marker keeps deleted starter items from coming back. */
 export async function seedOnce(db: Db) {
-  if (await db.select().from(settings).where(eq(settings.key, SEEDED_KEY)).get()) return;
+  if (await db.select().from(settings).where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, SEEDED_KEY))).get()) return;
 
   const today = todayLocal();
   const projectId = crypto.randomUUID();
