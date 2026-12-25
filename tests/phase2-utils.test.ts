@@ -13,11 +13,64 @@ import {
   blocksToMarkdown,
   computeNumberedIndices,
   createBlock,
+  createImageBlock,
   detectMarkdownShortcut,
+  insertImages,
   markdownToBlocks,
 } from "@/components/notes/blocks";
 import { applyMetadataSummaryPatch, MetadataUpdater, overlayUnsavedNote } from "@/components/notes/note-overlay";
 import { ORDER_STEP, reorderKanbanColumn } from "@/components/tasks/kanban-order";
+
+describe("Note images", () => {
+  const image = () => createImageBlock("/uploads/a.png", "shot");
+  const summary = (blocks: { type: string; text: string }[]) => blocks.map((b) => `${b.type}:${b.text}`);
+
+  it("round-trips an image, its width and the text around it", () => {
+    const md = "before\n\n![shot|320](/uploads/a.png)\n\n![](/uploads/b.webp)\n\nafter";
+    const blocks = markdownToBlocks(md);
+    expect(blocks[1]).toMatchObject({ type: "image", text: "shot", src: "/uploads/a.png", width: 320 });
+    expect(blocksToMarkdown(blocks)).toBe(md);
+    expect(summary(markdownToBlocks("before\n![shot](/uploads/a.png)"))).toEqual(["paragraph:before", "image:shot"]);
+  });
+
+  it("does not load images from other websites", () => {
+    for (const src of ["https://evil.example/a.png", "//evil.example/a.png", "/uploads/../api/backup"]) {
+      expect(markdownToBlocks(`![x](${src})`)[0].type).toBe("paragraph");
+    }
+  });
+
+  it("keeps descriptions that contain Markdown characters valid", () => {
+    const md = blocksToMarkdown([createImageBlock("/uploads/a.png", "my [shot]|400\nx")]);
+    expect(markdownToBlocks(md)[0]).toMatchObject({ type: "image", text: "my shot 400 x" });
+    expect(markdownToBlocks(md)[0].width).toBeUndefined();
+  });
+
+  it("splits the text at the caret and replaces the selection", () => {
+    const block = createBlock("bullet", "one two three", { indent: 1 });
+    const result = insertImages([block], { blockId: block.id, text: block.text, start: 4, end: 8 }, [image()]);
+    expect(summary(result.blocks)).toEqual(["bullet:one ", "image:shot", "bullet:three"]);
+    expect(result.blocks[2]).toMatchObject({ indent: 1, id: result.focusId });
+  });
+
+  it("replaces an empty paragraph and leaves a line to write on", () => {
+    const block = createBlock();
+    const result = insertImages([block], { blockId: block.id, text: "", start: 0, end: 0 }, [image()]);
+    expect(summary(result.blocks)).toEqual(["image:shot", "paragraph:"]);
+  });
+
+  it("does not split text that changed during the upload, or code", () => {
+    const next = createBlock("paragraph", "next");
+    for (const block of [createBlock("paragraph", "edited"), createBlock("code", "text")]) {
+      const result = insertImages([block, next], { blockId: block.id, text: "text", start: 1, end: 1 }, [image()]);
+      expect(summary(result.blocks)).toEqual([`${block.type}:${block.text}`, "image:shot", "paragraph:next"]);
+    }
+  });
+
+  it("adds images at the end when their block was deleted", () => {
+    const result = insertImages([createBlock("paragraph", "a")], { blockId: "gone", text: "", start: 0, end: 0 }, [image()]);
+    expect(summary(result.blocks)).toEqual(["paragraph:a", "image:shot", "paragraph:"]);
+  });
+});
 
 describe("Notes Markdown block round-trip", () => {
   it("preserves nested list indentation and shared numbered indexing", () => {

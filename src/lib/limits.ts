@@ -5,6 +5,13 @@ export const MAX_ICON = 32;
 export const MAX_MOOD = 32;
 export const MAX_SEARCH = 200;
 
+/** Below the 4.5 MB that Vercel accepts in one request. */
+export const MAX_IMAGE_BYTES = 4_000_000;
+export const MAX_IMAGE_MESSAGE = "Images can be up to 4 MB";
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+export const IMAGE_TYPES_MESSAGE = "Only PNG, JPEG, GIF and WebP images are supported";
+
 /** How many rows a list API returns when no limit is given, and the most a request can ask for. */
 export const DEFAULT_LIST_LIMIT = 200;
 export const MAX_LIST_LIMIT = 500;

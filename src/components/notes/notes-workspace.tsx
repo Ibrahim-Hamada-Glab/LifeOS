@@ -891,6 +891,7 @@ export function NotesWorkspace({
 
             {/* Rich Block Editor */}
             <BlockEditor
+              noteId={selectedId}
               blocks={blocks}
               onChange={handleBlocksChange}
               onBlur={() => void flushCurrentNote()}

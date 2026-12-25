@@ -10,8 +10,10 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   List,
   ListOrdered,
+  LoaderCircle,
   Minus,
   Pencil,
   Plus,
@@ -20,16 +22,32 @@ import {
   Type,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { IMAGE_TYPES } from "@/lib/limits";
 import {
   computeNumberedIndices,
   createBlock,
   detectMarkdownShortcut,
+  insertImages,
   isListType,
   SLASH_COMMANDS,
   type BlockType,
   type EditorBlock,
+  type InsertPoint,
 } from "./blocks";
+import { ImageBlock, NoteImage } from "./image-block";
+import { uploadImages } from "./image-upload";
 
 const MAX_LIST_INDENT = 4;
 
@@ -44,7 +62,17 @@ const BLOCK_ICONS: Record<BlockType, LucideIcon> = {
   quote: Quote,
   code: Code,
   divider: Minus,
+  image: ImageIcon,
 };
+
+/** Focuses a block. Only text blocks have a caret. */
+function focusElement(el: HTMLElement, caret: "start" | "end" = "end") {
+  el.focus();
+  if (el instanceof HTMLTextAreaElement) {
+    const pos = caret === "start" ? 0 : el.value.length;
+    el.setSelectionRange(pos, pos);
+  }
+}
 
 function isImeEnter(event: KeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
@@ -170,10 +198,12 @@ type SlashState = {
 };
 
 export function BlockEditor({
+  noteId,
   blocks,
   onChange,
   onBlur,
 }: {
+  noteId: string;
   blocks: EditorBlock[];
   onChange: (next: EditorBlock[]) => void;
   onBlur?: () => void;
@@ -181,17 +211,25 @@ export function BlockEditor({
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<string | null>(blocks[0]?.id ?? null);
-  const blockRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
   const pendingFocusRef = useRef<{ id: string; caret?: "start" | "end" } | null>(null);
+
+  const [uploads, setUploads] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pickPointRef = useRef<InsertPoint | null>(null);
+  // An upload finishes in a later render, so it reads the newest values from here.
+  const latestRef = useRef({ noteId, blocks, onChange });
+  useLayoutEffect(() => {
+    latestRef.current = { noteId, blocks, onChange };
+  });
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending) return;
     const target = blockRefs.current.get(pending.id);
     if (target) {
-      target.focus();
-      const pos = pending.caret === "start" ? 0 : target.value.length;
-      target.setSelectionRange(pos, pos);
+      focusElement(target, pending.caret);
       pendingFocusRef.current = null;
     }
   }, [blocks]);
@@ -212,11 +250,80 @@ export function BlockEditor({
     pendingFocusRef.current = { id, caret };
     const existing = blockRefs.current.get(id);
     if (existing) {
-      existing.focus();
-      const pos = caret === "start" ? 0 : existing.value.length;
-      existing.setSelectionRange(pos, pos);
+      focusElement(existing, caret);
       pendingFocusRef.current = null;
     }
+  }
+
+  /** Focuses the nearest block above or below that can hold focus. */
+  function focusNeighbor(index: number, delta: -1 | 1): boolean {
+    for (let i = index + delta; i >= 0 && i < blocks.length; i += delta) {
+      if (blocks[i].type !== "divider") {
+        focusBlock(blocks[i].id, delta === -1 ? "end" : "start");
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The current selection in a block, or its end when it has none. */
+  function insertPointIn(block: EditorBlock): InsertPoint {
+    const el = blockRefs.current.get(block.id);
+    const [start, end] =
+      el instanceof HTMLTextAreaElement
+        ? [el.selectionStart, el.selectionEnd]
+        : [block.text.length, block.text.length];
+    return { blockId: block.id, text: block.text, start, end };
+  }
+
+  async function addImages(files: File[], point: InsertPoint) {
+    setUploadError(null);
+    setUploads((count) => count + 1);
+    const { images, error } = await uploadImages(files);
+    setUploads((count) => count - 1);
+    setUploadError(error);
+    if (images.length === 0) return;
+
+    const latest = latestRef.current;
+    if (latest.noteId !== noteId) {
+      setUploadError("The image was not added, because you left the note during the upload. Add it again.");
+      return;
+    }
+    // Keep the caret where it is if the user moved on to another block meanwhile
+    const focused = document.activeElement;
+    const mayFocus = focused === document.body || focused === blockRefs.current.get(point.blockId);
+    const result = insertImages(latest.blocks, point, images);
+    if (mayFocus) pendingFocusRef.current = { id: result.focusId, caret: "start" };
+    // Another upload can finish before the next render
+    latestRef.current = { ...latest, blocks: result.blocks };
+    latest.onChange(result.blocks);
+  }
+
+  function pickImages(point: InsertPoint) {
+    pickPointRef.current = point;
+    fileInputRef.current?.click();
+  }
+
+  /** The block an event happened in, or the last one. */
+  function blockAt(target: EventTarget): EditorBlock {
+    const id = target instanceof Element ? target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId : undefined;
+    return blocks.find((block) => block.id === id) ?? blocks[blocks.length - 1];
+  }
+
+  function handlePaste(event: ClipboardEvent) {
+    const files = [...event.clipboardData.files];
+    // Office apps add a picture of the text they copy. Paste the text then.
+    if (files.length === 0 || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    void addImages(files, insertPointIn(blockAt(event.target)));
+  }
+
+  function handleDrop(event: DragEvent) {
+    const files = [...event.dataTransfer.files];
+    if (files.length === 0) return;
+    event.preventDefault();
+    const block = blockAt(event.target);
+    void addImages(files, { blockId: block.id, text: block.text, start: block.text.length, end: block.text.length });
   }
 
   function updateBlock(id: string, patch: Partial<EditorBlock>) {
@@ -260,6 +367,24 @@ export function BlockEditor({
   function applySlashCommand(blockIndex: number, commandType: BlockType) {
     const block = blocks[blockIndex];
     if (!block) return;
+
+    // An image has no text to turn into another block, so the new block goes below it
+    if (block.type === "image" && commandType !== "image") {
+      setSlash(null);
+      insertBlockAfter(blockIndex, commandType);
+      return;
+    }
+
+    if (commandType === "image") {
+      setSlash(null);
+      if (slash?.triggeredByButton) {
+        pickImages(insertPointIn(block));
+        return;
+      }
+      updateBlock(block.id, { text: "" });
+      pickImages({ blockId: block.id, text: "", start: 0, end: 0 });
+      return;
+    }
 
     if (commandType === "divider") {
       // Preserve existing text when triggered from the "+" gutter button on a non-empty block
@@ -487,27 +612,28 @@ export function BlockEditor({
 
     // ArrowUp / ArrowDown across blocks
     const el = event.currentTarget;
-    if (event.key === "ArrowUp" && el.selectionStart === 0 && el.selectionEnd === 0 && index > 0) {
-      for (let i = index - 1; i >= 0; i -= 1) {
-        if (blocks[i].type !== "divider") {
-          event.preventDefault();
-          focusBlock(blocks[i].id, "end");
-          break;
-        }
-      }
+    if (event.key === "ArrowUp" && el.selectionStart === 0 && el.selectionEnd === 0) {
+      if (focusNeighbor(index, -1)) event.preventDefault();
     } else if (
       event.key === "ArrowDown" &&
       el.selectionStart === block.text.length &&
-      el.selectionEnd === block.text.length &&
-      index < blocks.length - 1
+      el.selectionEnd === block.text.length
     ) {
-      for (let i = index + 1; i < blocks.length; i += 1) {
-        if (blocks[i].type !== "divider") {
-          event.preventDefault();
-          focusBlock(blocks[i].id, "start");
-          break;
-        }
-      }
+      if (focusNeighbor(index, 1)) event.preventDefault();
+    }
+  }
+
+  function handleImageKeyDown(index: number, event: KeyboardEvent<HTMLElement>) {
+    // Keys pressed on the resize handle bubble up to here
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      removeBlockAt(index);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      insertBlockAfter(index);
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (focusNeighbor(index, event.key === "ArrowUp" ? -1 : 1)) event.preventDefault();
     }
   }
 
@@ -515,6 +641,11 @@ export function BlockEditor({
     const activeIdx = activeBlockId ? blocks.findIndex((b) => b.id === activeBlockId) : blocks.length - 1;
     const idx = activeIdx >= 0 ? activeIdx : blocks.length - 1;
     const current = blocks[idx];
+
+    if (type === "image") {
+      if (current) pickImages(insertPointIn(current));
+      return;
+    }
 
     if (current && current.type === "paragraph" && current.text.trim() === "" && type !== "divider") {
       updateBlock(current.id, {
@@ -596,6 +727,36 @@ export function BlockEditor({
             <span>Preview</span>
           </button>
         </div>
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={IMAGE_TYPES.join(",")}
+        multiple
+        hidden
+        aria-label="Choose images"
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          // Lets the same file be chosen again
+          event.target.value = "";
+          if (files.length > 0 && pickPointRef.current) void addImages(files, pickPointRef.current);
+        }}
+      />
+      <div aria-live="polite" className="sticky top-2 z-10 empty:hidden">
+        {uploads > 0 ? (
+          <p className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-muted shadow-sm">
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+            Uploading image...
+          </p>
+        ) : uploadError ? (
+          <p className="inline-flex items-center gap-2 rounded-lg border border-rose-500/30 bg-surface px-3 py-1.5 text-xs text-rose-600 shadow-sm">
+            {uploadError}
+            <button type="button" onClick={() => setUploadError(null)} className="font-medium underline">
+              Dismiss
+            </button>
+          </p>
+        ) : null}
       </div>
 
       {mode === "preview" ? (
@@ -699,6 +860,12 @@ export function BlockEditor({
                 );
               case "divider":
                 return <hr key={block.id} className="my-4 border-line" />;
+              case "image":
+                return (
+                  <div key={block.id} className="my-3">
+                    <NoteImage block={block} />
+                  </div>
+                );
               default:
                 return block.text ? (
                   <p key={block.id} dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed">
@@ -711,7 +878,14 @@ export function BlockEditor({
           })}
         </article>
       ) : (
-        <div className="space-y-1.5">
+        <div
+          className="space-y-1.5"
+          onPaste={handlePaste}
+          onDrop={handleDrop}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+          }}
+        >
           {blocks.map((block, index) => {
             const isSlashOpen = slash?.blockId === block.id;
             const listNum = numberedIndices.get(block.id);
@@ -722,7 +896,10 @@ export function BlockEditor({
 
             return (
               <Fragment key={block.id}>
-                <div className="group relative flex items-start gap-1.5 rounded-lg px-1 py-0.5 hover:bg-bg/40">
+                <div
+                  data-block-id={block.id}
+                  className="group relative flex items-start gap-1.5 rounded-lg px-1 py-0.5 hover:bg-bg/40"
+                >
                   {/* Block Gutter Controls */}
                   <div className="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:opacity-0">
                     <button
@@ -766,6 +943,18 @@ export function BlockEditor({
                       <div className="flex items-center gap-2 py-2.5">
                         <hr className="flex-1 border-line" />
                       </div>
+                    ) : block.type === "image" ? (
+                      <ImageBlock
+                        block={block}
+                        onResize={(width) => updateBlock(block.id, { width })}
+                        onKeyDown={(event) => handleImageKeyDown(index, event)}
+                        onFocus={() => setActiveBlockId(block.id)}
+                        onBlur={onBlur}
+                        blockRef={(el) => {
+                          if (el) blockRefs.current.set(block.id, el);
+                          else blockRefs.current.delete(block.id);
+                        }}
+                      />
                     ) : block.type === "code" ? (
                       <div className="rounded-xl border border-line bg-bg p-3">
                         <div className="mb-1.5 flex items-center justify-between gap-2">
