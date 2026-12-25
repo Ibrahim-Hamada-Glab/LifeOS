@@ -1,17 +1,29 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { defaultDueDate } from "@/components/shell/quick-task";
+import { QuickAddDialog } from "@/components/shell/quick-add-dialog";
 
+const shell = vi.hoisted(() => ({ notify: () => {}, quickTaskDueDate: "" }));
+vi.mock("@/components/shell/shell-context", () => ({ useShell: () => shell }));
+
+function dueDateInput(): string {
+  const html = renderToStaticMarkup(createElement(QuickAddDialog, { kind: "task", onClose: () => {} }));
+  return html.match(/<input[^>]*name="dueDate"[^>]*>/)?.[0] ?? "";
+}
+
+// The browser is already on the 26th while the page still shows the 25th.
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date(2026, 11, 25, 23, 30));
+  vi.setSystemTime(new Date(2026, 11, 26, 0, 30));
 });
 afterEach(() => vi.useRealTimers());
 
-test("a quick task opened from the dashboard is due today", () => {
-  expect(defaultDueDate("/")).toBe("2026-12-25");
+test("a quick task starts with the page's day, not the browser's", () => {
+  shell.quickTaskDueDate = "2026-12-25";
+  expect(dueDateInput()).toContain('value="2026-12-25"');
 });
 
-test("a quick task opened elsewhere has no due date", () => {
-  expect(defaultDueDate("/tasks")).toBe("");
-  expect(defaultDueDate("/projects")).toBe("");
+test("a quick task has no due date when the page sets none", () => {
+  shell.quickTaskDueDate = "";
+  expect(dueDateInput()).toContain('value=""');
 });

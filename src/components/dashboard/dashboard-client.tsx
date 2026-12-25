@@ -116,7 +116,7 @@ export function DashboardClient({
   initialProjects,
   initialNotes,
 }: DashboardProps) {
-  const { openOverlay, toggleChat, notify } = useShell();
+  const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
   const quickTaskId = useId();
   const quickPriorityId = useId();
 
@@ -137,6 +137,12 @@ export function DashboardClient({
   useEffect(() => setHabitLogs(initialHabitLogs), [initialHabitLogs]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setNotes(initialNotes), [initialNotes]);
+
+  // Undated tasks are not listed here, so quick tasks default to the server's day, which the list uses too.
+  useEffect(() => {
+    setQuickTaskDueDate(today);
+    return () => setQuickTaskDueDate("");
+  }, [today, setQuickTaskDueDate]);
 
   useEffect(() => {
     setGreeting(greetingForHour(new Date().getHours()));

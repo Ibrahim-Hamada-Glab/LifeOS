@@ -15,6 +15,9 @@ type Shell = {
   overlay: Overlay | null;
   openOverlay: (overlay: Overlay) => void;
   closeOverlay: () => void;
+  /** Due date a new quick task starts with, or "" for none. Set by the page on screen. */
+  quickTaskDueDate: string;
+  setQuickTaskDueDate: (isoDate: string) => void;
   toggleSidebar: () => void;
   chatOpen: boolean;
   toggleChat: () => void;
@@ -52,6 +55,7 @@ export function ShellProvider({ initialSettings, isGuest, children }: ShellProvi
     createSaveQueue(initialSettings, (patch) => apiFetch("/api/settings", { method: "PATCH", body: patch })),
   );
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [quickTaskDueDate, setQuickTaskDueDate] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -101,13 +105,15 @@ export function ShellProvider({ initialSettings, isGuest, children }: ShellProvi
       overlay,
       openOverlay: setOverlay,
       closeOverlay: () => setOverlay(null),
+      quickTaskDueDate,
+      setQuickTaskDueDate,
       toggleSidebar,
       chatOpen,
       toggleChat: () => setChatOpen((open) => !open),
       notice,
       notify,
     }),
-    [isGuest, settings, saveSettings, overlay, toggleSidebar, chatOpen, notice, notify],
+    [isGuest, settings, saveSettings, overlay, quickTaskDueDate, toggleSidebar, chatOpen, notice, notify],
   );
 
   return <ShellContext value={shell}>{children}</ShellContext>;
