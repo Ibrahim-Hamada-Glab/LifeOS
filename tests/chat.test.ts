@@ -39,6 +39,7 @@ import {
   applySessionDelete,
   applySessionPage,
   applySessionUpdate,
+  createRefreshCoordinator,
   refreshSessionList,
   resolveInitialSessions,
   upsertSessionList,
@@ -252,6 +253,68 @@ describe("URL, link safety, and pure helpers", () => {
     expect(serverErr.fallbackActiveId).toBeUndefined();
     expect(serverErr.nextState.pinnedSessionId).toBe("s-old");
     expect(serverErr.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old"]);
+
+    // 5. Switching to another older chat when detail request SUCCEEDS preserves the newly active chat
+    let activeOnSuccess: string | null = "s-old";
+    const switchedOnSuccess = await refreshSessionList({
+      getLatestState: () => prevWithTwoOlder,
+      getLatestActiveSessionId: () => activeOnSuccess,
+      loadPage: async () => page0,
+      loadSessionDetail: async () => {
+        activeOnSuccess = "s-old-2";
+        return { session: older };
+      },
+    });
+    expect(switchedOnSuccess.error).toBe("");
+    expect(switchedOnSuccess.fallbackActiveId).toBeUndefined();
+    expect(switchedOnSuccess.nextState.pinnedSessionId).toBe("s-old-2");
+    expect(switchedOnSuccess.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
+
+    // 6. Switching to another older chat when detail request fails with 500 preserves the newly active chat + error
+    let activeOn500: string | null = "s-old";
+    const switchedOn500 = await refreshSessionList({
+      getLatestState: () => prevWithTwoOlder,
+      getLatestActiveSessionId: () => activeOn500,
+      loadPage: async () => page0,
+      loadSessionDetail: async () => {
+        activeOn500 = "s-old-2";
+        throw new Error("Request failed (500)");
+      },
+    });
+    expect(switchedOn500.error).toBe("Request failed (500)");
+    expect(switchedOn500.fallbackActiveId).toBeUndefined();
+    expect(switchedOn500.nextState.pinnedSessionId).toBe("s-old-2");
+    expect(switchedOn500.nextState.sessions.map((s) => s.id)).toEqual(["s-1", "s-2", "s-old-2"]);
+  });
+
+  it("coordinates refresh invalidation and re-run without clearing pending on stale completions", () => {
+    const coord = createRefreshCoordinator();
+
+    // Uninterrupted refresh completes and clears pending state
+    const t1 = coord.startRefresh();
+    expect(coord.isCurrent(t1)).toBe(true);
+    expect(coord.finishRefresh(t1)).toBe(true);
+    expect(coord.invalidate()).toEqual({ shouldRerunRefresh: false });
+
+    // Interrupted refresh signals a re-run and ignores stale finish
+    const t2 = coord.startRefresh();
+    expect(coord.invalidate()).toEqual({ shouldRerunRefresh: true });
+    expect(coord.isCurrent(t2)).toBe(false);
+    expect(coord.finishRefresh(t2)).toBe(false);
+
+    // Re-run refresh still tracks pending if interrupted a second time, then clears when latest finishes
+    const t3 = coord.startRefresh();
+    expect(coord.invalidate()).toEqual({ shouldRerunRefresh: true });
+    expect(coord.finishRefresh(t3)).toBe(false);
+    const t4 = coord.startRefresh();
+    expect(coord.finishRefresh(t4)).toBe(true);
+    expect(coord.invalidate()).toEqual({ shouldRerunRefresh: false });
+
+    // Load-more token is invalidated without requesting a refresh re-run
+    const loadToken = coord.startLoadMore();
+    expect(coord.isCurrent(loadToken)).toBe(true);
+    expect(coord.invalidate()).toEqual({ shouldRerunRefresh: false });
+    expect(coord.isCurrent(loadToken)).toBe(false);
   });
 
   it("parses chunked SSE frames across arbitrary byte splits", async () => {

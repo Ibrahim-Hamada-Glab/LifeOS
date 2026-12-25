@@ -24,6 +24,7 @@ import {
   applySessionDelete,
   applySessionPage,
   applySessionUpdate,
+  createRefreshCoordinator,
   deleteChatSession,
   fetchChatSessionDetail,
   fetchChatSessionsPage,
@@ -87,13 +88,11 @@ export function ChatWorkspace({
   const [sidebarError, setSidebarError] = useState("");
 
   const wasSlideOverOpenRef = useRef(false);
-  const refreshPendingRef = useRef(false);
   const listStateRef = useRef(listState);
   listStateRef.current = listState;
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
-  // Monotonic sequence counter invalidates stale overlapping refresh, load-older, create, and delete requests.
-  const listRequestSeqRef = useRef(0);
+  const listCoordinatorRef = useRef(createRefreshCoordinator());
 
   const { sessions, totalCount: totalSessionsCount, loadedOffset } = listState;
 
@@ -109,8 +108,8 @@ export function ChatWorkspace({
   }, [activeSessionId]);
 
   const runSessionRefresh = useCallback(async () => {
-    refreshPendingRef.current = true;
-    const seq = ++listRequestSeqRef.current;
+    const coordinator = listCoordinatorRef.current;
+    const token = coordinator.startRefresh();
     setRefreshingSessions(true);
     setLoadingMoreSessions(false);
 
@@ -121,24 +120,32 @@ export function ChatWorkspace({
         loadPage: () => fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0),
         loadSessionDetail: fetchChatSessionDetail,
       });
-      if (seq !== listRequestSeqRef.current) return;
+      if (!coordinator.finishRefresh(token)) return;
 
-      refreshPendingRef.current = false;
       setListState(result.nextState);
       if (result.fallbackActiveId !== undefined) {
         setActiveSessionId(result.fallbackActiveId);
       }
       setSidebarError(result.error);
     } catch (cause) {
-      if (seq !== listRequestSeqRef.current) return;
-      refreshPendingRef.current = false;
+      if (!coordinator.finishRefresh(token)) return;
       setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
     } finally {
-      if (seq === listRequestSeqRef.current) {
+      if (coordinator.isCurrent(token)) {
         setRefreshingSessions(false);
       }
     }
   }, []);
+
+  const invalidateListRequests = useCallback(() => {
+    const { shouldRerunRefresh } = listCoordinatorRef.current.invalidate();
+    setLoadingMoreSessions(false);
+    if (shouldRerunRefresh) {
+      void runSessionRefresh();
+    } else {
+      setRefreshingSessions(false);
+    }
+  }, [runSessionRefresh]);
 
   useEffect(() => {
     const justClosed = wasSlideOverOpenRef.current && !slideOverOpen;
@@ -163,23 +170,15 @@ export function ChatWorkspace({
       const shiftedOrder = created || sessionId === listStateRef.current.pinnedSessionId;
       if (created) setActiveSessionId(sessionId);
       setListState((prev) => applySessionUpdate(prev, sessionId, title, created));
-      if (shiftedOrder) {
-        // Invalidate stale in-flight requests; if a slide-over refresh was interrupted, re-run it.
-        listRequestSeqRef.current++;
-        setLoadingMoreSessions(false);
-        if (refreshPendingRef.current) {
-          void runSessionRefresh();
-        } else {
-          setRefreshingSessions(false);
-        }
-      }
+      if (shiftedOrder) invalidateListRequests();
     },
-    [runSessionRefresh],
+    [invalidateListRequests],
   );
 
   async function loadOlderSessions() {
     if (loadingMoreSessions || refreshingSessions) return;
-    const seq = ++listRequestSeqRef.current;
+    const coordinator = listCoordinatorRef.current;
+    const token = coordinator.startLoadMore();
     const requestOffset = listStateRef.current.loadedOffset;
     setLoadingMoreSessions(true);
     setSidebarError("");
@@ -188,13 +187,13 @@ export function ChatWorkspace({
         DEFAULT_SESSION_LIST_LIMIT,
         requestOffset,
       );
-      if (seq !== listRequestSeqRef.current) return;
+      if (!coordinator.isCurrent(token)) return;
       setListState((prev) => applySessionPage(prev, nextPage, totalCount));
     } catch (cause) {
-      if (seq !== listRequestSeqRef.current) return;
+      if (!coordinator.isCurrent(token)) return;
       setSidebarError(cause instanceof Error ? cause.message : "Could not load older chats.");
     } finally {
-      if (seq === listRequestSeqRef.current) {
+      if (coordinator.isCurrent(token)) {
         setLoadingMoreSessions(false);
       }
     }
@@ -243,15 +242,7 @@ export function ChatWorkspace({
       setActiveSessionId((cur) => (cur === id ? fallbackNext : cur));
       setDeletingId(null);
       setSidebarError("");
-
-      // Invalidate stale in-flight requests; if a slide-over refresh was interrupted, re-run it.
-      listRequestSeqRef.current++;
-      setLoadingMoreSessions(false);
-      if (refreshPendingRef.current) {
-        void runSessionRefresh();
-      } else {
-        setRefreshingSessions(false);
-      }
+      invalidateListRequests();
     } catch (cause) {
       setSidebarError(cause instanceof Error ? cause.message : "Could not delete chat.");
     } finally {

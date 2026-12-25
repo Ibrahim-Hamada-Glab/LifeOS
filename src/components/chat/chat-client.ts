@@ -177,24 +177,47 @@ export type RefreshSessionListResult = {
   error: string;
 };
 
-/** Preserves an active session outside page 0 from prior state if still selected. */
-function preserveActiveInPage(
+/** Coordinates monotonic request sequence numbers and re-running an interrupted refresh. */
+export function createRefreshCoordinator() {
+  let seq = 0;
+  let refreshPending = false;
+  return {
+    startRefresh(): number {
+      refreshPending = true;
+      return ++seq;
+    },
+    startLoadMore(): number {
+      return ++seq;
+    },
+    isCurrent(token: number): boolean {
+      return token === seq;
+    },
+    finishRefresh(token: number): boolean {
+      if (token !== seq) return false;
+      refreshPending = false;
+      return true;
+    },
+    /** Invalidates any in-flight list request and reports whether an interrupted refresh must re-run. */
+    invalidate(): { shouldRerunRefresh: boolean } {
+      seq++;
+      return { shouldRerunRefresh: refreshPending };
+    },
+  };
+}
+
+function toListState(
   loaded: ChatSessionDTO[],
   totalCount: number,
-  activeId: string | null,
-  prevState: SessionListState,
+  pinnedSession?: ChatSessionDTO | null,
 ): SessionListState {
-  if (activeId && !loaded.some((s) => s.id === activeId)) {
-    const existing = prevState.sessions.find((s) => s.id === activeId) ?? null;
-    if (existing) {
-      const resolved = resolveInitialSessions(loaded, activeId, () => existing);
-      return {
-        sessions: resolved.sessions,
-        totalCount,
-        loadedOffset: resolved.loadedOffset,
-        pinnedSessionId: resolved.pinnedSessionId,
-      };
-    }
+  if (pinnedSession && !loaded.some((s) => s.id === pinnedSession.id)) {
+    const resolved = resolveInitialSessions(loaded, pinnedSession.id, () => pinnedSession);
+    return {
+      sessions: resolved.sessions,
+      totalCount,
+      loadedOffset: resolved.loadedOffset,
+      pinnedSessionId: resolved.pinnedSessionId,
+    };
   }
   return {
     sessions: loaded,
@@ -202,6 +225,17 @@ function preserveActiveInPage(
     loadedOffset: loaded.length,
     pinnedSessionId: null,
   };
+}
+
+/** Preserves an active session outside page 0 from prior state if still selected. */
+function preserveActiveInPage(
+  loaded: ChatSessionDTO[],
+  totalCount: number,
+  activeId: string | null,
+  prevState: SessionListState,
+): SessionListState {
+  const existing = activeId ? (prevState.sessions.find((s) => s.id === activeId) ?? null) : null;
+  return toListState(loaded, totalCount, existing);
 }
 
 /**
@@ -215,12 +249,7 @@ export async function refreshSessionList(params: {
   loadSessionDetail: (id: string) => Promise<{ session: ChatSessionDTO }>;
 }): Promise<RefreshSessionListResult> {
   const { sessions: loaded, totalCount } = await params.loadPage();
-  const baseState: SessionListState = {
-    sessions: loaded,
-    totalCount,
-    loadedOffset: loaded.length,
-    pinnedSessionId: null,
-  };
+  const baseState = toListState(loaded, totalCount);
 
   const targetActiveId = params.getLatestActiveSessionId();
   if (!targetActiveId || loaded.some((s) => s.id === targetActiveId)) {
@@ -230,22 +259,11 @@ export async function refreshSessionList(params: {
   try {
     const { session: activeDetail } = await params.loadSessionDetail(targetActiveId);
     const latestActiveId = params.getLatestActiveSessionId();
-    if (latestActiveId !== targetActiveId) {
-      return {
-        nextState: preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState()),
-        error: "",
-      };
-    }
-    const resolved = resolveInitialSessions(loaded, targetActiveId, () => activeDetail);
-    return {
-      nextState: {
-        sessions: resolved.sessions,
-        totalCount,
-        loadedOffset: resolved.loadedOffset,
-        pinnedSessionId: resolved.pinnedSessionId,
-      },
-      error: "",
-    };
+    const nextState =
+      latestActiveId === targetActiveId
+        ? toListState(loaded, totalCount, activeDetail)
+        : preserveActiveInPage(loaded, totalCount, latestActiveId, params.getLatestState());
+    return { nextState, error: "" };
   } catch (detailError) {
     const msg = detailError instanceof Error ? detailError.message : "";
     const latestActiveId = params.getLatestActiveSessionId();
