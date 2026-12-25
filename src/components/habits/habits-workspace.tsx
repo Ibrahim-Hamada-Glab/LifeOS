@@ -199,8 +199,7 @@ export function HabitsWorkspace({
   }
 
   async function handleDeleteHabit(id: string) {
-    const res = await fetch(`/api/habits/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error("Failed to delete habit");
+    await apiFetch<void>(`/api/habits/${id}`, { method: "DELETE" });
     setHabits((prev) => prev.filter((h) => h.id !== id));
     setLogs((prev) => prev.filter((l) => l.habitId !== id));
     notify("Habit deleted");

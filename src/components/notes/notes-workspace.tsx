@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { apiRequest, registerTag } from "@/components/dashboard/ui-utils";
 import { Modal } from "@/components/modal";
@@ -86,6 +86,9 @@ export function NotesWorkspace({
   initialTagFilter: string | null;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const originPathRef = useRef(pathname);
+  originPathRef.current = pathname;
   const { notify } = useShell();
 
   const [pages, setPages] = useState<NoteSummary[]>(initialPages);
@@ -126,7 +129,13 @@ export function NotesWorkspace({
       delayMs: 450,
       merge: (earlier, later) => ({ ...earlier, ...later }),
       send: (pageId, body, opts) =>
-        apiRequest<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body, keepalive: opts.keepalive }),
+        apiRequest<FullNote>(`/api/pages/${pageId}`, {
+          method: "PATCH",
+          body,
+          keepalive: opts.keepalive,
+          originPath: originPathRef.current,
+          forceRefresh: opts.forceRefresh,
+        }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
@@ -159,7 +168,12 @@ export function NotesWorkspace({
   const metadataRef = useRef<MetadataUpdater<FullNote> | null>(null);
   if (!metadataRef.current) {
     metadataRef.current = new MetadataUpdater<FullNote>({
-      send: (pageId, patch) => apiFetch<FullNote>(`/api/pages/${pageId}`, { method: "PATCH", body: patch }),
+      send: (pageId, patch) =>
+        apiFetch<FullNote>(`/api/pages/${pageId}`, {
+          method: "PATCH",
+          body: patch,
+          originPath: originPathRef.current,
+        }),
       onSuccess: (pageId, field, value, updated) => {
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
@@ -266,7 +280,7 @@ export function NotesWorkspace({
       }
     };
     const handlePageHide = () => {
-      void queueRef.current?.flushAll({ keepalive: true });
+      void queueRef.current?.flushAll({ keepalive: true, forceRefresh: true });
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
@@ -274,7 +288,7 @@ export function NotesWorkspace({
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("pagehide", handlePageHide);
-      void queueRef.current?.flushAll();
+      void queueRef.current?.flushAll({ forceRefresh: true });
     };
   }, []);
 
@@ -379,8 +393,7 @@ export function NotesWorkspace({
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
-      const res = await fetch(`/api/pages/${deleteTarget.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete page");
+      await apiFetch<void>(`/api/pages/${deleteTarget.id}`, { method: "DELETE" });
       const deletedId = deleteTarget.id;
       const fallbackParent = deleteTarget.parentId;
       queueRef.current?.discard(deletedId);

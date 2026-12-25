@@ -16,6 +16,7 @@ Open http://localhost:3000. For development, use `npm run dev`.
 | --- | --- |
 | `npm run typecheck` | Check types |
 | `npm test` | Run all tests |
+| `npm run db:migrate` | Set up or migrate the configured database |
 | `npm run build:mcp` | Build the MCP server to `mcp/server.mjs` |
 | `npm run mcp` | Run the MCP server from source |
 
@@ -31,12 +32,13 @@ Open http://localhost:3000. For development, use `npm run dev`.
 | `APP_PASSWORD` | The password for the login page. Use a long one, because anyone can reach the page |
 | `MCP_API_KEY` | A random key for AI agents, such as the output of `openssl rand -hex 32` |
 
-3. Deploy, open the site and log in. Tables and starter data are created on the first visit.
+3. Deploy, open the site and log in. The build applies database migrations and starter data before the app goes live. If you change the `TURSO_` variables later, redeploy so the build sets up the new database.
 
 Two more variables are optional:
 
 - `LIFEOS_TIMEZONE`, such as `Europe/London`. Vercel runs in UTC, so without it "today" can be the wrong date around midnight.
 - `AUTH_SECRET`, an extra secret for signing the session cookie.
+- `LIFEOS_MIGRATE_ON_START=1`, to also run migrations and starter data on the first request of a serverless instance. Normally the build does this, so leave it unset.
 
 Changing `APP_PASSWORD` or `AUTH_SECRET` logs out every device. Without `APP_PASSWORD`, a deployed LifeOS refuses all requests.
 

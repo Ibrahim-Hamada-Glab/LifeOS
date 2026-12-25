@@ -32,6 +32,7 @@ import {
   type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
 import { AI_SETTINGS_CHANGED_EVENT } from "@/components/settings/AiSettingsTab";
+import { consumeRouterCacheStale } from "@/lib/router-cache";
 import {
   fetchAiSettings,
   fetchChatSessionDetail,
@@ -387,12 +388,14 @@ export function ChatThreadView({
               );
               onSessionChange?.(event.sessionId, event.title, false);
               if (event.mutated) {
+                consumeRouterCacheStale();
                 router.refresh();
                 void reloadWorkspaceContextOptions();
               }
             } else if (event.type === "error") {
               failAssistantMessage(assistantMsgId, event.message);
               if (event.mutated) {
+                consumeRouterCacheStale();
                 router.refresh();
                 void reloadWorkspaceContextOptions();
               }

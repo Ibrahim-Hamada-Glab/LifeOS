@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Modal } from "@/components/modal";
 import { ApiError, apiFetch } from "@/lib/client-api";
@@ -15,7 +14,6 @@ const KINDS = {
 };
 
 export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: () => void }) {
-  const router = useRouter();
   const { notify } = useShell();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -30,9 +28,8 @@ export function QuickAddDialog({ kind, onClose }: { kind: keyof typeof KINDS; on
         : { title: form.get("title"), dueDate: form.get("dueDate") || null, priority: form.get("priority") };
     setSaving(true);
     try {
-      await apiFetch(path, { method: "POST", body });
+      await apiFetch(path, { method: "POST", body, forceRefresh: true });
       notify(done);
-      router.refresh();
       onClose();
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not save. Check that LifeOS is still running.");

@@ -39,6 +39,21 @@ export async function getPage(id: string) {
   return found(await db.select().from(pages).where(eq(pages.id, id)).get(), "Page");
 }
 
+/** Full page Notes opens by default: the first page with the active tag, or the first page. */
+export async function getDefaultPage(activeTag: string | null) {
+  const db = await getDb();
+  const row = await db
+    .select()
+    .from(pages)
+    .where(
+      activeTag ? sql`EXISTS (SELECT 1 FROM json_each(tagsJson) WHERE value = ${activeTag})` : undefined,
+    )
+    .orderBy(desc(pages.isFavorite), desc(pages.updatedAt), desc(pages.id))
+    .limit(1)
+    .get();
+  return row ?? null;
+}
+
 export async function createPage(input: z.infer<typeof createPageSchema>) {
   const db = await getDb();
   return db.insert(pages).values(input).returning().get();

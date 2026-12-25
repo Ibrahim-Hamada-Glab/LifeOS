@@ -77,3 +77,343 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+
+/* Semantic skeleton placeholders (surface-derived oklab tones, shape() bars with fallbacks) */
+.skeleton[aria-busy="true"] {
+  --skeleton-tone: color-mix(in oklab, var(--surface) 86%, var(--fg));
+  --skeleton-highlight: color-mix(in oklab, var(--surface) 74%, var(--fg));
+}
+
+.skeleton[aria-busy="true"] :is(h1, h2, p, li, a:where(:not(:is(p, li, h1, h2, h3) a))) {
+  --bar-height: 1.25cap;
+  --bar-radius: calc(var(--bar-height) / 4);
+  --bar-gap: calc(1lh - var(--bar-height));
+  --y0: calc(var(--bar-gap) / 2);
+  --y1: calc(var(--bar-height) + var(--bar-gap) + var(--bar-gap) / 2);
+  --y2: calc(2 * (var(--bar-height) + var(--bar-gap)) + var(--bar-gap) / 2);
+  display: block;
+  min-block-size: calc(var(--lines, 1) * 1lh);
+  line-clamp: var(--lines, 1);
+  overflow: hidden;
+  user-select: none;
+  color: transparent;
+  text-decoration: none;
+  background-color: var(--skeleton-tone);
+  clip-path: var(--bars);
+}
+
+.skeleton[aria-busy="true"] :is(h1, h2, p, li) a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.skeleton[aria-busy="true"] h1 {
+  --bars: shape(
+    from var(--bar-radius) var(--y0),
+    hline to calc(72% - var(--bar-radius)),
+    arc to 72% calc(var(--y0) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(72% - var(--bar-radius)) calc(var(--y0) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y0) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y0) of var(--bar-radius) var(--bar-radius) cw,
+    close
+  );
+}
+
+.skeleton[aria-busy="true"] h2 {
+  --bars: shape(
+    from var(--bar-radius) var(--y0),
+    hline to calc(58% - var(--bar-radius)),
+    arc to 58% calc(var(--y0) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(58% - var(--bar-radius)) calc(var(--y0) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y0) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y0) of var(--bar-radius) var(--bar-radius) cw,
+    close
+  );
+}
+
+.skeleton[aria-busy="true"] p.skeleton-line {
+  --lines: 1;
+  --bars: shape(
+    from var(--bar-radius) var(--y0),
+    hline to calc(84% - var(--bar-radius)),
+    arc to 84% calc(var(--y0) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(84% - var(--bar-radius)) calc(var(--y0) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y0) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y0) of var(--bar-radius) var(--bar-radius) cw,
+    close
+  );
+}
+
+.skeleton[aria-busy="true"] p:not(.skeleton-line) {
+  --lines: 3;
+  --bars: shape(
+    from var(--bar-radius) var(--y0),
+    hline to calc(100% - var(--bar-radius)),
+    arc to 100% calc(var(--y0) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(100% - var(--bar-radius)) calc(var(--y0) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y0) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y0) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y0) of var(--bar-radius) var(--bar-radius) cw,
+    close,
+    move to var(--bar-radius) var(--y1),
+    hline to calc(92% - var(--bar-radius)),
+    arc to 92% calc(var(--y1) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y1) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(92% - var(--bar-radius)) calc(var(--y1) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y1) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y1) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y1) of var(--bar-radius) var(--bar-radius) cw,
+    close,
+    move to var(--bar-radius) var(--y2),
+    hline to calc(68% - var(--bar-radius)),
+    arc to 68% calc(var(--y2) + var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y2) + var(--bar-height) - var(--bar-radius)),
+    arc to calc(68% - var(--bar-radius)) calc(var(--y2) + var(--bar-height)) of var(--bar-radius) var(--bar-radius) cw,
+    hline to var(--bar-radius),
+    arc to 0 calc(var(--y2) + var(--bar-height) - var(--bar-radius)) of var(--bar-radius) var(--bar-radius) cw,
+    vline to calc(var(--y2) + var(--bar-radius)),
+    arc to var(--bar-radius) var(--y2) of var(--bar-radius) var(--bar-radius) cw,
+    close
+  );
+}
+
+.skeleton[aria-busy="true"] li {
+  list-style: none;
+  position: relative;
+  background: none;
+  clip-path: none;
+  overflow: visible;
+}
+
+.skeleton[aria-busy="true"] li::before,
+.skeleton[aria-busy="true"] li::after {
+  content: "";
+  position: absolute;
+  background-color: var(--skeleton-tone);
+}
+
+.skeleton[aria-busy="true"] li::before {
+  inset-inline-start: -1.25em;
+  inset-block-start: 0.5lh;
+  translate: 0 -50%;
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  border-radius: 50%;
+}
+
+.skeleton[aria-busy="true"] li::after {
+  inset-inline-start: 0;
+  inset-block-start: calc(var(--bar-gap) / 2);
+  inline-size: var(--line-one, 82%);
+  block-size: var(--bar-height);
+  border-radius: var(--bar-radius);
+}
+
+.skeleton[aria-busy="true"] li:nth-child(2) {
+  --line-one: 68%;
+}
+
+.skeleton[aria-busy="true"] li:nth-child(3) {
+  --line-one: 90%;
+}
+
+.skeleton[aria-busy="true"] li:nth-child(4) {
+  --line-one: 58%;
+}
+
+.skeleton[aria-busy="true"] :is(button, input) {
+  color: transparent;
+  border-color: transparent;
+  caret-color: transparent;
+  background-image: none;
+  user-select: none;
+  background-color: var(--skeleton-tone);
+}
+
+.skeleton[aria-busy="true"] input::placeholder {
+  color: transparent;
+}
+
+.skeleton[aria-busy="true"] button > * {
+  visibility: hidden;
+}
+
+@supports not (clip-path: shape(from 0 0, close)) {
+  .skeleton[aria-busy="true"] :is(h1, h2, p, a:where(:not(:is(p, li, h1, h2, h3) a))) {
+    border-radius: var(--bar-radius);
+  }
+}
+
+@supports not (line-clamp: 1) {
+  .skeleton[aria-busy="true"] :is(h1, h2, p, li, a:where(:not(:is(p, li, h1, h2, h3) a))) {
+    max-block-size: calc(var(--lines, 1) * 1lh);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton[aria-busy="true"] :is(h1, h2, p, button, input, a:where(:not(:is(p, li, h1, h2, h3) a))),
+  .skeleton[aria-busy="true"] li::after {
+    background-image: linear-gradient(
+      110deg,
+      transparent 35%,
+      var(--skeleton-highlight) 50%,
+      transparent 65%
+    );
+    background-size: 200vw 100%;
+    background-attachment: fixed;
+    animation: skeleton-shimmer 1.8s linear infinite;
+  }
+
+  @keyframes skeleton-shimmer {
+    from {
+      background-position: 100vw 0;
+    }
+    to {
+      background-position: -100vw 0;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .skeleton[aria-busy="true"] {
+    --skeleton-tone: GrayText;
+    --skeleton-highlight: GrayText;
+  }
+
+  .skeleton[aria-busy="true"] :is(h1, h2, p, li, a, input, button, img, video, canvas),
+  .skeleton[aria-busy="true"] li::before,
+  .skeleton[aria-busy="true"] li::after {
+    forced-color-adjust: none;
+  }
+}
+
+/* Accessible indeterminate <progress> spinner for pending nav links */
+@property --arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --progress-dash-animation {
+  syntax: "*";
+  inherits: false;
+  initial-value: , progress-dash 3s ease-in-out infinite;
+}
+
+progress.loading-spinner:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.loading-spinner:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.loading-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.loading-spinner:indeterminate {
+  --_from: calc(90deg + var(--arc-start, 0deg));
+  --_to: calc(90deg + var(--arc-end, 158deg));
+  --size: 14px;
+  --thickness: 2px;
+  --spinner-color: var(--accent-fg);
+  --track-color: color-mix(in oklab, var(--line) 85%, transparent);
+  --spinner-duration: 1.2s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: inline-block;
+  width: var(--size);
+  height: var(--size);
+  border: 0;
+  border-radius: 50%;
+  appearance: none;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+  animation:
+    progress-spin var(--_used-spinner-duration) linear infinite
+    var(--progress-dash-animation, );
+}
+
+@supports (background-clip: border-area) {
+  progress.loading-spinner:indeterminate {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.loading-spinner:indeterminate {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  progress.loading-spinner:indeterminate {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.loading-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --progress-dash-animation: ;
+    --arc-end: 158deg;
+  }
+}
+
+@keyframes progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes progress-dash {
+  from {
+    --arc-start: 0deg;
+    --arc-end: 3deg;
+  }
+  50% {
+    --arc-start: 100deg;
+    --arc-end: 358deg;
+  }
+  to {
+    --arc-start: 360deg;
+    --arc-end: 363deg;
+  }
+}

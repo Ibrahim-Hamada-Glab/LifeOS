@@ -178,8 +178,7 @@ export function ProjectsWorkspace({
   }
 
   async function handleDeleteProject(id: string) {
-    const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error("Failed to delete project");
+    await apiFetch<void>(`/api/projects/${id}`, { method: "DELETE" });
     const remaining = projects.filter((p) => p.id !== id);
     setProjects(remaining);
     setTasks((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)));
