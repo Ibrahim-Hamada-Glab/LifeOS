@@ -12,12 +12,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { MAX_SESSION_TITLE, type ChatContext, type ChatSessionDTO } from "@/app/api/chat/_lib/types";
 import { ChatSlideOver } from "@/components/chat/ChatSlideOver";
 import {
   deleteChatSession,
-  fetchChatSessions,
+  fetchChatSessionsPage,
   renameChatSession,
   upsertSessionList,
 } from "@/components/chat/chat-client";
@@ -25,8 +25,11 @@ import { ChatThreadView } from "@/components/chat/chat-thread-view";
 import { Modal } from "@/components/modal";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
 
+const SESSION_PAGE_SIZE = 200;
+
 type ChatWorkspaceProps = {
   initialSessions: ChatSessionDTO[];
+  initialTotalCount: number;
   initialSessionId: string | null;
   initialContext?: ChatContext;
 };
@@ -46,11 +49,14 @@ function formatThreadTime(iso: string): string {
 
 export function ChatWorkspace({
   initialSessions,
+  initialTotalCount,
   initialSessionId,
   initialContext,
 }: ChatWorkspaceProps) {
   const searchId = useId();
   const [sessions, setSessions] = useState<ChatSessionDTO[]>(initialSessions);
+  const [totalSessionsCount, setTotalSessionsCount] = useState(initialTotalCount);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId);
   const [filterText, setFilterText] = useState("");
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
@@ -61,6 +67,7 @@ export function ChatWorkspace({
   const [editingTitle, setEditingTitle] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sidebarError, setSidebarError] = useState("");
+  const wasSlideOverOpenRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -74,16 +81,22 @@ export function ChatWorkspace({
   }, [activeSessionId]);
 
   useEffect(() => {
-    if (!slideOverOpen) {
-      fetchChatSessions()
-        .then((loaded) => {
-          setSessions(loaded);
-          setSidebarError("");
-        })
-        .catch((cause) => {
-          setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+    const justClosed = wasSlideOverOpenRef.current && !slideOverOpen;
+    wasSlideOverOpenRef.current = slideOverOpen;
+    if (!justClosed) return;
+
+    fetchChatSessionsPage(SESSION_PAGE_SIZE, 0)
+      .then(({ sessions: loaded, totalCount }) => {
+        setSessions((prev) => {
+          const loadedIds = new Set(loaded.map((s) => s.id));
+          return [...loaded, ...prev.filter((s) => !loadedIds.has(s.id))];
         });
-    }
+        setTotalSessionsCount(totalCount);
+        setSidebarError("");
+      })
+      .catch((cause) => {
+        setSidebarError(cause instanceof Error ? cause.message : "Could not refresh saved chats.");
+      });
   }, [slideOverOpen]);
 
   const filteredSessions = useMemo(() => {
@@ -98,9 +111,30 @@ export function ChatWorkspace({
   );
 
   const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
-    if (created) setActiveSessionId(sessionId);
+    if (created) {
+      setActiveSessionId(sessionId);
+      setTotalSessionsCount((n) => n + 1);
+    }
     setSessions((prev) => upsertSessionList(prev, sessionId, title));
   }, []);
+
+  async function loadOlderSessions() {
+    if (loadingMoreSessions) return;
+    setLoadingMoreSessions(true);
+    setSidebarError("");
+    try {
+      const { sessions: nextPage, totalCount } = await fetchChatSessionsPage(SESSION_PAGE_SIZE, sessions.length);
+      setTotalSessionsCount(totalCount);
+      setSessions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        return [...prev, ...nextPage.filter((s) => !seen.has(s.id))];
+      });
+    } catch (cause) {
+      setSidebarError(cause instanceof Error ? cause.message : "Could not load older chats.");
+    } finally {
+      setLoadingMoreSessions(false);
+    }
+  }
 
   function startNewChat() {
     setActiveSessionId(null);
@@ -135,6 +169,7 @@ export function ChatWorkspace({
   async function confirmDelete(id: string) {
     try {
       await deleteChatSession(id);
+      setTotalSessionsCount((n) => Math.max(0, n - 1));
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         if (activeSessionId === id) {
@@ -329,6 +364,20 @@ export function ChatWorkspace({
               );
             })}
           </ul>
+        )}
+        {sessions.length < totalSessionsCount && (
+          <div className="pt-2">
+            <button
+              type="button"
+              disabled={loadingMoreSessions}
+              onClick={() => void loadOlderSessions()}
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs font-medium text-muted hover:border-accent hover:text-fg disabled:opacity-60"
+            >
+              {loadingMoreSessions
+                ? "Loading older chats…"
+                : `Load older chats (${totalSessionsCount - sessions.length} more)`}
+            </button>
+          </div>
         )}
       </nav>
     </div>

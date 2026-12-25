@@ -13,7 +13,7 @@ const MAX_PROJECT_CONTEXT_NOTES = 15;
 
 /** Wraps workspace text in explicit untrusted-data fences to reduce indirect prompt injection risk. */
 function fenceUntrustedData(label: string, body: string): string {
-  const safeBody = body.replaceAll("</untrusted_workspace_data>", "<\\/untrusted_workspace_data>");
+  const safeBody = body.replace(/<\s*(\/?)\s*untrusted_workspace_data\b/gi, "<\\$1untrusted_workspace_data");
   return `<untrusted_workspace_data source="${label}">\n${safeBody}\n</untrusted_workspace_data>`;
 }
 

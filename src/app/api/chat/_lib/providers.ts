@@ -32,6 +32,8 @@ export type StreamProviderOptions = {
   systemPrompt: string;
   messages: ProviderTurnMessage[];
   tools: readonly ChatToolDefinition[];
+  /** Keeps tool definitions in the payload (for history validity) while forbidding new tool calls. */
+  disableToolUse?: boolean;
   onTextDelta: (delta: string) => void;
   signal?: AbortSignal;
 };
@@ -195,6 +197,9 @@ async function streamAnthropic(options: StreamProviderOptions): Promise<Provider
       description: tool.description,
       input_schema: toStandardJsonSchema(tool.parameters),
     }));
+    if (options.disableToolUse) {
+      body.tool_choice = { type: "none" };
+    }
   }
 
   const response = await fetch(endpoint, {
@@ -342,6 +347,9 @@ async function streamGemini(options: StreamProviderOptions): Promise<ProviderStr
   };
   if (tools.length > 0) {
     body.tools = [{ functionDeclarations: tools.map(toGeminiFunctionDeclaration) }];
+    if (options.disableToolUse) {
+      body.toolConfig = { functionCallingConfig: { mode: "NONE" } };
+    }
   }
 
   const response = await fetch(endpoint, {
@@ -493,6 +501,9 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
         parameters: toStandardJsonSchema(tool.parameters),
       },
     }));
+    if (options.disableToolUse) {
+      body.tool_choice = "none";
+    }
   }
 
   let response: Response;
@@ -548,6 +559,7 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
   let truncatedByMaxTokens = false;
   const toolAccumulator = new Map<number, { id: string; name: string; rawArgs: string }>();
   const indexById = new Map<string, number>();
+  const rawIndexToSlot = new Map<number, number>();
   let nextImplicitSlot = 0;
 
   for await (const frame of iterateSseFrames(response.body)) {
@@ -592,15 +604,24 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         let idx: number;
-        if (typeof tc.index === "number") {
-          idx = tc.index;
-          if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
-        } else if (tc.id && indexById.has(tc.id)) {
+        if (tc.id && indexById.has(tc.id)) {
           idx = indexById.get(tc.id)!;
         } else if (tc.id) {
-          idx = nextImplicitSlot++;
+          // New call id: use tc.index only if unoccupied (prevents merging when servers repeat index: 0).
+          if (typeof tc.index === "number" && !toolAccumulator.has(tc.index)) {
+            idx = tc.index;
+            if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
+          } else {
+            idx = nextImplicitSlot++;
+          }
+          indexById.set(tc.id, idx);
+          if (typeof tc.index === "number") rawIndexToSlot.set(tc.index, idx);
+        } else if (typeof tc.index === "number") {
+          idx = rawIndexToSlot.get(tc.index) ?? tc.index;
+          if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
+          rawIndexToSlot.set(tc.index, idx);
         } else {
-          // Server omitted both index and id: start a new slot if a fresh name arrives after a complete call
+          // Server omitted both index and id: start a new slot if a fresh name arrives after a complete call.
           const lastSlot = nextImplicitSlot - 1;
           const lastEntry = lastSlot >= 0 ? toolAccumulator.get(lastSlot) : undefined;
           const shouldStartNew =

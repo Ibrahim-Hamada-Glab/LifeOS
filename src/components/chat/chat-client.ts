@@ -40,6 +40,23 @@ export function fetchChatSessions(): Promise<ChatSessionDTO[]> {
   return apiFetch<ChatSessionDTO[]>("/api/chat/sessions");
 }
 
+export async function fetchChatSessionsPage(
+  limit: number,
+  offset: number,
+): Promise<{ sessions: ChatSessionDTO[]; totalCount: number; hasMore: boolean }> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const response = await fetch(`/api/chat/sessions?${params}`);
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(failure?.error ?? `Could not load chats (${response.status})`);
+  }
+  const sessions = (await response.json()) as ChatSessionDTO[];
+  const totalHeader = Number(response.headers.get("X-Total-Count"));
+  const totalCount = Number.isFinite(totalHeader) && totalHeader >= 0 ? totalHeader : offset + sessions.length;
+  const hasMore = response.headers.get("X-Has-More") === "true";
+  return { sessions, totalCount, hasMore };
+}
+
 export function fetchChatSessionDetail(id: string): Promise<{
   session: ChatSessionDTO;
   messages: ChatMessageDTO[];

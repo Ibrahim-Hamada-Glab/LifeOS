@@ -10,6 +10,7 @@ export async function* iterateSseFrames(body: ReadableStream<Uint8Array>): Async
   let buffer = "";
   let currentEvent = "";
   let dataLines: string[] = [];
+  let completed = false;
 
   const flush = (): SseFrame | null => {
     if (dataLines.length === 0) return null;
@@ -22,7 +23,10 @@ export async function* iterateSseFrames(body: ReadableStream<Uint8Array>): Async
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
 
       let newlineIndex = buffer.indexOf("\n");
@@ -52,6 +56,9 @@ export async function* iterateSseFrames(body: ReadableStream<Uint8Array>): Async
     const trailing = flush();
     if (trailing) yield trailing;
   } finally {
+    if (!completed) {
+      await reader.cancel().catch(() => {});
+    }
     reader.releaseLock();
   }
 }

@@ -412,9 +412,9 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
           </div>
           <p id={apiKeyHelpId} className="text-xs text-muted">
             {hasSavedKey
-              ? "Leave blank to keep your currently saved key, or paste a new key to replace it."
+              ? "Leave blank to keep your saved key for the current host (changing the Base URL host clears it automatically), or paste a new key."
               : envKeyAvailable
-                ? "An environment variable key is detected on this machine. You can override it here."
+                ? "An environment variable key is detected for this official HTTPS endpoint. You can override it here."
                 : providerMeta.apiKeyOptional
                   ? "Required for OpenAI/OpenRouter; leave empty for local Ollama or LM Studio."
                   : `Paste your ${providerMeta.label} API key.`}

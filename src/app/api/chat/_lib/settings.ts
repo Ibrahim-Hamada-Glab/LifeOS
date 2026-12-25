@@ -50,12 +50,22 @@ export function maskApiKey(key: string): string {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
-/** True only when baseUrl points to the provider's official host (so env keys never leak to custom URLs). */
+/** Extracts normalized host (`hostname:port`) for comparing endpoint origins when scoping keys. */
+function extractHostKey(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/** True only when baseUrl uses HTTPS on the provider's official host (so env keys never leak over HTTP or to other hosts). */
 export function isOfficialProviderBaseUrl(provider: AiProvider, baseUrl: string): boolean {
   const target = baseUrl.trim() || AI_PROVIDER_DEFAULTS[provider].defaultBaseUrl;
   try {
     const parsed = new URL(target);
-    return parsed.hostname.toLowerCase() === OFFICIAL_PROVIDER_HOSTS[provider];
+    return parsed.protocol === "https:" && parsed.hostname.toLowerCase() === OFFICIAL_PROVIDER_HOSTS[provider];
   } catch {
     return false;
   }
@@ -230,11 +240,18 @@ export function updateAiSettings(patch: z.infer<typeof updateAiSettingsSchema>):
       ? patch.baseUrl || defaults.defaultBaseUrl
       : existingForNext.baseUrl || defaults.defaultBaseUrl;
 
+  const prevHostKey = extractHostKey(existingForNext.baseUrl || defaults.defaultBaseUrl);
+  const nextHostKey = extractHostKey(nextBaseUrl);
+  const hostChanged = patch.baseUrl !== undefined && prevHostKey !== nextHostKey;
+
   let nextApiKey = existingForNext.apiKey ?? "";
   if (patch.clearApiKey) {
     nextApiKey = "";
   } else if (patch.apiKey !== undefined && patch.apiKey.length > 0) {
     nextApiKey = patch.apiKey;
+  } else if (hostChanged) {
+    // Never forward a saved key to a different host when only Base URL changed.
+    nextApiKey = "";
   }
 
   configs[nextProvider] = {

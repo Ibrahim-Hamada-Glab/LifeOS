@@ -1,13 +1,12 @@
 import { and, desc, eq, getTableColumns } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, pages, projects } from "@/db/schema";
+import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
 import { addDays, todayLocal } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { getHabit, habitLogSchema, listHabitLogs, listHabits, setHabitLog } from "@/services/habits";
 import { getJournalEntry, listJournalEntries, saveJournalEntry, saveJournalSchema } from "@/services/journal";
-import { createPage, createPageSchema, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
-import { listProjects } from "@/services/projects";
+import { createPage, createPageSchema, getPage, updatePage, updatePageSchema } from "@/services/pages";
 import { search } from "@/services/search";
 import { createTask, createTaskSchema, listTasks, taskFilterSchema, updateTask, updateTaskSchema } from "@/services/tasks";
 import { dateSchema, idSchema } from "@/services/validation";
@@ -15,6 +14,7 @@ import type { StoredToolCall } from "./types";
 
 const MAX_RECENT_JOURNAL_ENTRIES = 7;
 const DEFAULT_HABIT_LOOKBACK_DAYS = 6;
+const MAX_TOOL_LIST_ROWS = 100;
 const { content: _pageContent, ...pageSummaryColumns } = getTableColumns(pages);
 
 export type JsonSchema = {
@@ -67,8 +67,7 @@ export function normalizeArgs(
   return out;
 }
 
-function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean }) {
-  if (!filter.projectId && !filter.favoritesOnly) return listPages();
+function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean } = {}) {
   return getDb()
     .select(pageSummaryColumns)
     .from(pages)
@@ -79,16 +78,26 @@ function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolea
       ),
     )
     .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
+    .limit(MAX_TOOL_LIST_ROWS)
     .all();
 }
 
 function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
-  if (!status) return listProjects();
   return getDb()
     .select()
     .from(projects)
-    .where(eq(projects.status, status))
+    .where(status ? eq(projects.status, status) : undefined)
     .orderBy(desc(projects.createdAt))
+    .limit(MAX_TOOL_LIST_ROWS)
+    .all();
+}
+
+function queryRecentJournalEntries(limit: number) {
+  return getDb()
+    .select()
+    .from(journalEntries)
+    .orderBy(desc(journalEntries.date))
+    .limit(limit)
     .all();
 }
 
@@ -358,7 +367,7 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
       }
 
       const today = todayLocal();
-      const recent = listJournalEntries().slice(0, MAX_RECENT_JOURNAL_ENTRIES);
+      const recent = queryRecentJournalEntries(MAX_RECENT_JOURNAL_ENTRIES);
       const todayEntry = recent.find((e) => e.date === today) ?? null;
       return {
         summary: todayEntry

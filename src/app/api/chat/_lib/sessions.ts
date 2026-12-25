@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { asc, count, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions } from "@/db/schema";
 import { found } from "@/services/errors";
@@ -14,13 +14,18 @@ export function deriveSessionTitle(message: string): string {
   return `${singleLine.slice(0, MAX_SESSION_TITLE - 1).trimEnd()}…`;
 }
 
-export function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT): ChatSessionDTO[] {
+export function listChatSessions(limit = DEFAULT_SESSION_LIST_LIMIT, offset = 0): ChatSessionDTO[] {
   return getDb()
     .select()
     .from(chatSessions)
     .orderBy(desc(chatSessions.updatedAt), desc(chatSessions.createdAt))
     .limit(limit)
+    .offset(offset)
     .all();
+}
+
+export function countChatSessions(): number {
+  return getDb().select({ value: count() }).from(chatSessions).get()?.value ?? 0;
 }
 
 export function getChatSession(id: string): ChatSessionDTO {

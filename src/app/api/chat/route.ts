@@ -23,6 +23,7 @@ const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const MAX_USER_MESSAGE_CHARS = 16_000;
 const MAX_PATHNAME_CHARS = 300;
 const TOOL_LIMIT_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit for this turn. Send a follow-up message to continue.)*`;
+const MAX_TOKENS_NOTICE = "*(Response was truncated because the model reached its output token limit. Ask me to continue if needed.)*";
 
 const chatRequestSchema = z.strictObject({
   sessionId: idSchema.nullable().optional(),
@@ -79,15 +80,15 @@ function historyToProviderMessages(history: ChatMessageDTO[]): ProviderTurnMessa
   return turns;
 }
 
-/** Saves an assistant turn only if non-empty; returns `{ saved, sessionDeleted }` without re-throwing FK errors. */
+/** Saves an assistant turn only if non-empty; never throws so error events can always be sent. */
 function trySaveAssistantTurn(
   sessionId: string,
   content: string,
   toolCalls: StoredToolCall[],
-): { message: ChatMessageDTO | null; sessionDeleted: boolean } {
+): { message: ChatMessageDTO | null; sessionDeleted: boolean; saveError: string | null } {
   const trimmed = content.trim();
   if (!trimmed && toolCalls.length === 0) {
-    return { message: null, sessionDeleted: false };
+    return { message: null, sessionDeleted: false, saveError: null };
   }
   try {
     const message = appendChatMessage({
@@ -96,12 +97,13 @@ function trySaveAssistantTurn(
       content: trimmed,
       toolCalls,
     });
-    return { message, sessionDeleted: false };
+    return { message, sessionDeleted: false, saveError: null };
   } catch (error) {
     if (sqliteErrorCode(error) === "SQLITE_CONSTRAINT_FOREIGNKEY") {
-      return { message: null, sessionDeleted: true };
+      return { message: null, sessionDeleted: true, saveError: null };
     }
-    throw error;
+    const detail = error instanceof Error ? error.message : "Database write failed";
+    return { message: null, sessionDeleted: false, saveError: `Could not save assistant reply (${detail}).` };
   }
 }
 
@@ -187,6 +189,7 @@ export async function POST(request: Request): Promise<Response> {
       const allToolCalls: StoredToolCall[] = [];
       let mutated = false;
       let hitToolLimit = false;
+      let lastTextTruncated = false;
 
       const emitTextChunk = (chunk: string) => {
         if (!chunk) return;
@@ -194,21 +197,29 @@ export async function POST(request: Request): Promise<Response> {
         send({ type: "text", delta: chunk });
       };
 
-      const streamTurnWithSeparator = async (tools: typeof CHAT_TOOLS | readonly []) => {
+      const appendNotice = (notice: string) => {
+        const prefix = accumulatedText.trim() ? "\n\n" : "";
+        emitTextChunk(`${prefix}${notice}`);
+      };
+
+      const streamTurnWithSeparator = async (disableToolUse = false) => {
         const hadTextBeforeRound = accumulatedText.length > 0;
-        let emittedSeparator = false;
+        let handledRoundStart = false;
 
         return streamProviderTurn({
           config,
           systemPrompt,
           messages: turnMessages,
-          tools,
+          tools: CHAT_TOOLS,
+          disableToolUse,
           signal: request.signal,
           onTextDelta: (delta) => {
             if (!delta) return;
-            if (hadTextBeforeRound && !emittedSeparator && !accumulatedText.endsWith("\n")) {
-              emitTextChunk("\n\n");
-              emittedSeparator = true;
+            if (!handledRoundStart) {
+              handledRoundStart = true;
+              if (hadTextBeforeRound && !accumulatedText.endsWith("\n")) {
+                emitTextChunk("\n\n");
+              }
             }
             emitTextChunk(delta);
           },
@@ -219,9 +230,10 @@ export async function POST(request: Request): Promise<Response> {
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           if (request.signal.aborted) break;
 
-          const result = await streamTurnWithSeparator(CHAT_TOOLS);
+          const result = await streamTurnWithSeparator(false);
 
           if (result.toolCalls.length === 0) {
+            lastTextTruncated = Boolean(result.truncatedByMaxTokens);
             break;
           }
 
@@ -279,18 +291,27 @@ export async function POST(request: Request): Promise<Response> {
           }
         }
 
-        // If the final round still executed tools, run one text-only wrap-up turn and surface the limit clearly.
+        // If the final round still executed tools, attempt one tool-disabled wrap-up turn locally;
+        // even if that wrap-up fails, still emit TOOL_LIMIT_NOTICE and `done` (preserving `mutated`).
         if (hitToolLimit && !request.signal.aborted) {
-          await streamTurnWithSeparator([]);
-          const prefix = accumulatedText.trim() ? "\n\n" : "";
-          emitTextChunk(`${prefix}${TOOL_LIMIT_NOTICE}`);
+          try {
+            const wrapUp = await streamTurnWithSeparator(true);
+            lastTextTruncated = Boolean(wrapUp.truncatedByMaxTokens);
+          } catch {
+            // Fall through to emit the tool-limit notice and persist the completed tool calls.
+          }
+          appendNotice(TOOL_LIMIT_NOTICE);
+        }
+
+        if (lastTextTruncated && !request.signal.aborted) {
+          appendNotice(MAX_TOKENS_NOTICE);
         }
 
         const finalContent =
           accumulatedText.trim() ||
           (allToolCalls.length > 0 ? allToolCalls.map((t) => `• ${t.summary}`).join("\n") : "");
 
-        const { message: savedMessage, sessionDeleted } = trySaveAssistantTurn(
+        const { message: savedMessage, sessionDeleted, saveError } = trySaveAssistantTurn(
           activeSession.id,
           finalContent,
           allToolCalls,
@@ -298,6 +319,8 @@ export async function POST(request: Request): Promise<Response> {
 
         if (sessionDeleted) {
           send({ type: "error", message: "This chat session was deleted before the reply finished." });
+        } else if (saveError) {
+          send({ type: "error", message: saveError });
         } else {
           send({
             type: "done",
