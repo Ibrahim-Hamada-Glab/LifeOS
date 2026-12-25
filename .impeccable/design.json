@@ -218,11 +218,11 @@
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "Dashboard greeting and note title."
+        "purpose": "Note title."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Page titles and headline numbers."
+        "purpose": "Page titles, headline numbers and the dashboard greeting."
       },
       "subhead": {
         "displayName": "Subhead",
@@ -386,6 +386,11 @@
         "section": "typography"
       },
       {
+        "name": "The Numbers Stay Put Rule",
+        "body": "Wrap counts such as \"2 of 8 tasks\" in `bdi`, and give number-only values `dir=\"ltr\"`, so right-to-left does not reorder them. A title with `dir=\"auto\"` is only as wide as its text, so it stays beside its icon.",
+        "section": "typography"
+      },
+      {
         "name": "The Mirror Rule",
         "body": "Use logical properties (`ms`, `me`, `ps`, `pe`, `start`, `end`) for position and spacing. Directional icons flip in right-to-left.",
         "section": "layout"
@@ -416,6 +421,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "5be5040efe5c6cf24ed833666616a6073f576fe5509c41ee3332cd771072e4e5"
+    "digest": "79a8167ad79438859b3e4df3a031c6187b6219e5bf1556e36ab024e93927b728"
   }
 }
