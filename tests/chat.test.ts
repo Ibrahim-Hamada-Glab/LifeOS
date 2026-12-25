@@ -2,7 +2,8 @@ import { mkdtempSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildSystemPrompt } from "@/app/api/chat/_lib/prompt";
 import {
   parseToolArgs,
@@ -34,11 +35,17 @@ import { CHAT_TOOLS, normalizeArgs, runChatTool } from "@/app/api/chat/_lib/tool
 import { isHttpUrl, type ChatStreamEvent } from "@/app/api/chat/_lib/types";
 import { POST as chatPost } from "@/app/api/chat/route";
 import { GET as sessionsGet } from "@/app/api/chat/sessions/route";
-import { upsertSessionList } from "@/components/chat/chat-client";
+import {
+  appendSessionPage,
+  resolveInitialSessions,
+  upsertSessionList,
+  type ChatSessionsPage,
+} from "@/components/chat/chat-client";
 import { isSafeHref } from "@/components/chat/markdown-content";
+import { getDb } from "@/db/client";
 import { listHabitLogs } from "@/services/habits";
 import { getJournalEntry } from "@/services/journal";
-import { createPage, getPage } from "@/services/pages";
+import { createPage, deletePage, getPage } from "@/services/pages";
 import { createProject } from "@/services/projects";
 import { getSettings } from "@/services/settings";
 import { getTask, listTasks } from "@/services/tasks";
@@ -122,6 +129,29 @@ describe("URL, link safety, and pure helpers", () => {
 
     const inserted = upsertSessionList(promoted, "c", "Third", "2026-01-06");
     expect(inserted.map((s) => s.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("keeps exact DB offset when deep-linking an older session and merges later pages without skipping rows", () => {
+    const mk = (n: number) => ({
+      id: `s-${n}`,
+      title: `Chat ${n}`,
+      createdAt: "2026-01-01",
+      updatedAt: "2026-01-01",
+    });
+    const page1 = [mk(0), mk(1)];
+    const page2 = [mk(2), mk(3)];
+    const deepLinked = mk(3);
+
+    const initial = resolveInitialSessions(page1, deepLinked.id, (id) => (id === deepLinked.id ? deepLinked : null));
+    expect(initial.initialSessionId).toBe("s-3");
+    expect(initial.loadedOffset).toBe(2);
+    expect(initial.pinnedSessionId).toBe("s-3");
+    expect(initial.sessions.map((s) => s.id)).toEqual(["s-0", "s-1", "s-3"]);
+
+    // Fetching at loadedOffset = 2 returns [s-2, s-3] without skipping s-2 and deduplicates s-3 in order.
+    const merged = appendSessionPage(initial.sessions, page2, initial.pinnedSessionId);
+    expect(merged.pinnedSessionId).toBeNull();
+    expect(merged.sessions.map((s) => s.id)).toEqual(["s-0", "s-1", "s-2", "s-3"]);
   });
 
   it("parses chunked SSE frames across arbitrary byte splits", async () => {
@@ -311,6 +341,27 @@ describe("workspace tools and active context prompt", () => {
     expect(runChatTool("lt", "list_tasks", { status: "done" }).ok).toBe(true);
   });
 
+  it("filters notes by tag in SQL before the 100-row cap and reports truncation when capped", () => {
+    const oldTagged = createPage({ title: "Old Recipe Note", tags: ["Recipes"] });
+    const bulkIds: string[] = [oldTagged.id];
+    for (let i = 0; i < 105; i++) {
+      bulkIds.push(createPage({ title: `Bulk note ${i}` }).id);
+    }
+
+    try {
+      const byTag = runChatTool("tag-1", "list_notes", { tag: "recipes" });
+      expect(byTag.ok).toBe(true);
+      expect((byTag.result as Array<{ id: string }>).map((n) => n.id)).toEqual([oldTagged.id]);
+
+      const capped = runChatTool("cap-1", "list_notes", {});
+      expect(capped.ok).toBe(true);
+      expect(capped.result as unknown[]).toHaveLength(100);
+      expect(capped.summary).toContain("more exist");
+    } finally {
+      for (const id of bulkIds) deletePage(id);
+    }
+  });
+
   it("wraps active note and project context in untrusted_workspace_data fences and escapes tag variants", () => {
     const note = createPage({
       title: "Untrusted Note",
@@ -340,15 +391,33 @@ describe("chat sessions and SQL-limited history", () => {
     expect(listChatMessages(s.id)).toEqual([]);
   });
 
-  it("paginates sessions via GET /api/chat/sessions with X-Total-Count and X-Has-More headers", async () => {
+  it("paginates sessions via GET /api/chat/sessions across multiple pages", async () => {
     const created = [createChatSession("Page 1"), createChatSession("Page 2"), createChatSession("Page 3")];
     try {
-      const res = await sessionsGet(new Request("http://localhost/api/chat/sessions?limit=2&offset=0"));
-      expect(res.status).toBe(200);
-      const rows = (await res.json()) as Array<{ id: string }>;
-      expect(rows).toHaveLength(2);
-      expect(Number(res.headers.get("X-Total-Count"))).toBeGreaterThanOrEqual(3);
-      expect(res.headers.get("X-Has-More")).toBe("true");
+      const res1 = await sessionsGet(
+        new Request("http://localhost/api/chat/sessions?limit=2&offset=0"),
+        { params: Promise.resolve({}) },
+      );
+      expect(res1.status).toBe(200);
+      const page1 = (await res1.json()) as ChatSessionsPage;
+      expect(page1.sessions).toHaveLength(2);
+      expect(page1.totalCount).toBeGreaterThanOrEqual(3);
+      expect(page1.hasMore).toBe(true);
+
+      const res2 = await sessionsGet(
+        new Request("http://localhost/api/chat/sessions?limit=2&offset=2"),
+        { params: Promise.resolve({}) },
+      );
+      expect(res2.status).toBe(200);
+      const page2 = (await res2.json()) as ChatSessionsPage;
+      expect(page2.sessions.length).toBeGreaterThanOrEqual(1);
+      expect(page2.sessions.some((s) => page1.sessions.some((p) => p.id === s.id))).toBe(false);
+
+      const bad = await sessionsGet(
+        new Request("http://localhost/api/chat/sessions?limit=999"),
+        { params: Promise.resolve({}) },
+      );
+      expect(bad.status).toBe(400);
     } finally {
       for (const item of created) deleteChatSession(item.id);
     }
@@ -373,11 +442,13 @@ describe("provider adapters, schema conversion, and argument parsing", () => {
     expect(parseToolArgs("{bad json", false).parseError).toMatch(/not valid JSON/);
   });
 
-  it("handles OpenAI parallel tool calls when index is omitted or repeated with new ids", async () => {
+  it("handles OpenAI parallel tool calls when index is omitted, repeated with new ids, or chunked with fresh ids", async () => {
     mockHandler = (_, __, res) => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "get_note", arguments: '{"id":' } }] } }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"1"}' } }] } }] })}\n\n`);
+      // Arguments-only continuation carrying a fresh id on the same index should stay on c1
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1-part2", function: { arguments: '"1"}' } }] } }] })}\n\n`);
+      // New tool name on the same index should allocate a separate slot
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c2", function: { name: "list_tasks", arguments: "{}" } }] } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ id: "c3", function: { name: "list_projects", arguments: "{}" } }] } }] })}\n\n`);
       res.write("data: [DONE]\n\n");
@@ -621,5 +692,54 @@ describe("POST /api/chat route behavior", () => {
     );
     const events = await readChatEvents(res);
     expect(events.some((e) => e.type === "error" && e.message.includes("deleted"))).toBe(true);
+  });
+
+  it("emits an SSE error event with mutated=true and logs when saving the assistant reply fails", async () => {
+    updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
+    const db = getDb();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let round = 0;
+
+    mockHandler = (_, __, res) => {
+      round++;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (round === 1) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "save_err_1", function: { name: "create_task", arguments: '{"title":"Persisted before save error"}' } }] } }] })}\n\n`);
+      } else {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Task created!" } }] })}\n\n`);
+      }
+      res.write("data: [DONE]\n\n");
+      res.end();
+    };
+
+    db.run(sql`
+      CREATE TRIGGER fail_assistant_insert
+      BEFORE INSERT ON chatMessages
+      WHEN NEW.role = 'assistant'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated disk full');
+      END;
+    `);
+
+    try {
+      const res = await chatPost(
+        new Request("http://localhost/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "Save error test" }),
+        }),
+      );
+      const events = await readChatEvents(res);
+      const errEvt = events.find((e) => e.type === "error");
+      expect(errEvt?.type).toBe("error");
+      if (errEvt?.type === "error") {
+        expect(errEvt.message).toContain("simulated disk full");
+        expect(errEvt.mutated).toBe(true);
+      }
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_insert;`);
+      errorSpy.mockRestore();
+    }
   });
 });

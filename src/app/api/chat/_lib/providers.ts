@@ -607,15 +607,23 @@ async function streamOpenAiCompatible(options: StreamProviderOptions): Promise<P
         if (tc.id && indexById.has(tc.id)) {
           idx = indexById.get(tc.id)!;
         } else if (tc.id) {
-          // New call id: use tc.index only if unoccupied (prevents merging when servers repeat index: 0).
-          if (typeof tc.index === "number" && !toolAccumulator.has(tc.index)) {
-            idx = tc.index;
-            if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
+          if (typeof tc.index === "number") {
+            const mappedSlot = rawIndexToSlot.get(tc.index) ?? tc.index;
+            if (!toolAccumulator.has(mappedSlot)) {
+              idx = mappedSlot;
+              if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;
+            } else if (tc.function?.name) {
+              // New tool call sharing a repeated index: allocate a new slot.
+              idx = nextImplicitSlot++;
+            } else {
+              // Arguments-only continuation from a server emitting a fresh id per chunk.
+              idx = mappedSlot;
+            }
+            rawIndexToSlot.set(tc.index, idx);
           } else {
             idx = nextImplicitSlot++;
           }
           indexById.set(tc.id, idx);
-          if (typeof tc.index === "number") rawIndexToSlot.set(tc.index, idx);
         } else if (typeof tc.index === "number") {
           idx = rawIndexToSlot.get(tc.index) ?? tc.index;
           if (idx >= nextImplicitSlot) nextImplicitSlot = idx + 1;

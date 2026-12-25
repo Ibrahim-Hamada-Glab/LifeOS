@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { PROJECT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, journalEntries, pages, projects } from "@/db/schema";
@@ -67,29 +67,39 @@ export function normalizeArgs(
   return out;
 }
 
-function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean } = {}) {
-  return getDb()
+function queryPagesFiltered(filter: { projectId?: string; favoritesOnly?: boolean; tag?: string } = {}) {
+  const needle = filter.tag?.toLowerCase();
+  const rows = getDb()
     .select(pageSummaryColumns)
     .from(pages)
     .where(
       and(
         filter.projectId ? eq(pages.projectId, filter.projectId) : undefined,
         filter.favoritesOnly ? eq(pages.isFavorite, true) : undefined,
+        needle
+          ? sql`EXISTS (SELECT 1 FROM json_each(${pages.tags}) WHERE lower(json_each.value) = ${needle})`
+          : undefined,
       ),
     )
     .orderBy(desc(pages.isFavorite), desc(pages.updatedAt))
-    .limit(MAX_TOOL_LIST_ROWS)
+    .limit(MAX_TOOL_LIST_ROWS + 1)
     .all();
+
+  const truncated = rows.length > MAX_TOOL_LIST_ROWS;
+  return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
 }
 
 function queryProjectsFiltered(status?: (typeof PROJECT_STATUSES)[number]) {
-  return getDb()
+  const rows = getDb()
     .select()
     .from(projects)
     .where(status ? eq(projects.status, status) : undefined)
     .orderBy(desc(projects.createdAt))
-    .limit(MAX_TOOL_LIST_ROWS)
+    .limit(MAX_TOOL_LIST_ROWS + 1)
     .all();
+
+  const truncated = rows.length > MAX_TOOL_LIST_ROWS;
+  return { items: truncated ? rows.slice(0, MAX_TOOL_LIST_ROWS) : rows, truncated };
 }
 
 function queryRecentJournalEntries(limit: number) {
@@ -138,8 +148,8 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         if (!(err instanceof NotFoundError)) throw err;
       }
 
-      const activeProjects = queryProjectsFiltered("active");
-      const pinnedNotes = queryPagesFiltered({ favoritesOnly: true });
+      const activeProjects = queryProjectsFiltered("active").items;
+      const pinnedNotes = queryPagesFiltered({ favoritesOnly: true }).items;
 
       return {
         summary: `Loaded today's summary (${plural(dueToday.length, "task")} due today, ${plural(overdue.length, "overdue")})`,
@@ -202,14 +212,16 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
         })
         .parse(args);
 
-      let notes = queryPagesFiltered({ projectId: filter.projectId, favoritesOnly: filter.favoritesOnly });
-      if (filter.tag) {
-        const needle = filter.tag.toLowerCase();
-        notes = notes.filter((n) => n.tags.some((t) => t.toLowerCase() === needle));
-      }
+      const { items: notes, truncated } = queryPagesFiltered({
+        projectId: filter.projectId,
+        favoritesOnly: filter.favoritesOnly,
+        tag: filter.tag,
+      });
 
       return {
-        summary: `Listed ${plural(notes.length, "note")}`,
+        summary: truncated
+          ? `Listed first ${notes.length} notes (more exist; refine filters)`
+          : `Listed ${plural(notes.length, "note")}`,
         result: notes,
       };
     },
@@ -271,9 +283,11 @@ export const CHAT_TOOLS: readonly ChatToolDefinition[] = [
     pendingLabel: () => "Listing projects…",
     execute: (args) => {
       const { status } = z.object({ status: z.enum(PROJECT_STATUSES).optional() }).parse(args);
-      const items = queryProjectsFiltered(status);
+      const { items, truncated } = queryProjectsFiltered(status);
       return {
-        summary: `Listed ${plural(items.length, "project")}`,
+        summary: truncated
+          ? `Listed first ${items.length} projects (more exist; refine filters)`
+          : `Listed ${plural(items.length, "project")}`,
         result: items,
       };
     },

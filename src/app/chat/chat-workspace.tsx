@@ -13,9 +13,15 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { MAX_SESSION_TITLE, type ChatContext, type ChatSessionDTO } from "@/app/api/chat/_lib/types";
+import {
+  DEFAULT_SESSION_LIST_LIMIT,
+  MAX_SESSION_TITLE,
+  type ChatContext,
+  type ChatSessionDTO,
+} from "@/app/api/chat/_lib/types";
 import { ChatSlideOver } from "@/components/chat/ChatSlideOver";
 import {
+  appendSessionPage,
   deleteChatSession,
   fetchChatSessionsPage,
   renameChatSession,
@@ -25,11 +31,11 @@ import { ChatThreadView } from "@/components/chat/chat-thread-view";
 import { Modal } from "@/components/modal";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
 
-const SESSION_PAGE_SIZE = 200;
-
 type ChatWorkspaceProps = {
   initialSessions: ChatSessionDTO[];
   initialTotalCount: number;
+  initialLoadedOffset: number;
+  initialPinnedSessionId: string | null;
   initialSessionId: string | null;
   initialContext?: ChatContext;
 };
@@ -50,12 +56,16 @@ function formatThreadTime(iso: string): string {
 export function ChatWorkspace({
   initialSessions,
   initialTotalCount,
+  initialLoadedOffset,
+  initialPinnedSessionId,
   initialSessionId,
   initialContext,
 }: ChatWorkspaceProps) {
   const searchId = useId();
   const [sessions, setSessions] = useState<ChatSessionDTO[]>(initialSessions);
   const [totalSessionsCount, setTotalSessionsCount] = useState(initialTotalCount);
+  const [loadedOffset, setLoadedOffset] = useState(initialLoadedOffset);
+  const [pinnedSessionId, setPinnedSessionId] = useState<string | null>(initialPinnedSessionId);
   const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId);
   const [filterText, setFilterText] = useState("");
@@ -85,12 +95,12 @@ export function ChatWorkspace({
     wasSlideOverOpenRef.current = slideOverOpen;
     if (!justClosed) return;
 
-    fetchChatSessionsPage(SESSION_PAGE_SIZE, 0)
+    fetchChatSessionsPage(DEFAULT_SESSION_LIST_LIMIT, 0)
       .then(({ sessions: loaded, totalCount }) => {
-        setSessions((prev) => {
-          const loadedIds = new Set(loaded.map((s) => s.id));
-          return [...loaded, ...prev.filter((s) => !loadedIds.has(s.id))];
-        });
+        // Replace with fresh server state so chats deleted elsewhere are dropped and offsets stay exact.
+        setSessions(loaded);
+        setLoadedOffset(loaded.length);
+        setPinnedSessionId(null);
         setTotalSessionsCount(totalCount);
         setSidebarError("");
       })
@@ -110,25 +120,36 @@ export function ChatWorkspace({
     [sessions, activeSessionId],
   );
 
-  const handleSessionChange = useCallback((sessionId: string, title: string, created: boolean) => {
-    if (created) {
-      setActiveSessionId(sessionId);
-      setTotalSessionsCount((n) => n + 1);
-    }
-    setSessions((prev) => upsertSessionList(prev, sessionId, title));
-  }, []);
+  const handleSessionChange = useCallback(
+    (sessionId: string, title: string, created: boolean) => {
+      if (created) {
+        setActiveSessionId(sessionId);
+        setTotalSessionsCount((n) => n + 1);
+        setLoadedOffset((o) => o + 1);
+      } else if (sessionId === pinnedSessionId) {
+        // Updating a pinned older session moves it to updatedAt DESC position 0 (inside the loaded prefix).
+        setPinnedSessionId(null);
+        setLoadedOffset((o) => o + 1);
+      }
+      setSessions((prev) => upsertSessionList(prev, sessionId, title));
+    },
+    [pinnedSessionId],
+  );
 
   async function loadOlderSessions() {
     if (loadingMoreSessions) return;
     setLoadingMoreSessions(true);
     setSidebarError("");
     try {
-      const { sessions: nextPage, totalCount } = await fetchChatSessionsPage(SESSION_PAGE_SIZE, sessions.length);
+      const { sessions: nextPage, totalCount } = await fetchChatSessionsPage(
+        DEFAULT_SESSION_LIST_LIMIT,
+        loadedOffset,
+      );
+      const reachedPinned = pinnedSessionId !== null && nextPage.some((s) => s.id === pinnedSessionId);
       setTotalSessionsCount(totalCount);
-      setSessions((prev) => {
-        const seen = new Set(prev.map((s) => s.id));
-        return [...prev, ...nextPage.filter((s) => !seen.has(s.id))];
-      });
+      setLoadedOffset((o) => o + nextPage.length);
+      setSessions((prev) => appendSessionPage(prev, nextPage, pinnedSessionId).sessions);
+      if (reachedPinned) setPinnedSessionId(null);
     } catch (cause) {
       setSidebarError(cause instanceof Error ? cause.message : "Could not load older chats.");
     } finally {
@@ -170,6 +191,11 @@ export function ChatWorkspace({
     try {
       await deleteChatSession(id);
       setTotalSessionsCount((n) => Math.max(0, n - 1));
+      if (id === pinnedSessionId) {
+        setPinnedSessionId(null);
+      } else {
+        setLoadedOffset((o) => Math.max(0, o - 1));
+      }
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         if (activeSessionId === id) {
@@ -365,7 +391,7 @@ export function ChatWorkspace({
             })}
           </ul>
         )}
-        {sessions.length < totalSessionsCount && (
+        {loadedOffset < totalSessionsCount && (
           <div className="pt-2">
             <button
               type="button"
@@ -375,7 +401,7 @@ export function ChatWorkspace({
             >
               {loadingMoreSessions
                 ? "Loading older chats…"
-                : `Load older chats (${totalSessionsCount - sessions.length} more)`}
+                : `Load older chats (${totalSessionsCount - loadedOffset} more)`}
             </button>
           </div>
         )}

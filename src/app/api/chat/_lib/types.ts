@@ -1,6 +1,7 @@
 export const AI_PROVIDERS = ["anthropic", "google", "openai"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 export const MAX_SESSION_TITLE = 80;
+export const DEFAULT_SESSION_LIST_LIMIT = 200;
 
 /** True when empty or a valid http:// / https:// URL. */
 export function isHttpUrl(value: string): boolean {
@@ -126,4 +127,4 @@ export type ChatStreamEvent =
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown>; label: string; kind: "read" | "write" }
   | { type: "tool_result"; toolCall: StoredToolCall }
   | { type: "done"; sessionId: string; messageId: string | null; title: string; mutated: boolean }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; mutated?: boolean };

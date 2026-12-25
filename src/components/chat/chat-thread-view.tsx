@@ -392,6 +392,10 @@ export function ChatThreadView({
               }
             } else if (event.type === "error") {
               failAssistantMessage(assistantMsgId, event.message);
+              if (event.mutated) {
+                router.refresh();
+                void reloadWorkspaceContextOptions();
+              }
             }
           },
         });

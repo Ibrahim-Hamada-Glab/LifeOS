@@ -1,10 +1,11 @@
 import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
-import type {
-  ChatContext,
-  ChatMessageDTO,
-  ChatSessionDTO,
-  ChatStreamEvent,
-  PublicAiSettings,
+import {
+  DEFAULT_SESSION_LIST_LIMIT,
+  type ChatContext,
+  type ChatMessageDTO,
+  type ChatSessionDTO,
+  type ChatStreamEvent,
+  type PublicAiSettings,
 } from "@/app/api/chat/_lib/types";
 import { apiFetch } from "@/lib/client-api";
 
@@ -22,6 +23,12 @@ export type ProjectOption = {
   color: string;
 };
 
+export type ChatSessionsPage = {
+  sessions: ChatSessionDTO[];
+  totalCount: number;
+  hasMore: boolean;
+};
+
 /** Inserts or promotes a chat session to the top of the list with an updated timestamp. */
 export function upsertSessionList(
   sessions: ChatSessionDTO[],
@@ -36,25 +43,82 @@ export function upsertSessionList(
   return [entry, ...sessions.filter((s) => s.id !== sessionId)];
 }
 
-export function fetchChatSessions(): Promise<ChatSessionDTO[]> {
-  return apiFetch<ChatSessionDTO[]>("/api/chat/sessions");
+/** Resolves initial page state while keeping server offset separate from any deep-linked older session. */
+export function resolveInitialSessions(
+  pageSessions: ChatSessionDTO[],
+  requestedId: string | null,
+  lookupSession: (id: string) => ChatSessionDTO | null,
+): {
+  sessions: ChatSessionDTO[];
+  initialSessionId: string | null;
+  loadedOffset: number;
+  pinnedSessionId: string | null;
+} {
+  const loadedOffset = pageSessions.length;
+  if (!requestedId) {
+    return {
+      sessions: pageSessions,
+      initialSessionId: pageSessions[0]?.id ?? null,
+      loadedOffset,
+      pinnedSessionId: null,
+    };
+  }
+  if (pageSessions.some((s) => s.id === requestedId)) {
+    return {
+      sessions: pageSessions,
+      initialSessionId: requestedId,
+      loadedOffset,
+      pinnedSessionId: null,
+    };
+  }
+  const older = lookupSession(requestedId);
+  if (older) {
+    return {
+      sessions: [...pageSessions, older],
+      initialSessionId: older.id,
+      loadedOffset,
+      pinnedSessionId: older.id,
+    };
+  }
+  return {
+    sessions: pageSessions,
+    initialSessionId: pageSessions[0]?.id ?? null,
+    loadedOffset,
+    pinnedSessionId: null,
+  };
 }
 
-export async function fetchChatSessionsPage(
-  limit: number,
-  offset: number,
-): Promise<{ sessions: ChatSessionDTO[]; totalCount: number; hasMore: boolean }> {
+/** Appends a newly fetched DB page cleanly, placing any previously pinned older session in its real position. */
+export function appendSessionPage(
+  current: ChatSessionDTO[],
+  nextPage: ChatSessionDTO[],
+  pinnedSessionId: string | null,
+): { sessions: ChatSessionDTO[]; pinnedSessionId: string | null } {
+  const nextIds = new Set(nextPage.map((s) => s.id));
+  const pinnedNowInPage = pinnedSessionId !== null && nextIds.has(pinnedSessionId);
+  // Keep any still-unreached pinned session at the tail so contiguous DB rows remain ordered.
+  const pinnedItem =
+    pinnedSessionId && !pinnedNowInPage ? current.find((s) => s.id === pinnedSessionId) ?? null : null;
+  const base = current.filter((s) => s.id !== pinnedSessionId && !nextIds.has(s.id));
+  const merged = [...base, ...nextPage];
+  if (pinnedItem) merged.push(pinnedItem);
+  return {
+    sessions: merged,
+    pinnedSessionId: pinnedItem ? pinnedItem.id : null,
+  };
+}
+
+export function fetchChatSessionsPage(
+  limit = DEFAULT_SESSION_LIST_LIMIT,
+  offset = 0,
+): Promise<ChatSessionsPage> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  const response = await fetch(`/api/chat/sessions?${params}`);
-  if (!response.ok) {
-    const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Could not load chats (${response.status})`);
-  }
-  const sessions = (await response.json()) as ChatSessionDTO[];
-  const totalHeader = Number(response.headers.get("X-Total-Count"));
-  const totalCount = Number.isFinite(totalHeader) && totalHeader >= 0 ? totalHeader : offset + sessions.length;
-  const hasMore = response.headers.get("X-Has-More") === "true";
-  return { sessions, totalCount, hasMore };
+  return apiFetch<ChatSessionsPage>(`/api/chat/sessions?${params}`);
+}
+
+export async function fetchChatSessions(): Promise<ChatSessionDTO[]> {
+  const page = await fetchChatSessionsPage();
+  return page.sessions;
 }
 
 export function fetchChatSessionDetail(id: string): Promise<{

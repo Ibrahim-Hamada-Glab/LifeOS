@@ -23,6 +23,7 @@ const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const MAX_USER_MESSAGE_CHARS = 16_000;
 const MAX_PATHNAME_CHARS = 300;
 const TOOL_LIMIT_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit for this turn. Send a follow-up message to continue.)*`;
+const TOOL_LIMIT_WRAPUP_FAILED_NOTICE = `*(Reached the ${MAX_TOOL_ROUNDS}-step tool limit and could not generate a final summary. Send a follow-up message to continue.)*`;
 const MAX_TOKENS_NOTICE = "*(Response was truncated because the model reached its output token limit. Ask me to continue if needed.)*";
 
 const chatRequestSchema = z.strictObject({
@@ -292,15 +293,17 @@ export async function POST(request: Request): Promise<Response> {
         }
 
         // If the final round still executed tools, attempt one tool-disabled wrap-up turn locally;
-        // even if that wrap-up fails, still emit TOOL_LIMIT_NOTICE and `done` (preserving `mutated`).
+        // even if that wrap-up fails, log it and still emit the limit notice and `done` (preserving `mutated`).
         if (hitToolLimit && !request.signal.aborted) {
+          let wrapUpFailed = false;
           try {
             const wrapUp = await streamTurnWithSeparator(true);
             lastTextTruncated = Boolean(wrapUp.truncatedByMaxTokens);
-          } catch {
-            // Fall through to emit the tool-limit notice and persist the completed tool calls.
+          } catch (wrapUpError) {
+            wrapUpFailed = true;
+            console.error("Chat wrap-up turn after tool limit failed:", wrapUpError);
           }
-          appendNotice(TOOL_LIMIT_NOTICE);
+          appendNotice(wrapUpFailed ? TOOL_LIMIT_WRAPUP_FAILED_NOTICE : TOOL_LIMIT_NOTICE);
         }
 
         if (lastTextTruncated && !request.signal.aborted) {
@@ -318,9 +321,10 @@ export async function POST(request: Request): Promise<Response> {
         );
 
         if (sessionDeleted) {
-          send({ type: "error", message: "This chat session was deleted before the reply finished." });
+          send({ type: "error", message: "This chat session was deleted before the reply finished.", mutated });
         } else if (saveError) {
-          send({ type: "error", message: saveError });
+          console.error("Failed to save assistant reply:", saveError);
+          send({ type: "error", message: saveError, mutated });
         } else {
           send({
             type: "done",
@@ -331,14 +335,18 @@ export async function POST(request: Request): Promise<Response> {
           });
         }
       } catch (error) {
-        const { sessionDeleted } = trySaveAssistantTurn(activeSession.id, accumulatedText, allToolCalls);
+        const { sessionDeleted, saveError } = trySaveAssistantTurn(activeSession.id, accumulatedText, allToolCalls);
+        if (saveError) {
+          console.error("Failed to save partial assistant reply:", saveError);
+        }
         if (!request.signal.aborted) {
-          const message = sessionDeleted
+          const baseMessage = sessionDeleted
             ? "This chat session was deleted before the reply finished."
             : error instanceof Error
               ? error.message
               : "Chat request failed";
-          send({ type: "error", message });
+          const message = saveError ? `${baseMessage} (${saveError})` : baseMessage;
+          send({ type: "error", message, mutated });
         }
       } finally {
         try {

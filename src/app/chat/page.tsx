@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { countChatSessions, getChatSession, listChatSessions } from "@/app/api/chat/_lib/sessions";
 import type { ChatContext } from "@/app/api/chat/_lib/types";
+import { resolveInitialSessions } from "@/components/chat/chat-client";
 import { NotFoundError } from "@/services/errors";
 import { ChatWorkspace } from "./chat-workspace";
 
@@ -16,26 +17,18 @@ type ChatPageProps = {
 
 export default async function ChatPage({ searchParams }: ChatPageProps) {
   const params = await searchParams;
-  const sessions = listChatSessions();
+  const pageSessions = listChatSessions();
   const totalCount = countChatSessions();
-
   const requestedId = typeof params.session === "string" ? params.session : null;
-  let validRequested: string | null = null;
-  if (requestedId) {
-    if (sessions.some((s) => s.id === requestedId)) {
-      validRequested = requestedId;
-    } else {
-      // Allow direct URLs to chats older than the initial page window.
-      try {
-        const olderSession = getChatSession(requestedId);
-        sessions.push(olderSession);
-        validRequested = olderSession.id;
-      } catch (error) {
-        if (!(error instanceof NotFoundError)) throw error;
-      }
+
+  const initial = resolveInitialSessions(pageSessions, requestedId, (id) => {
+    try {
+      return getChatSession(id);
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
     }
-  }
-  const initialSessionId = validRequested ?? sessions[0]?.id ?? null;
+  });
 
   const initialContext: ChatContext | undefined =
     params.noteId || params.projectId
@@ -47,9 +40,11 @@ export default async function ChatPage({ searchParams }: ChatPageProps) {
 
   return (
     <ChatWorkspace
-      initialSessions={sessions}
+      initialSessions={initial.sessions}
       initialTotalCount={totalCount}
-      initialSessionId={initialSessionId}
+      initialLoadedOffset={initial.loadedOffset}
+      initialPinnedSessionId={initial.pinnedSessionId}
+      initialSessionId={initial.initialSessionId}
       initialContext={initialContext}
     />
   );

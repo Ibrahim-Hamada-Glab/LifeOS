@@ -2,10 +2,15 @@ import { asc, count, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions } from "@/db/schema";
 import { found } from "@/services/errors";
-import { MAX_SESSION_TITLE, type ChatMessageDTO, type ChatSessionDTO, type StoredToolCall } from "./types";
+import {
+  DEFAULT_SESSION_LIST_LIMIT,
+  MAX_SESSION_TITLE,
+  type ChatMessageDTO,
+  type ChatSessionDTO,
+  type StoredToolCall,
+} from "./types";
 
-export { MAX_SESSION_TITLE };
-export const DEFAULT_SESSION_LIST_LIMIT = 200;
+export { DEFAULT_SESSION_LIST_LIMIT, MAX_SESSION_TITLE };
 
 export function deriveSessionTitle(message: string): string {
   const singleLine = message.replace(/\s+/g, " ").trim();

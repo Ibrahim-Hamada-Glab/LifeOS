@@ -17,28 +17,18 @@ const listSessionsQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 });
 
-export async function GET(request: Request): Promise<Response> {
-  try {
-    const query = readQuery(request, listSessionsQuerySchema);
-    const limit = query.limit ?? DEFAULT_SESSION_LIST_LIMIT;
-    const offset = query.offset ?? 0;
-    const rows = listChatSessions(limit, offset);
-    const total = countChatSessions();
-    const hasMore = offset + rows.length < total;
-    return Response.json(rows, {
-      headers: {
-        "X-Total-Count": String(total),
-        "X-Has-More": String(hasMore),
-      },
-    });
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return Response.json({ error: z.prettifyError(error) }, { status: 400 });
-    }
-    console.error(error);
-    return Response.json({ error: "Could not list chat sessions" }, { status: 500 });
-  }
-}
+export const GET = handle((request) => {
+  const query = readQuery(request, listSessionsQuerySchema);
+  const limit = query.limit ?? DEFAULT_SESSION_LIST_LIMIT;
+  const offset = query.offset ?? 0;
+  const sessions = listChatSessions(limit, offset);
+  const totalCount = countChatSessions();
+  return {
+    sessions,
+    totalCount,
+    hasMore: offset + sessions.length < totalCount,
+  };
+});
 
 export const POST = handle(async (request) => {
   const hasJson = request.headers.get("content-type")?.startsWith("application/json");
