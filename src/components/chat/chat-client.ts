@@ -1,13 +1,16 @@
 import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
 import {
   DEFAULT_SESSION_LIST_LIMIT,
+  isRunningStatus,
   type ChatContext,
   type ChatMessageDTO,
   type ChatSessionDTO,
   type ChatStreamEvent,
   type PublicAiSettings,
+  type StoredToolCall,
 } from "@/app/api/chat/_lib/types";
-import { apiFetch, fetchAll } from "@/lib/client-api";
+import { ApiError, apiFetch, fetchAll } from "@/lib/client-api";
+import { markRouterCacheStale } from "@/lib/router-cache";
 
 export type NoteOption = {
   id: string;
@@ -317,6 +320,120 @@ export function deleteChatSession(id: string): Promise<void> {
   return apiFetch<void>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+/** Asks the server to stop the running reply. It ends shortly after, keeping what it wrote so far. */
+export function stopChatReply(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST", body: {} });
+}
+
+const FOLLOW_INTERVAL_MS = 1000;
+const MAX_FOLLOW_FAILURES = 5;
+
+/** Tools that change text the user may have open. The editors must show it before the next autosave. */
+const TEXT_TOOLS = new Set(["update_note", "upsert_journal"]);
+
+export function changedOpenText(call: StoredToolCall): boolean {
+  return call.ok && TEXT_TOOLS.has(call.name);
+}
+
+/** Repeats a request through short network problems. Returns null when aborted. */
+async function fetchPatiently<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T | null> {
+  for (let failures = 0; !signal.aborted; ) {
+    try {
+      const result = await request();
+      return signal.aborted ? null : result;
+    } catch (cause) {
+      if (signal.aborted) return null;
+      failures++;
+      const isGone = cause instanceof ApiError && cause.status === 404;
+      if (isGone || failures >= MAX_FOLLOW_FAILURES) throw cause;
+      await waitForNextPoll();
+    }
+  }
+  return null;
+}
+
+const waitForNextPoll = () => new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
+
+/**
+ * Loads a chat, and follows its reply while one is running on the server.
+ * Resolves with the last messages, or null when it was aborted.
+ */
+export async function followChatSession(params: {
+  sessionId: string;
+  signal: AbortSignal;
+  /** A reply is known to be running, so a failed first load is tried again instead of reported at once. */
+  replyStarted?: boolean;
+  onMessages?: (messages: ChatMessageDTO[], running: boolean) => void;
+  /** The followed reply changed workspace data that is not on screen yet. */
+  onWorkspaceChange?: () => void;
+}): Promise<ChatMessageDTO[] | null> {
+  const { sessionId, signal } = params;
+  let followed = params.replyStarted ?? false;
+  let textChanges = 0;
+  const show = (messages: ChatMessageDTO[]) => {
+    const last = messages.at(-1);
+    const running = last !== undefined && isRunningStatus(last.status);
+    params.onMessages?.(messages, running);
+    followed ||= running;
+    if (!followed) return;
+    const calls = last?.toolCalls ?? [];
+    const newTextChanges = calls.filter(changedOpenText).length;
+    const endedWithChanges = !running && calls.some((call) => call.ok && call.kind === "write");
+    if (newTextChanges > textChanges || endedWithChanges) params.onWorkspaceChange?.();
+    textChanges = newTextChanges;
+  };
+  const load = () => fetchChatSessionDetail(sessionId);
+  const loadLatest = () => apiFetch<ChatMessageDTO>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/reply`);
+
+  let detail = params.replyStarted ? await fetchPatiently(load, signal) : await load();
+  while (detail && !signal.aborted) {
+    let { messages } = detail;
+    let last = messages.at(-1);
+    show(messages);
+
+    // Only the running reply changes, so only that message is loaded again.
+    while (last && isRunningStatus(last.status)) {
+      await waitForNextPoll();
+      const latest: ChatMessageDTO | null = await fetchPatiently(loadLatest, signal);
+      if (!latest) return null;
+      if (latest.id !== last.id) break;
+      last = latest;
+      messages = [...messages.slice(0, -1), latest];
+      show(messages);
+    }
+    if (!last || !isRunningStatus(last.status)) return messages;
+    // The reply was removed because it stopped while empty, or a newer message follows it.
+    detail = await fetchPatiently(load, signal);
+  }
+  return null;
+}
+
+const watchedSessions = new Set<string>();
+
+/** Follows a reply whose chat is no longer on screen, so open pages still show what it changes. */
+export async function watchReplyInBackground(
+  sessionId: string,
+  /** False when the chat was left before it was known whether a reply is running. */
+  replyStarted = true,
+): Promise<void> {
+  if (watchedSessions.has(sessionId)) return;
+  watchedSessions.add(sessionId);
+  const refreshPages = () => markRouterCacheStale(null, { forceImmediate: true });
+  try {
+    await followChatSession({
+      sessionId,
+      signal: new AbortController().signal,
+      replyStarted,
+      onWorkspaceChange: refreshPages,
+    });
+  } catch {
+    // The connection or the chat is gone, so what the reply changed is unknown. Its chat shows how it ended.
+    refreshPages();
+  } finally {
+    watchedSessions.delete(sessionId);
+  }
+}
+
 export function fetchAiSettings(): Promise<PublicAiSettings> {
   return apiFetch<PublicAiSettings>("/api/chat/settings");
 }
@@ -361,7 +478,7 @@ export async function streamChatMessage(params: {
 
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
-    throw new Error(failure?.error ?? `Chat request failed (${response.status})`);
+    throw new ApiError(failure?.error ?? `Chat request failed (${response.status})`, response.status);
   }
 
   if (!response.body) {

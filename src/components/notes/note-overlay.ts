@@ -13,6 +13,8 @@ export type NoteMetadataFields = {
 
 export type NoteMetadataField = keyof NoteMetadataFields;
 
+const METADATA_FIELDS: readonly NoteMetadataField[] = ["icon", "isFavorite", "projectId", "parentId", "tags"];
+
 export type LoadableNote = {
   id: string;
   title: string;
@@ -27,6 +29,28 @@ export function overlayUnsavedNote<T extends LoadableNote>(full: T, unsaved: Not
     title: typeof unsaved.title === "string" ? unsaved.title : full.title,
     content: typeof unsaved.content === "string" ? unsaved.content : full.content,
   };
+}
+
+/**
+ * Text of a server version that is not on screen, because it was written elsewhere.
+ * Fields the user is editing are left out. Null when the version is not newer than the one on screen.
+ */
+export function textChangedElsewhere(
+  server: LoadableNote & { updatedAt: string },
+  shown: { title: string; content: string; updatedAt: string | null },
+  unsaved: NoteAutosavePatch | null,
+  normalize: (content: string) => string,
+): NoteAutosavePatch | null {
+  // Saves of text and of metadata run side by side, so an older response can arrive last.
+  if (shown.updatedAt !== null && server.updatedAt <= shown.updatedAt) return null;
+  const changed: NoteAutosavePatch = {};
+  // A blank title is never saved: the user has just cleared it to type a new one.
+  const editingTitle = unsaved?.title !== undefined || shown.title.trim() === "";
+  if (!editingTitle && server.title !== shown.title) changed.title = server.title;
+  if (unsaved?.content === undefined && normalize(server.content) !== normalize(shown.content)) {
+    changed.content = server.content;
+  }
+  return changed;
 }
 
 /**
@@ -50,6 +74,8 @@ type FieldState<V> = {
   seq: number;
   inFlight: number;
   committed: V;
+  /** The newest edit, which is on its way to the server while inFlight is above zero. */
+  latest: V;
 };
 
 type NoteMetaSlot = {
@@ -101,15 +127,40 @@ export class MetadataUpdater<R> {
   /** Seeds or refreshes server-confirmed metadata baselines when a note loads (without overwriting in-flight fields). */
   syncCommitted(pageId: string, values: NoteMetadataFields) {
     const slot = this.getSlot(pageId);
-    const keys: NoteMetadataField[] = ["icon", "isFavorite", "projectId", "parentId", "tags"];
-    for (const key of keys) {
+    for (const key of METADATA_FIELDS) {
       const existing = slot.fields[key];
       if (!existing) {
-        slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key] } as never;
+        slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key], latest: values[key] } as never;
       } else if (existing.inFlight === 0) {
         existing.committed = values[key] as never;
       }
     }
+  }
+
+  /**
+   * Records the values of a newer server version, and returns those that were changed elsewhere.
+   * A field with an edit on its way keeps showing that edit, but rolls back to the new value.
+   */
+  takeServerValues(pageId: string, values: NoteMetadataFields): Partial<NoteMetadataFields> {
+    const slot = this.getSlot(pageId);
+    const changed: Partial<NoteMetadataFields> = {};
+    const take = <K extends NoteMetadataField>(key: K) => {
+      const state = slot.fields[key] as FieldState<NoteMetadataFields[K]> | undefined;
+      const isSame = state !== undefined && JSON.stringify(state.committed) === JSON.stringify(values[key]);
+      if (isSame) return;
+      if (state) state.committed = values[key];
+      else slot.fields[key] = { seq: 0, inFlight: 0, committed: values[key], latest: values[key] } as never;
+      if (!state?.inFlight) changed[key] = values[key];
+    };
+    METADATA_FIELDS.forEach((key) => take(key));
+    return changed;
+  }
+
+  /** Overlays metadata edits still on their way onto a loaded server note, which may be older than them. */
+  overlayPending<T extends NoteMetadataFields>(pageId: string, full: T): T {
+    const fields = this.slots.get(pageId)?.fields ?? {};
+    const pending = METADATA_FIELDS.filter((key) => (fields[key]?.inFlight ?? 0) > 0);
+    return { ...full, ...Object.fromEntries(pending.map((key) => [key, fields[key]?.latest])) };
   }
 
   /** Cancels tracking for a deleted note so any in-flight response/error is ignored. */
@@ -130,12 +181,13 @@ export class MetadataUpdater<R> {
     const slot = this.getSlot(pageId);
     let fieldState = slot.fields[field] as FieldState<NoteMetadataFields[K]> | undefined;
     if (!fieldState) {
-      fieldState = { seq: 0, inFlight: 0, committed: baselineValue };
+      fieldState = { seq: 0, inFlight: 0, committed: baselineValue, latest: nextValue };
       slot.fields[field] = fieldState as never;
     }
 
     const mySeq = (fieldState.seq += 1);
     fieldState.inFlight += 1;
+    fieldState.latest = nextValue;
     const myGen = slot.generation;
 
     const run = slot.chain.then(async (): Promise<boolean> => {

@@ -8,6 +8,7 @@ import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-q
 import { useShell } from "@/components/shell/shell-context";
 import { addDays } from "@/lib/date";
 import {
+  findOutdatedDates,
   overlayUnsavedJournal,
   parseGuidedJournal,
   resolveJournalDateSync,
@@ -51,12 +52,23 @@ function formatShortDate(iso: string): string {
   );
 }
 
+async function fetchJournalEntry(date: string): Promise<JournalEntryItem | null> {
+  const response = await fetch(`/api/journal/${date}`);
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
+  }
+  return response.json();
+}
+
 export function DailyJournal({
   today,
   initialDate,
   isActive,
   journalCacheRef,
   recentEntries,
+  serverEntry,
   onEntrySaved,
 }: {
   today: string;
@@ -64,6 +76,8 @@ export function DailyJournal({
   isActive: boolean;
   journalCacheRef: MutableRefObject<Map<string, JournalEntryItem | null>>;
   recentEntries: JournalSummaryItem[];
+  /** The entry of the URL's date, as of the last page load or refresh. */
+  serverEntry: JournalEntryItem | null;
   onEntrySaved: (entry: JournalEntryItem) => void;
 }) {
   const searchParams = useSearchParams();
@@ -164,15 +178,7 @@ export function DailyJournal({
       } else {
         setLoadingDate(true);
         try {
-          const response = await fetch(`/api/journal/${nextDate}`);
-          if (response.status === 404) {
-            loaded = null;
-          } else if (!response.ok) {
-            const failure = await response.json().catch(() => null);
-            throw new Error(failure?.error ?? `Could not load journal (${response.status})`);
-          } else {
-            loaded = await response.json();
-          }
+          loaded = await fetchJournalEntry(nextDate);
           journalCacheRef.current.set(nextDate, loaded);
         } catch (cause) {
           if (seq === switchSeqRef.current) {
@@ -203,6 +209,35 @@ export function DailyJournal({
     },
     [flushCurrentDate, journalCacheRef, notify],
   );
+
+  // Entries changed elsewhere, such as by the AI chat, must replace the cached ones,
+  // or the next autosave would overwrite them with the old text.
+  useEffect(() => {
+    const cache = journalCacheRef.current;
+    const hasUnsaved = (date: string) => Boolean(queueRef.current?.getUnsaved(date));
+    // The recent entries cover a limited period, so the entry of the URL's date is checked as well.
+    const serverEntries = serverEntry ? [...recentEntries, serverEntry] : recentEntries;
+    for (const date of findOutdatedDates(serverEntries, cache, hasUnsaved)) {
+      if (date !== activeDateRef.current) {
+        cache.delete(date);
+        continue;
+      }
+      // The old entry stays cached until the new one is here, so a failed load is tried again on the next refresh.
+      const outdated = cache.get(date);
+      fetchJournalEntry(date)
+        .then((entry) => {
+          // Skip when the user typed or saved in the meantime.
+          if (cache.get(date) !== outdated || hasUnsaved(date)) return;
+          cache.set(date, entry);
+          if (date !== activeDateRef.current) return;
+          setSections(parseGuidedJournal(entry?.content ?? ""));
+          setMood(entry?.mood ?? null);
+        })
+        .catch((cause) => {
+          notifyRef.current(cause instanceof Error ? cause.message : "Could not load journal entry.");
+        });
+    }
+  }, [recentEntries, serverEntry, journalCacheRef]);
 
   // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
   const urlDate = searchParams.get("date");

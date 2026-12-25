@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { isDateRangeCovered, mergeDateRanges } from "@/components/calendar/date-ranges";
 import {
   extractJournalPreview,
+  findOutdatedDates,
   overlayUnsavedJournal,
   parseGuidedJournal,
   resolveJournalDateSync,
@@ -18,7 +19,12 @@ import {
   insertImages,
   markdownToBlocks,
 } from "@/components/notes/blocks";
-import { applyMetadataSummaryPatch, MetadataUpdater, overlayUnsavedNote } from "@/components/notes/note-overlay";
+import {
+  applyMetadataSummaryPatch,
+  textChangedElsewhere,
+  MetadataUpdater,
+  overlayUnsavedNote,
+} from "@/components/notes/note-overlay";
 import { ORDER_STEP, reorderKanbanColumn } from "@/components/tasks/kanban-order";
 
 describe("Note images", () => {
@@ -630,5 +636,71 @@ describe("Serialized MetadataUpdater and summary patching", () => {
     expect(next.title).toBe("Locally typed newer title");
     expect(next.isFavorite).toBe(true);
     expect(next.updatedAt).toBe("2026-12-25T10:01:00Z");
+  });
+});
+
+describe("text written elsewhere", () => {
+  const shown = { title: "Old", content: "old", updatedAt: "1" };
+  const server = { id: "n", title: "New", content: "new", updatedAt: "2" };
+  const normalize = (content: string) => blocksToMarkdown(markdownToBlocks(content));
+
+  it("takes newer text, but not fields the user is editing", () => {
+    expect(textChangedElsewhere(server, shown, null, normalize)).toEqual({ title: "New", content: "new" });
+    expect(textChangedElsewhere(server, shown, { content: "typing" }, normalize)).toEqual({ title: "New" });
+    expect(textChangedElsewhere(server, shown, { title: "typing" }, normalize)).toEqual({ content: "new" });
+    expect(textChangedElsewhere(server, { ...shown, title: "" }, null, normalize)).toEqual({ content: "new" });
+  });
+
+  it("ignores a save response that is older than the text on screen", () => {
+    expect(textChangedElsewhere({ ...server, updatedAt: "0" }, shown, null, normalize)).toBeNull();
+  });
+
+  it("does not take an empty block on screen for a change", () => {
+    const withEmptyBlock = { ...shown, title: "New", content: "a\n\n\n\nb" };
+    expect(textChangedElsewhere({ ...server, content: "a\n\nb" }, withEmptyBlock, null, normalize)).toEqual({});
+  });
+
+  it("takes metadata changed elsewhere, except a field whose edit is on its way", async () => {
+    const old = { icon: null, isFavorite: false, projectId: null, parentId: null, tags: ["a"] };
+    let fail = () => {};
+    const rolledBack: unknown[] = [];
+    const updater = new MetadataUpdater<void>({
+      send: () => new Promise<void>((_, reject) => (fail = () => reject(new Error("offline")))),
+      onRollback: (_id, field, value) => rolledBack.push([field, value]),
+    });
+    updater.syncCommitted("n", old);
+    expect(updater.takeServerValues("n", { ...old, tags: ["a"] })).toEqual({});
+
+    const update = updater.update("n", "icon", "mine", null);
+    await Promise.resolve();
+    expect(updater.takeServerValues("n", { ...old, icon: "ai", tags: ["a", "b"] })).toEqual({ tags: ["a", "b"] });
+    fail();
+    await update;
+    expect(rolledBack).toEqual([["icon", "ai"]]);
+  });
+
+  it("shows a metadata edit still on its way when its note is opened again", async () => {
+    const old = { icon: null, isFavorite: false, projectId: null, parentId: null, tags: ["a"] };
+    let finish = () => {};
+    const updater = new MetadataUpdater<void>({ send: () => new Promise<void>((resolve) => (finish = resolve)) });
+    updater.syncCommitted("n", old);
+    const update = updater.update("n", "tags", ["a", "x"], old.tags);
+    expect(updater.overlayPending("n", old)).toEqual({ ...old, tags: ["a", "x"] });
+    await Promise.resolve();
+    finish();
+    await update;
+    expect(updater.overlayPending("n", old)).toEqual(old);
+  });
+
+  it("finds cached journal entries that the server has a newer version of", () => {
+    const cache = new Map([
+      ["2026-01-01", { updatedAt: "1" }],
+      ["2026-01-02", null],
+      ["2026-01-03", { updatedAt: "2" }],
+      ["2026-01-04", { updatedAt: "1" }],
+    ]);
+    const dates = ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"];
+    const server = dates.map((date) => ({ date, updatedAt: "2" }));
+    expect(findOutdatedDates(server, cache, (date) => date === "2026-01-04")).toEqual(["2026-01-01", "2026-01-02"]);
   });
 });

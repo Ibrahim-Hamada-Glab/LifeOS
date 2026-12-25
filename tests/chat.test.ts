@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildSystemPrompt } from "@/app/api/chat/_lib/prompt";
 import {
@@ -12,16 +12,18 @@ import {
   toStandardJsonSchema,
 } from "@/app/api/chat/_lib/providers";
 import {
-  appendChatMessage,
   createChatSession,
   deleteChatSession,
   deriveSessionTitle,
+  discardReply,
+  getChatSession,
   getChatSessionWithMessages,
   listChatMessages,
   listChatSessions,
   listRecentChatMessages,
   MAX_SESSION_TITLE,
   renameChatSession,
+  startReply,
 } from "@/app/api/chat/_lib/sessions";
 import {
   getAiSettings,
@@ -34,6 +36,7 @@ import { iterateSseFrames } from "@/app/api/chat/_lib/sse";
 import { CHAT_TOOLS, normalizeArgs, runChatTool } from "@/app/api/chat/_lib/tools";
 import { isHttpUrl, type ChatStreamEvent } from "@/app/api/chat/_lib/types";
 import { POST as chatPost } from "@/app/api/chat/route";
+import { POST as stopPost } from "@/app/api/chat/sessions/[id]/stop/route";
 import { GET as sessionsGet } from "@/app/api/chat/sessions/route";
 import {
   applySessionDelete,
@@ -41,15 +44,20 @@ import {
   applySessionUpdate,
   createRefreshCoordinator,
   fetchWorkspaceContextOptions,
+  followChatSession,
   refreshSessionList,
   resolveInitialSessions,
+  streamChatMessage,
   upsertSessionList,
+  watchReplyInBackground,
   type ChatSessionsPage,
   type SessionListState,
 } from "@/components/chat/chat-client";
 import { isSafeHref } from "@/components/chat/markdown-content";
 import { getDb } from "@/db/client";
+import { chatMessages } from "@/db/schema";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from "@/lib/limits";
+import { onImmediateRouterRefresh } from "@/lib/router-cache";
 import { listHabitLogs } from "@/services/habits";
 import { getJournalEntry } from "@/services/journal";
 import { createPage, deletePage, getPage } from "@/services/pages";
@@ -57,12 +65,28 @@ import { createProject } from "@/services/projects";
 import { getSettings } from "@/services/settings";
 import { getTask, listTasks } from "@/services/tasks";
 
+// after() only works inside a Next.js request.
+vi.mock("next/server", () => ({ after: () => {} }));
+
 let mockServer: http.Server;
 let mockBaseUrl = "";
 let mockHandler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void | Promise<void> = (_, __, res) => {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end("data: [DONE]\n\n");
 };
+
+/** Progress is saved about once a second, so waiting for it needs more than the default second. */
+const WAIT = { timeout: 4000, interval: 50 };
+
+const stopReply = (id: string) =>
+  stopPost(
+    new Request(`http://localhost/api/chat/sessions/${id}/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+    { params: Promise.resolve({ id }) },
+  );
 
 async function readChatEvents(response: Response): Promise<ChatStreamEvent[]> {
   expect(response.body).not.toBeNull();
@@ -557,7 +581,7 @@ describe("chat sessions and SQL-limited history", () => {
   it("limits recent messages in SQL and returns chronological order", async () => {
     const s = await createChatSession("History limit test");
     for (let i = 1; i <= 5; i++) {
-      await appendChatMessage({ sessionId: s.id, role: "user", content: `msg-${i}` });
+      await (await getDb()).insert(chatMessages).values({ sessionId: s.id, role: "user", content: `msg-${i}` });
     }
     const recent = await listRecentChatMessages(s.id, 3);
     expect(recent.map((m) => m.content)).toEqual(["msg-3", "msg-4", "msg-5"]);
@@ -850,19 +874,18 @@ describe("POST /api/chat route behavior", () => {
     expect(done && done.type === "done" ? done.mutated : false).toBe(true);
   });
 
-  it("does not log or save a wrap-up failure when the user aborts mid-wrap-up", async () => {
+  it("does not log or save a wrap-up failure when the user stops mid-wrap-up", async () => {
     await updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const abortController = new AbortController();
+    const session = await createChatSession("Stop during wrap-up");
     let callCount = 0;
 
-    mockHandler = (_, body, res) => {
+    mockHandler = async (_, body, res) => {
       callCount++;
       const parsed = JSON.parse(body) as { tool_choice?: string };
       if (parsed.tool_choice === "none") {
-        // Simulate user pressing Stop while the wrap-up request is in flight
-        abortController.abort();
-        res.destroy();
+        // Stop while the wrap-up request is in flight. The server then ends this open request.
+        await stopReply(session.id);
         return;
       }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -876,8 +899,7 @@ describe("POST /api/chat route behavior", () => {
         new Request("http://localhost/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "Abort during wrap-up" }),
-          signal: abortController.signal,
+          body: JSON.stringify({ sessionId: session.id, message: "Stop during wrap-up" }),
         }),
       );
       const events = await readChatEvents(res);
@@ -935,8 +957,8 @@ describe("POST /api/chat route behavior", () => {
     };
 
     await db.run(sql`
-      CREATE TRIGGER fail_assistant_insert
-      BEFORE INSERT ON chatMessages
+      CREATE TRIGGER fail_assistant_update
+      BEFORE UPDATE ON chatMessages
       WHEN NEW.role = 'assistant'
       BEGIN
         SELECT RAISE(ABORT, 'simulated disk full');
@@ -960,9 +982,288 @@ describe("POST /api/chat route behavior", () => {
       }
       expect(errorSpy).toHaveBeenCalled();
     } finally {
-      await db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_insert;`);
+      await db.run(sql`DROP TRIGGER IF EXISTS fail_assistant_update;`);
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe("replies that outlive the page", () => {
+  const sse = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
+  const chatRequest = (body: unknown, signal?: AbortSignal) =>
+    new Request("http://localhost/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  const lastMessage = async (sessionId: string) => (await listChatMessages(sessionId)).at(-1)!;
+
+  /** The provider sends "Half", then waits until release() before it sends the rest. */
+  function holdReply() {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mockHandler = async (_, __, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse({ content: "Half" }));
+      await released;
+      res.write(sse({ content: " and whole" }));
+      res.end("data: [DONE]\n\n");
+    };
+    return release;
+  }
+
+  beforeAll(async () => {
+    await updateAiSettings({ provider: "openai", model: "mock", baseUrl: `${mockBaseUrl}/v1`, clearApiKey: true });
+  });
+
+  it("shows progress and finishes the reply after the browser has left", async () => {
+    const session = await createChatSession("Leaves");
+    const release = holdReply();
+    const browser = new AbortController();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }, browser.signal));
+    browser.abort();
+    await res.body!.cancel();
+
+    await vi.waitFor(async () => {
+      expect(await lastMessage(session.id)).toMatchObject({ role: "assistant", status: "streaming", content: "Half" });
+    }, WAIT);
+    release();
+    await vi.waitFor(async () => {
+      expect(await lastMessage(session.id)).toMatchObject({ status: "complete", content: "Half and whole" });
+    }, WAIT);
+  });
+
+  it("saves a finished tool before the reply ends", async () => {
+    const session = await createChatSession("Tool progress");
+    let round = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    mockHandler = async (_, __, res) => {
+      round++;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (round === 1) {
+        res.write(sse({ tool_calls: [{ index: 0, id: "t1", function: { name: "list_projects", arguments: "{}" } }] }));
+      } else {
+        await released;
+        res.write(sse({ content: "Done" }));
+      }
+      res.end("data: [DONE]\n\n");
+    };
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "List" }));
+    await vi.waitFor(async () => {
+      const reply = await lastMessage(session.id);
+      expect(reply.status).toBe("streaming");
+      expect(reply.toolCalls).toHaveLength(1);
+    }, WAIT);
+    release();
+    await readChatEvents(res);
+  });
+
+  it("keeps the partial reply on Stop, and refuses a second message until then", async () => {
+    const session = await createChatSession("Stops");
+    const release = holdReply();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }));
+    await vi.waitFor(async () => expect((await lastMessage(session.id)).content).toBe("Half"), WAIT);
+
+    expect((await chatPost(chatRequest({ sessionId: session.id, message: "Again" }))).status).toBe(409);
+    expect((await stopReply(session.id)).status).toBe(204);
+    const done = (await readChatEvents(res)).at(-1);
+    release();
+
+    expect(done).toMatchObject({ type: "done", stopped: true });
+    expect(await lastMessage(session.id)).toMatchObject({ status: "stopped", content: "Half" });
+    expect(await listChatMessages(session.id)).toHaveLength(2);
+  });
+
+  it("keeps the reason when a reply fails", async () => {
+    const session = await createChatSession("Fails");
+    mockHandler = (_, __, res) => {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "provider down" } }));
+    };
+    await readChatEvents(await chatPost(chatRequest({ sessionId: session.id, message: "Hi" })));
+    const reply = await lastMessage(session.id);
+    expect(reply.status).toBe("failed");
+    expect(reply.error).toContain("provider down");
+  });
+
+  it("reports a reply without a recent heartbeat as interrupted, and allows a new message", async () => {
+    const session = await createChatSession("Server died");
+    const replyId = (await startReply(session.id, "Hi"))!;
+    expect((await lastMessage(session.id)).status).toBe("streaming");
+    const old = new Date(Date.now() - 60_000).toISOString();
+    await (await getDb()).update(chatMessages).set({ heartbeatAt: old }).where(eq(chatMessages.id, replyId));
+    expect((await lastMessage(session.id)).status).toBe("interrupted");
+
+    holdReply()();
+    const res = await chatPost(chatRequest({ sessionId: session.id, message: "Again" }));
+    expect((await readChatEvents(res)).at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("starts only one of two replies requested at the same moment", async () => {
+    const session = await createChatSession("Two tabs");
+    const started = await Promise.all([startReply(session.id, "A"), startReply(session.id, "B")]);
+    expect(started.filter((id) => id !== null)).toHaveLength(1);
+    expect((await listChatMessages(session.id)).map((m) => m.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("does not move a chat up the list when a second reply is refused", async () => {
+    const session = await createChatSession("Busy");
+    await startReply(session.id, "A");
+    const { updatedAt } = await getChatSession(session.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await startReply(session.id, "B")).toBeNull();
+    expect((await getChatSession(session.id)).updatedAt).toBe(updatedAt);
+  });
+
+  it("gives the same answer when removing an empty reply is repeated", async () => {
+    const session = await createChatSession("Empty");
+    const replyId = (await startReply(session.id, "A"))!;
+    expect(await discardReply(replyId, session.id)).toBe(true);
+    expect(await discardReply(replyId, session.id)).toBe(true);
+    await deleteChatSession(session.id);
+    expect(await discardReply(replyId, session.id)).toBe(false);
+  });
+
+  it("sends the earlier messages and the new one to the provider", async () => {
+    const session = await createChatSession("History");
+    let sent: { role: string; content: string }[] = [];
+    mockHandler = (_, body, res) => {
+      sent = (JSON.parse(body) as { messages: typeof sent }).messages;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sse({ content: "Reply" }));
+      res.end("data: [DONE]\n\n");
+    };
+    for (const message of ["First", "Second"]) {
+      await readChatEvents(await chatPost(chatRequest({ sessionId: session.id, message })));
+    }
+    expect(sent.filter((m) => m.role !== "system").map((m) => m.content)).toEqual(["First", "Reply", "Second"]);
+  });
+
+  it("saves the end of a reply again after a short database problem", async () => {
+    const session = await createChatSession("Retry");
+    const db = await getDb();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    holdReply()();
+    await db.run(sql`
+      CREATE TRIGGER fail_result BEFORE UPDATE ON chatMessages WHEN NEW.status = 'complete'
+      BEGIN SELECT RAISE(ABORT, 'busy'); END;
+    `);
+    try {
+      const res = await chatPost(chatRequest({ sessionId: session.id, message: "Hi" }));
+      await vi.waitFor(() => expect(errorSpy).toHaveBeenCalled(), WAIT);
+      await db.run(sql`DROP TRIGGER fail_result`);
+      expect((await readChatEvents(res)).at(-1)).toMatchObject({ type: "done" });
+      expect(await lastMessage(session.id)).toMatchObject({ status: "complete", content: "Half and whole" });
+    } finally {
+      await db.run(sql`DROP TRIGGER IF EXISTS fail_result`);
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("answers 404 when stopping an unknown chat", async () => {
+    expect((await stopReply("missing")).status).toBe(404);
+  });
+});
+
+describe("followChatSession", () => {
+  const user = { id: "u", role: "user", status: "complete" };
+  const reply = (status: string) => ({ id: "a", role: "assistant", status });
+  const detail = (...messages: unknown[]) => Response.json({ messages });
+  const failure = (status: number) => Response.json({ error: "x" }, { status });
+
+  /** Answers each request with the next response, and records which URLs were asked. */
+  async function follow(responses: Response[], replyStarted = false) {
+    const urls: string[] = [];
+    const running: boolean[] = [];
+    let changes = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return responses.shift()!;
+    });
+    try {
+      const messages = await followChatSession({
+        sessionId: "s",
+        signal: new AbortController().signal,
+        replyStarted,
+        onMessages: (_, isRunning) => running.push(isRunning),
+        onWorkspaceChange: () => changes++,
+      });
+      return { ids: messages?.map((m) => m.id), urls, running, changes };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("loads the chat once, then only the running reply, and survives a failed request", async () => {
+    const result = await follow([detail(user, reply("streaming")), failure(500), Response.json(reply("complete"))]);
+    expect(result.ids).toEqual(["u", "a"]);
+    expect(result.running).toEqual([true, false]);
+    expect(result.urls).toEqual(["/api/chat/sessions/s", "/api/chat/sessions/s/reply", "/api/chat/sessions/s/reply"]);
+  });
+
+  it("reports text changes at once, and other changes when the reply ends", async () => {
+    const call = (name: string) => ({ id: name, name, args: {}, ok: true, kind: "write", summary: name });
+    const step = (status: string, ...names: string[]) => ({ ...reply(status), toolCalls: names.map(call) });
+    const changes = async (...steps: ReturnType<typeof step>[]) => {
+      const [first, ...rest] = steps;
+      return (await follow([detail(user, first), ...rest.map((s) => Response.json(s))])).changes;
+    };
+    expect(await changes(step("streaming", "create_task"), step("complete", "create_task"))).toBe(1);
+    expect(await changes(step("streaming", "update_note"), step("streaming", "update_note"), step("complete"))).toBe(1);
+    // Opening a finished chat is not a change.
+    expect(await changes(step("complete", "update_note"))).toBe(0);
+  });
+
+  it("keeps watching a chat that was left, once per chat", async () => {
+    const responses = [detail(user, reply("streaming")), Response.json({ ...reply("complete"), toolCalls: [{ ok: true, kind: "write", name: "create_task" }] })];
+    const refreshed = vi.fn();
+    const unsubscribe = onImmediateRouterRefresh(refreshed);
+    vi.stubGlobal("fetch", async () => responses.shift()!);
+    try {
+      await Promise.all([watchReplyInBackground("s"), watchReplyInBackground("s")]);
+      expect(responses).toHaveLength(0);
+      expect(refreshed).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("watches a chat left before it loaded without taking a finished reply for a change", async () => {
+    const refreshed = vi.fn();
+    const unsubscribe = onImmediateRouterRefresh(refreshed);
+    const finished = { ...reply("complete"), toolCalls: [{ ok: true, kind: "write", name: "update_note" }] };
+    vi.stubGlobal("fetch", async () => detail(user, finished));
+    try {
+      await watchReplyInBackground("s", false);
+      expect(refreshed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("tells a deleted chat apart from other failures when sending", async () => {
+    vi.stubGlobal("fetch", async () => failure(404));
+    try {
+      const sending = streamChatMessage({ sessionId: "s", message: "Hi", onEvent: () => {} });
+      await expect(sending).rejects.toMatchObject({ status: 404, message: "x" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("loads the chat again when the running reply was removed", async () => {
+    const result = await follow([detail(user, reply("streaming")), Response.json(user), detail(user)]);
+    expect(result.ids).toEqual(["u"]);
+  });
+
+  it("retries a failed first load only when a reply is known to run", async () => {
+    expect((await follow([failure(500), detail(user, reply("complete"))], true)).ids).toEqual(["u", "a"]);
+    await expect(follow([failure(500)])).rejects.toThrow("x");
+    await expect(follow([failure(404)], true)).rejects.toThrow("x");
   });
 });
 

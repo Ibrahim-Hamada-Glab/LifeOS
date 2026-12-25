@@ -97,7 +97,13 @@ it("runs newer migrations on an older backup", async () => {
   const { mood: _mood, ...entry } = backup.data.journalEntries[0];
   backup.schemaVersion = 1;
   backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
-  expect((await upgradeBackup(backup, migrations)).journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+  // The first version did not track how a chat reply ended.
+  backup.data.chatMessages = backup.data.chatMessages.map(
+    ({ status: _status, heartbeatAt: _heartbeatAt, error: _error, ...message }) => message,
+  );
+  const upgraded = await upgradeBackup(backup, migrations);
+  expect(upgraded.journalEntries).toEqual([{ ...entry, mood: "calm" }]);
+  expect(upgraded.chatMessages).toMatchObject([{ status: "complete", heartbeatAt: null, error: null }]);
 });
 
 it("loads child rows before their parents after a migration that rebuilt a table", async () => {

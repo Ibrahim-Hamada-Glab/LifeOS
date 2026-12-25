@@ -32,6 +32,7 @@ import {
   applyMetadataSummaryPatch,
   MetadataUpdater,
   overlayUnsavedNote,
+  textChangedElsewhere,
   type NoteAutosavePatch,
   type NoteMetadataField,
   type NoteMetadataFields,
@@ -74,6 +75,9 @@ function collectDescendants(pages: readonly NoteSummary[], rootId: string): Set<
   }
   return result;
 }
+
+/** Markdown as it is after loading. Text on screen can also have empty blocks, which loading drops. */
+const normalizeMarkdown = (content: string) => blocksToMarkdown(markdownToBlocks(content));
 
 export function NotesWorkspace({
   initialPages,
@@ -121,9 +125,48 @@ export function NotesWorkspace({
   const [deleting, setDeleting] = useState(false);
 
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
+  /** Version of the open note on screen, including this page's own saves. */
+  const shownUpdatedAtRef = useRef<string | null>(initialSelected?.updatedAt ?? null);
+  const shownTitleRef = useRef(title);
+  shownTitleRef.current = title;
   const [openNote] = useState(() => new OpenNote(() => activePageIdRef.current, blocks, setBlocks));
   useEffect(() => openNote.enterPage(), [openNote]);
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
+  const uploadingNoteIdsRef = useRef(uploadingNoteIds);
+  uploadingNoteIdsRef.current = uploadingNoteIds;
+  const [showMetadata] = useState(() => (values: Partial<NoteMetadataFields>) => {
+    if (values.icon !== undefined) setIcon(values.icon);
+    if (values.isFavorite !== undefined) setIsFavorite(values.isFavorite);
+    if (values.projectId !== undefined) setProjectId(values.projectId);
+    if (values.parentId !== undefined) setParentId(values.parentId);
+    if (values.tags !== undefined) setPageTags(values.tags);
+  });
+  /**
+   * Shows what the AI chat changed in the open note, or the next save would overwrite it. Every save
+   * returns the whole note, so this runs on save responses as well as on refreshes.
+   */
+  const [takeServerVersion] = useState(() => (server: FullNote) => {
+    // An image still uploading exists only on screen. A later refresh brings the text then.
+    if (server.id !== activePageIdRef.current || uploadingNoteIdsRef.current.includes(server.id)) return;
+    const changed = textChangedElsewhere(
+      server,
+      {
+        title: shownTitleRef.current,
+        content: blocksToMarkdown(openNote.blocks()),
+        updatedAt: shownUpdatedAtRef.current,
+      },
+      queueRef.current?.getUnsaved(server.id) ?? null,
+      normalizeMarkdown,
+    );
+    if (!changed) return;
+    if (changed.title !== undefined) setTitle(changed.title);
+    if (changed.content !== undefined) openNote.show(markdownToBlocks(changed.content));
+    const metadata = metadataRef.current?.takeServerValues(server.id, server) ?? {};
+    showMetadata(metadata);
+    const title = changed.title === undefined ? {} : { title: changed.title };
+    setPages((prev) => prev.map((item) => (item.id === server.id ? { ...item, ...metadata, ...title } : item)));
+    shownUpdatedAtRef.current = server.updatedAt;
+  });
   const [imageInserter] = useState(
     () =>
       new NoteImageInserter(
@@ -158,6 +201,7 @@ export function NotesWorkspace({
         }),
       estimateBytes: (body) => new TextEncoder().encode(JSON.stringify(body)).length,
       onSaved: (pageId, updated, payload) => {
+        takeServerVersion(updated);
         // Update only title (if this save wrote title and no newer title edit is queued) + updatedAt
         // so content autosaves never overwrite optimistic metadata changes.
         const queuedTitle = queueRef.current?.getUnsaved(pageId)?.title;
@@ -195,6 +239,7 @@ export function NotesWorkspace({
           originPath: originPathRef.current,
         }),
       onSuccess: (pageId, field, value, updated) => {
+        takeServerVersion(updated);
         // Patch only the changed metadata field + updatedAt so an in-flight title edit in the sidebar is never overwritten
         setPages((prev) =>
           prev.map((item) =>
@@ -207,23 +252,7 @@ export function NotesWorkspace({
           prev.map((item) => (item.id === pageId ? { ...item, [field]: committedValue } : item)),
         );
         if (activePageIdRef.current === pageId) {
-          switch (field) {
-            case "icon":
-              setIcon(committedValue as string | null);
-              break;
-            case "isFavorite":
-              setIsFavorite(committedValue as boolean);
-              break;
-            case "projectId":
-              setProjectId(committedValue as string | null);
-              break;
-            case "parentId":
-              setParentId(committedValue as string | null);
-              break;
-            case "tags":
-              setPageTags(committedValue as string[]);
-              break;
-          }
+          showMetadata({ [field]: committedValue });
         }
         notifyRef.current(cause instanceof Error ? cause.message : "Could not update note.");
       },
@@ -240,7 +269,8 @@ export function NotesWorkspace({
   }
 
   const applyLoadedNote = useCallback((full: FullNote) => {
-    const merged = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    const withText = overlayUnsavedNote(full, queueRef.current?.getUnsaved(full.id) ?? null);
+    const merged = metadataRef.current?.overlayPending(full.id, withText) ?? withText;
     metadataRef.current?.syncCommitted(full.id, {
       icon: full.icon,
       isFavorite: full.isFavorite,
@@ -249,6 +279,7 @@ export function NotesWorkspace({
       tags: full.tags,
     });
     activePageIdRef.current = merged.id;
+    shownUpdatedAtRef.current = full.updatedAt;
     setSelectedId(merged.id);
     setTitle(merged.title);
     setIcon(merged.icon);
@@ -264,6 +295,14 @@ export function NotesWorkspace({
   useEffect(() => setProjects(initialProjects), [initialProjects]);
   useEffect(() => setAllTags(initialTags), [initialTags]);
   useEffect(() => setActiveTag(initialTagFilter), [initialTagFilter]);
+  const syncUrl = useCallback((pageId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (pageId) url.searchParams.set("id", pageId);
+    else url.searchParams.delete("id");
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
   useEffect(() => {
     if (!initialSelected || initialSelected.id === activePageIdRef.current) return;
     // Flush the outgoing note before switching via external route navigation (e.g. Command Palette)
@@ -273,6 +312,13 @@ export function NotesWorkspace({
     }
     applyLoadedNote(initialSelected);
   }, [initialSelected, applyLoadedNote]);
+  useEffect(() => {
+    if (initialSelected) takeServerVersion(initialSelected);
+  }, [initialSelected, takeServerVersion]);
+  // Keep the open note in the URL, so a refresh stays on it and the AI chat panel knows which one it is.
+  useEffect(() => {
+    if (initialSelected) syncUrl(activePageIdRef.current);
+  }, [initialSelected, syncUrl]);
 
   const flushCurrentNote = useCallback(async (): Promise<boolean> => {
     const id = activePageIdRef.current;
@@ -310,14 +356,6 @@ export function NotesWorkspace({
       window.removeEventListener("pagehide", handlePageHide);
       void queueRef.current?.flushAll({ forceRefresh: true });
     };
-  }, []);
-
-  const syncUrl = useCallback((pageId: string | null) => {
-    if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    if (pageId) url.searchParams.set("id", pageId);
-    else url.searchParams.delete("id");
-    window.history.replaceState(null, "", url.toString());
   }, []);
 
   const handleClearTag = useCallback(() => {

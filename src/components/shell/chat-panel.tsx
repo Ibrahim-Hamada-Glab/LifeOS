@@ -1,32 +1,49 @@
 "use client";
 
-import { MessageSquare, X } from "lucide-react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useId, useMemo, useState } from "react";
+import type { ChatContext } from "@/app/api/chat/_lib/types";
+import { ChatPanelContent } from "@/components/chat/chat-panel-content";
 import { useShell } from "./shell-context";
+
+/** Remembers the panel's chat for this browser tab, so it is still there after a refresh. */
+const SESSION_KEY = "lifeos:chat-panel-session";
 
 export function ChatPanel() {
   const { toggleChat } = useShell();
+  const titleId = useId();
+  const pathname = usePathname();
+  const openItemId = useSearchParams().get("id");
+  // The panel only mounts after a click, so sessionStorage is always available here.
+  const [sessionId, setSessionId] = useState(() => sessionStorage.getItem(SESSION_KEY));
+
+  const changeSession = useCallback((id: string | null) => {
+    setSessionId(id);
+    if (id) sessionStorage.setItem(SESSION_KEY, id);
+    else sessionStorage.removeItem(SESSION_KEY);
+  }, []);
+
+  const context = useMemo<ChatContext>(
+    () => ({
+      noteId: pathname === "/notes" ? openItemId : null,
+      projectId: pathname === "/projects" ? openItemId : null,
+    }),
+    [pathname, openItemId],
+  );
+
   return (
     <aside
-      aria-label="AI Chat"
-      className="fixed inset-y-0 end-0 z-20 flex w-full flex-col border-s border-line bg-surface sm:w-80 lg:static"
+      aria-labelledby={titleId}
+      className="fixed inset-y-0 end-0 z-20 flex w-full flex-col border-s border-line bg-surface sm:w-96 lg:static lg:shrink-0"
     >
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-line ps-4 pe-2">
-        <h2 className="font-semibold">AI Chat</h2>
-        <button
-          type="button"
-          aria-label="Close AI Chat"
-          onClick={toggleChat}
-          className="grid size-10 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
-        >
-          <X className="size-5" />
-        </button>
-      </div>
-      <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center text-sm text-muted">
-        <MessageSquare className="size-6" aria-hidden="true" />
-        <p>
-          <bdi>AI Chat is not connected yet. It arrives in a later phase.</bdi>
-        </p>
-      </div>
+      <ChatPanelContent
+        titleId={titleId}
+        sessionId={sessionId}
+        onSessionIdChange={changeSession}
+        onClose={toggleChat}
+        closeTitle="Close"
+        context={context}
+      />
     </aside>
   );
 }

@@ -1,16 +1,23 @@
-import { asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions } from "@/db/schema";
 import { found } from "@/services/errors";
 import {
   DEFAULT_SESSION_LIST_LIMIT,
   MAX_SESSION_TITLE,
+  isRunningStatus,
   type ChatMessageDTO,
+  type ChatMessageStatus,
   type ChatSessionDTO,
   type StoredToolCall,
 } from "./types";
 
 export { DEFAULT_SESSION_LIST_LIMIT, MAX_SESSION_TITLE };
+
+/** A running reply saves about once a second, so a longer silence means its server is gone. */
+const REPLY_TIMEOUT_MS = 30_000;
+
+export type ReplyProgress = { content: string; toolCalls: StoredToolCall[] };
 
 export function deriveSessionTitle(message: string): string {
   const singleLine = message.replace(/\s+/g, " ").trim();
@@ -45,6 +52,12 @@ function normalizeToolCalls(raw: unknown[] | null): StoredToolCall[] | null {
   return raw as StoredToolCall[];
 }
 
+function currentStatus({ status, heartbeatAt }: typeof chatMessages.$inferSelect): ChatMessageStatus {
+  if (!isRunningStatus(status)) return status;
+  const silentFor = Date.now() - Date.parse(heartbeatAt ?? "");
+  return silentFor <= REPLY_TIMEOUT_MS ? status : "interrupted";
+}
+
 function mapMessageRow(row: typeof chatMessages.$inferSelect): ChatMessageDTO {
   return {
     id: row.id,
@@ -52,6 +65,8 @@ function mapMessageRow(row: typeof chatMessages.$inferSelect): ChatMessageDTO {
     role: row.role,
     content: row.content,
     toolCalls: normalizeToolCalls(row.toolCalls),
+    status: currentStatus(row),
+    error: row.error,
     createdAt: row.createdAt,
   };
 }
@@ -80,6 +95,10 @@ export async function listRecentChatMessages(sessionId: string, limit: number): 
     .all();
 
   return rows.reverse().map(mapMessageRow);
+}
+
+export async function getLatestChatMessage(sessionId: string): Promise<ChatMessageDTO> {
+  return found((await listRecentChatMessages(sessionId, 1))[0], "Chat message");
 }
 
 export async function getChatSessionWithMessages(id: string): Promise<{
@@ -116,27 +135,80 @@ export async function deleteChatSession(id: string): Promise<void> {
   );
 }
 
-export async function appendChatMessage(input: {
-  sessionId: string;
-  role: "user" | "assistant" | "system" | "tool";
-  content: string;
-  toolCalls?: StoredToolCall[] | null;
-}): Promise<ChatMessageDTO> {
-  const now = new Date().toISOString();
-  const db = await getDb();
-  const [[row]] = await db.batch([
-    db
-      .insert(chatMessages)
-      .values({
-        sessionId: input.sessionId,
-        role: input.role,
-        content: input.content,
-        toolCalls: input.toolCalls && input.toolCalls.length > 0 ? input.toolCalls : null,
-        createdAt: now,
-      })
-      .returning(),
-    db.update(chatSessions).set({ updatedAt: now }).where(eq(chatSessions.id, input.sessionId)),
-  ]);
+const storedToolCalls = (toolCalls: StoredToolCall[]) => (toolCalls.length > 0 ? toolCalls : null);
 
-  return mapMessageRow(row);
+/**
+ * Saves the user's message together with an empty reply to fill in. Returns the id of the reply,
+ * or null when another reply is still running in this chat.
+ */
+export async function startReply(sessionId: string, userMessage: string): Promise<string | null> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const aliveSince = new Date(now.getTime() - REPLY_TIMEOUT_MS).toISOString();
+  const replyId = crypto.randomUUID();
+  // Checked inside the inserts, so two requests at the same moment cannot both start a reply.
+  const noReplyRunning = sql`NOT EXISTS (
+    SELECT 1 FROM chatMessages
+    WHERE sessionId = ${sessionId} AND status IN ('streaming', 'stopping') AND heartbeatAt >= ${aliveSince}
+  )`;
+  const db = await getDb();
+  const [, , inserted] = await db.batch([
+    db.update(chatSessions).set({ updatedAt: nowIso }).where(and(eq(chatSessions.id, sessionId), noReplyRunning)),
+    db.run(sql`INSERT INTO chatMessages (id, sessionId, role, content, createdAt)
+      SELECT ${crypto.randomUUID()}, ${sessionId}, 'user', ${userMessage}, ${nowIso} WHERE ${noReplyRunning}`),
+    db.run(sql`INSERT INTO chatMessages (id, sessionId, role, status, heartbeatAt, createdAt)
+      SELECT ${replyId}, ${sessionId}, 'assistant', 'streaming', ${nowIso}, ${nowIso} WHERE ${noReplyRunning}`),
+  ]);
+  return inserted.rowsAffected > 0 ? replyId : null;
+}
+
+/** Saves a running reply. Returns its status, or null when the chat was deleted. */
+export async function saveReplyProgress(messageId: string, { content, toolCalls }: ReplyProgress) {
+  const db = await getDb();
+  const row = await db
+    .update(chatMessages)
+    .set({ content, toolCalls: storedToolCalls(toolCalls), heartbeatAt: new Date().toISOString() })
+    .where(eq(chatMessages.id, messageId))
+    .returning({ status: chatMessages.status })
+    .get();
+  return row?.status ?? null;
+}
+
+/** Saves the end result of a reply. Returns false when the chat was deleted. */
+export async function finishReply(
+  messageId: string,
+  sessionId: string,
+  { content, toolCalls, status, error }: ReplyProgress & { status: "complete" | "stopped" | "failed"; error: string | null },
+): Promise<boolean> {
+  const db = await getDb();
+  const [rows] = await db.batch([
+    db
+      .update(chatMessages)
+      .set({ content, toolCalls: storedToolCalls(toolCalls), status, error })
+      .where(eq(chatMessages.id, messageId))
+      .returning({ id: chatMessages.id }),
+    db.update(chatSessions).set({ updatedAt: new Date().toISOString() }).where(eq(chatSessions.id, sessionId)),
+  ]);
+  return rows.length > 0;
+}
+
+/** Removes a reply that ended without any content. Returns false when the chat was deleted. */
+export async function discardReply(messageId: string, sessionId: string): Promise<boolean> {
+  const db = await getDb();
+  // Looks for the chat instead of counting deleted rows, so a repeated call gives the same answer.
+  const [, sessions] = await db.batch([
+    db.delete(chatMessages).where(eq(chatMessages.id, messageId)),
+    db.select({ id: chatSessions.id }).from(chatSessions).where(eq(chatSessions.id, sessionId)),
+  ]);
+  return sessions.length > 0;
+}
+
+/** Marks the running reply of a chat to be stopped. Does nothing when no reply is running. */
+export async function requestReplyStop(sessionId: string): Promise<void> {
+  await getChatSession(sessionId);
+  const db = await getDb();
+  await db
+    .update(chatMessages)
+    .set({ status: "stopping" })
+    .where(and(eq(chatMessages.sessionId, sessionId), eq(chatMessages.status, "streaming")));
 }

@@ -140,14 +140,14 @@ export function ProjectsWorkspace({
 
   const selectedStats = selectedProject ? statsByProject.get(selectedProject.id) : undefined;
 
-  function selectProject(id: string) {
-    setSelectedId(id);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("id", id);
-      window.history.replaceState(null, "", url.toString());
-    }
-  }
+  // Keep the project on screen in the URL, so a refresh stays on it and the AI chat panel knows which one it is.
+  const shownProjectId = selectedProject?.id ?? null;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (shownProjectId) url.searchParams.set("id", shownProjectId);
+    else url.searchParams.delete("id");
+    window.history.replaceState(null, "", url.toString());
+  }, [shownProjectId, initialProjects]);
 
   async function handleSaveProject(
     input: {
@@ -172,7 +172,7 @@ export function ProjectsWorkspace({
         body: input,
       });
       setProjects((prev) => [created, ...prev]);
-      selectProject(created.id);
+      setSelectedId(created.id);
       notify("Project created");
     }
   }
@@ -367,7 +367,7 @@ export function ProjectsWorkspace({
                   <button
                     key={project.id}
                     type="button"
-                    onClick={() => selectProject(project.id)}
+                    onClick={() => setSelectedId(project.id)}
                     aria-pressed={isSelected}
                     className={`w-full rounded-2xl border p-4 text-start transition-colors ${
                       isSelected

@@ -119,12 +119,22 @@ export type ChatSessionDTO = {
   updatedAt: string;
 };
 
+/** "interrupted" is a reply whose server went away before it finished. */
+export type ChatMessageStatus = "streaming" | "stopping" | "complete" | "stopped" | "failed" | "interrupted";
+
+/** Whether the server is still working on the message. */
+export function isRunningStatus(status: ChatMessageStatus): boolean {
+  return status === "streaming" || status === "stopping";
+}
+
 export type ChatMessageDTO = {
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
   toolCalls: StoredToolCall[] | null;
+  status: ChatMessageStatus;
+  error: string | null;
   createdAt: string;
 };
 
@@ -133,5 +143,5 @@ export type ChatStreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; id: string; name: string; args: Record<string, unknown>; label: string; kind: "read" | "write" }
   | { type: "tool_result"; toolCall: StoredToolCall }
-  | { type: "done"; sessionId: string; messageId: string | null; title: string; mutated: boolean }
+  | { type: "done"; sessionId: string; messageId: string | null; title: string; mutated: boolean; stopped: boolean }
   | { type: "error"; message: string; mutated?: boolean };
