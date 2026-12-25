@@ -27,6 +27,7 @@ import { BlockEditor } from "./block-editor";
 import { blocksToMarkdown, markdownToBlocks, type EditorBlock, type InsertPoint } from "./blocks";
 import { uploadImages } from "./image-upload";
 import { NoteImageInserter } from "./note-image-inserter";
+import { OpenNote } from "./open-note";
 import {
   applyMetadataSummaryPatch,
   MetadataUpdater,
@@ -120,32 +121,18 @@ export function NotesWorkspace({
   const [deleting, setDeleting] = useState(false);
 
   const activePageIdRef = useRef<string | null>(initialSelected?.id ?? null);
-  // Changes together with activePageIdRef, so an upload that finishes between renders never mixes two notes
-  const blocksRef = useRef(blocks);
-  const showBlocks = useCallback((next: EditorBlock[]) => {
-    blocksRef.current = next;
-    setBlocks(next);
-  }, []);
-  // After leaving the page, its blocks are old: saving them could overwrite newer edits
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const [openNote] = useState(() => new OpenNote(() => activePageIdRef.current, blocks, setBlocks));
+  useEffect(() => openNote.enterPage(), [openNote]);
   const [uploadingNoteIds, setUploadingNoteIds] = useState<string[]>([]);
   const [imageInserter] = useState(
     () =>
       new NoteImageInserter(
         {
-          id: () => (mountedRef.current ? activePageIdRef.current : null),
-          blocks: () => blocksRef.current,
-          change: (next) => {
-            showBlocks(next);
-            if (activePageIdRef.current) {
-              queueRef.current?.schedule(activePageIdRef.current, { content: blocksToMarkdown(next) });
-            }
+          id: () => openNote.id(),
+          blocks: () => openNote.blocks(),
+          change: (noteId, next) => {
+            openNote.showEdit(noteId, next);
+            queueRef.current?.schedule(noteId, { content: blocksToMarkdown(next) });
           },
         },
         uploadImages,
@@ -269,9 +256,9 @@ export function NotesWorkspace({
     setProjectId(merged.projectId);
     setParentId(merged.parentId);
     setPageTags(merged.tags);
-    showBlocks(markdownToBlocks(merged.content));
+    openNote.show(markdownToBlocks(merged.content));
     setSaveStatus(queueRef.current?.getStatus(merged.id) ?? "saved");
-  }, []);
+  }, [openNote]);
 
   useEffect(() => setPages(initialPages), [initialPages]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
@@ -413,7 +400,7 @@ export function NotesWorkspace({
       setProjectId(created.projectId);
       setParentId(created.parentId);
       setPageTags(created.tags);
-      showBlocks(markdownToBlocks(created.content));
+      openNote.show(markdownToBlocks(created.content));
       setSaveStatus("saved");
       syncUrl(created.id);
       notify("Note created");
@@ -449,7 +436,7 @@ export function NotesWorkspace({
         setProjectId(null);
         setParentId(null);
         setPageTags([]);
-        showBlocks([]);
+        openNote.show([]);
         setSaveStatus("saved");
         syncUrl(null);
 
@@ -474,8 +461,7 @@ export function NotesWorkspace({
   }
 
   function handleBlocksChange(nextBlocks: EditorBlock[]) {
-    // A late change from the note that was just left is saved, but must not show in the new one
-    if (activePageIdRef.current === selectedId) showBlocks(nextBlocks);
+    openNote.showEdit(selectedId, nextBlocks);
     if (!selectedId) return;
     const md = blocksToMarkdown(nextBlocks);
     queueRef.current?.schedule(selectedId, { content: md });

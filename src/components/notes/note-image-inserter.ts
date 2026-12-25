@@ -4,10 +4,10 @@ import type { uploadImages } from "./image-upload";
 export const LEFT_NOTE_MESSAGE = "The image was not added, because you left the note during the upload.";
 
 /** The open note, always read at the moment images are inserted. */
-type OpenNote = {
+type NoteAccess = {
   id: () => string | null;
   blocks: () => EditorBlock[];
-  change: (blocks: EditorBlock[]) => void;
+  change: (noteId: string, blocks: EditorBlock[]) => void;
 };
 
 /**
@@ -19,7 +19,7 @@ export class NoteImageInserter {
   private waiting: { point: InsertPoint }[] = [];
 
   constructor(
-    private readonly note: OpenNote,
+    private readonly note: NoteAccess,
     private readonly upload: typeof uploadImages,
   ) {}
 
@@ -45,7 +45,7 @@ export class NoteImageInserter {
     if (this.note.id() !== noteId) return { focusId: null, error: LEFT_NOTE_MESSAGE };
 
     const { blocks, focusId, movePoint } = insertImages(this.note.blocks(), entry.point, images);
-    this.note.change(blocks);
+    this.note.change(noteId, blocks);
     for (const other of this.waiting) other.point = movePoint(other.point);
     return { focusId, error };
   }

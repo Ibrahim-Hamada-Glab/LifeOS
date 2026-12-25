@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBlock, createImageBlock, type EditorBlock, type InsertPoint } from "@/components/notes/blocks";
 import { MIN_IMAGE_WIDTH, resizedWidth } from "@/components/notes/image-resize";
 import { LEFT_NOTE_MESSAGE, NoteImageInserter } from "@/components/notes/note-image-inserter";
+import { OpenNote } from "@/components/notes/open-note";
 
 type Upload = { images: EditorBlock[]; error: string | null };
 
@@ -17,7 +18,7 @@ function openNote(blocks: EditorBlock[]) {
   const note: { id: string | null; blocks: EditorBlock[] } = { id: "a", blocks };
   const finishers: ((result: Upload) => void)[] = [];
   const inserter = new NoteImageInserter(
-    { id: () => note.id, blocks: () => note.blocks, change: (next) => (note.blocks = next) },
+    { id: () => note.id, blocks: () => note.blocks, change: (_noteId, next) => (note.blocks = next) },
     () => new Promise<Upload>((resolve) => finishers.push(resolve)),
   );
   return {
@@ -112,6 +113,39 @@ describe("NoteImageInserter", () => {
     finish(2);
     await next;
     expect(texts()).toEqual(["text", "2", ""]);
+  });
+});
+
+describe("OpenNote", () => {
+  function setUp() {
+    const state = { activeId: "a" as string | null, shown: [createBlock("paragraph", "a")] };
+    const note = new OpenNote(() => state.activeId, state.shown, (blocks) => (state.shown = blocks));
+    return { state, note };
+  }
+
+  it("shows edits of the open note, and ignores late ones from the note before it", () => {
+    const { state, note } = setUp();
+    const edited = [createBlock("paragraph", "a edited")];
+    note.showEdit("a", edited);
+    expect(state.shown).toBe(edited);
+
+    const other = [createBlock("paragraph", "b")];
+    state.activeId = "b";
+    note.show(other);
+    note.showEdit("a", [createBlock("paragraph", "a late")]);
+    expect(state.shown).toBe(other);
+    expect(note.blocks()).toBe(other);
+  });
+
+  it("belongs to no note after leaving the page, until it is entered again", () => {
+    const { note } = setUp();
+    const leave = note.enterPage();
+    expect(note.id()).toBe("a");
+    leave();
+    expect(note.id()).toBeNull();
+    // React runs effects twice in development
+    note.enterPage();
+    expect(note.id()).toBe("a");
   });
 });
 
