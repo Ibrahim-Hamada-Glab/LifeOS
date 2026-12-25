@@ -3,13 +3,13 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { habits, journalEntries, pages, projects, tasks } from "@/db/schema";
+import { MAX_SEARCH } from "@/lib/limits";
 
-const MAX_QUERY = 200;
 const LIMIT_PER_TYPE = 6;
 const SNIPPET_LENGTH = 120;
 const SNIPPET_LEAD = 40;
 
-export const searchQuerySchema = z.object({ q: z.string().trim().max(MAX_QUERY).default("") });
+export const searchQuerySchema = z.object({ q: z.string().trim().max(MAX_SEARCH).default("") });
 
 export type SearchResult = {
   type: "page" | "task" | "project" | "habit" | "journal";

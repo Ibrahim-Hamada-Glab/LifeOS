@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { habitLogs, habits } from "@/db/schema";
 import { found } from "./errors";
-import { colorSchema, dateSchema, iconSchema, idSchema, patchOf, titleSchema, type DateRange } from "./validation";
+import { colorSchema, dateSchema, iconSchema, idSchema, pageOf, patchOf, titleSchema, type Paging } from "./validation";
 
 export const createHabitSchema = z.strictObject({
   title: titleSchema,
@@ -18,8 +18,18 @@ export const habitLogSchema = z.strictObject({
   completed: z.boolean(),
 });
 
-export function listHabits() {
-  return getDb().select().from(habits).orderBy(asc(habits.createdAt)).all();
+/** Logs are small and shown by period, so a full date range bounds them instead of a limit. */
+export const habitLogRangeSchema = z.object({ from: dateSchema, to: dateSchema });
+
+export function listHabits(paging: Paging = {}) {
+  const { limit, offset } = pageOf(paging);
+  return getDb()
+    .select()
+    .from(habits)
+    .orderBy(asc(habits.createdAt), asc(habits.id))
+    .limit(limit)
+    .offset(offset)
+    .all();
 }
 
 export function getHabit(id: string) {
@@ -39,11 +49,11 @@ export function deleteHabit(id: string) {
   found(getDb().delete(habits).where(eq(habits.id, id)).returning({ id: habits.id }).get(), "Habit");
 }
 
-export function listHabitLogs({ from, to }: DateRange = {}) {
+export function listHabitLogs({ from, to }: z.infer<typeof habitLogRangeSchema>) {
   return getDb()
     .select()
     .from(habitLogs)
-    .where(and(from ? gte(habitLogs.date, from) : undefined, to ? lte(habitLogs.date, to) : undefined))
+    .where(and(gte(habitLogs.date, from), lte(habitLogs.date, to)))
     .orderBy(asc(habitLogs.date))
     .all();
 }

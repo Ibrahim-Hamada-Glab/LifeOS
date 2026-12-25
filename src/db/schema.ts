@@ -45,7 +45,11 @@ export const pages = sqliteTable(
     createdAt: timestamp(),
     updatedAt: timestamp(),
   },
-  (t) => [index("pages_parentId_idx").on(t.parentId), index("pages_projectId_idx").on(t.projectId)],
+  (t) => [
+    index("pages_parentId_idx").on(t.parentId),
+    index("pages_projectId_idx").on(t.projectId),
+    index("pages_isFavorite_updatedAt_idx").on(t.isFavorite, t.updatedAt),
+  ],
 );
 
 export const tasks = sqliteTable(
@@ -63,7 +67,11 @@ export const tasks = sqliteTable(
     createdAt: timestamp(),
     updatedAt: timestamp(),
   },
-  (t) => [index("tasks_projectId_idx").on(t.projectId), index("tasks_dueDate_idx").on(t.dueDate)],
+  (t) => [
+    index("tasks_projectId_idx").on(t.projectId),
+    index("tasks_dueDate_idx").on(t.dueDate),
+    index("tasks_order_createdAt_idx").on(t.order, t.createdAt),
+  ],
 );
 
 export const habits = sqliteTable("habits", {

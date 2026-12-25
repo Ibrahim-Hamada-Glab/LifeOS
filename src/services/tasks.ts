@@ -1,9 +1,9 @@
-import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { TASK_PRIORITIES, TASK_STATUSES, tasks } from "@/db/schema";
 import { found } from "./errors";
-import { dateSchema, idSchema, patchOf, tagsSchema, titleSchema } from "./validation";
+import { dateSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
 export const createTaskSchema = z.strictObject({
   title: titleSchema,
@@ -17,26 +17,32 @@ export const createTaskSchema = z.strictObject({
 });
 export const updateTaskSchema = patchOf(createTaskSchema);
 
-export const taskFilterSchema = z.object({
+export const taskFilterSchema = pagingSchema.extend({
   status: z.enum(TASK_STATUSES).optional(),
+  /** Leaves out finished tasks. */
+  open: z.stringbool().optional(),
   projectId: idSchema.optional(),
   dueFrom: dateSchema.optional(),
   dueTo: dateSchema.optional(),
 });
 
-export function listTasks(filter: z.infer<typeof taskFilterSchema> = {}) {
+export function listTasks(filter: Partial<z.infer<typeof taskFilterSchema>> = {}) {
+  const { limit, offset } = pageOf(filter);
   return getDb()
     .select()
     .from(tasks)
     .where(
       and(
         filter.status ? eq(tasks.status, filter.status) : undefined,
+        filter.open ? ne(tasks.status, "done") : undefined,
         filter.projectId ? eq(tasks.projectId, filter.projectId) : undefined,
         filter.dueFrom ? gte(tasks.dueDate, filter.dueFrom) : undefined,
         filter.dueTo ? lte(tasks.dueDate, filter.dueTo) : undefined,
       ),
     )
-    .orderBy(asc(tasks.order), asc(tasks.createdAt))
+    .orderBy(asc(tasks.order), asc(tasks.createdAt), asc(tasks.id))
+    .limit(limit)
+    .offset(offset)
     .all();
 }
 

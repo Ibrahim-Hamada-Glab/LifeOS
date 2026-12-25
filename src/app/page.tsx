@@ -6,9 +6,9 @@ import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
 export default function DashboardPage() {
-  const dueTasks = listTasks({ dueTo: todayLocal() }).filter((task) => task.status !== "done");
-  const pinnedNotes = listPages().filter((page) => page.isFavorite);
-  const activeProjects = listProjects().filter((project) => project.status === "active");
+  const dueTasks = listTasks({ dueTo: todayLocal(), open: true });
+  const pinnedNotes = listPages({ isFavorite: true });
+  const activeProjects = listProjects({ status: "active" });
 
   return (
     <div className="mx-auto max-w-5xl">
