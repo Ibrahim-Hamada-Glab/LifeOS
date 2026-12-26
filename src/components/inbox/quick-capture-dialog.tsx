@@ -35,17 +35,22 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
 
   async function saveCapture() {
     const hasInterim = Boolean(speech.interimText.trim());
-    const combined = hasInterim ? `${content} ${speech.interimText}`.trim() : content.trim();
+    const combined = (hasInterim ? `${content} ${speech.interimText}` : content).trim().slice(0, MAX_INBOX_CONTENT);
     if (!combined || saving) return;
     const effectiveSource: "text" | "voice" = hasInterim ? "voice" : source;
-    if (speech.listening) speech.stop();
+    if (hasInterim) {
+      // Commit interim dictation into state before stopping so a failed save never loses it.
+      setContent(combined);
+      setSource("voice");
+    }
+    if (speech.listening) speech.stop({ commitInterim: false });
 
     setSaving(true);
     setError("");
     try {
       await apiFetch("/api/inbox", {
         method: "POST",
-        body: { content: combined.slice(0, MAX_INBOX_CONTENT), source: effectiveSource },
+        body: { content: combined, source: effectiveSource },
         forceRefresh: true,
       });
       adjustInboxCount(1);
@@ -113,7 +118,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
             onChange={(event) => {
               const next = event.target.value;
               setContent(next);
-              if (!next.trim() && !speech.listening) setSource("text");
+              if (!next.trim()) setSource("text");
             }}
             onKeyDown={handleKeyDown}
             placeholder={t("quickCapture.placeholder")}

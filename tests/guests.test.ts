@@ -283,12 +283,27 @@ describe("limits", () => {
       for (let used = (await listTasks()).length; used < MAX_GUEST_ROWS; used++) {
         await createTask({ title: `Filler ${used}` });
       }
-      await expect(
+      // Concurrent completions at the guest limit must both fail and leave the task todo (never broken).
+      const outcomes = await Promise.allSettled([
         updateTask(recurring.id, { title: "Mutated title", dueDate: "2026-06-10", status: "done" }),
-      ).rejects.toThrow("Guest users can add up to");
+        updateTask(recurring.id, { status: "done" }),
+      ]);
+      expect(outcomes.every((result) => result.status === "rejected")).toBe(true);
       expect(await getTask(recurring.id)).toMatchObject({
         title: "Original title",
         dueDate: "2026-06-01",
+        status: "todo",
+      });
+
+      // A concurrent non-completing edit must not be clobbered when a failing completion rolls back.
+      const [completion, rename] = await Promise.allSettled([
+        updateTask(recurring.id, { status: "done" }),
+        updateTask(recurring.id, { title: "Renamed safely" }),
+      ]);
+      expect(completion.status).toBe("rejected");
+      expect(rename.status).toBe("fulfilled");
+      expect(await getTask(recurring.id)).toMatchObject({
+        title: "Renamed safely",
         status: "todo",
       });
     });

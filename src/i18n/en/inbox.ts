@@ -33,6 +33,7 @@ export default {
     openTask: "Open task",
     openNote: "Open note",
     loadMore: "Load older processed items",
+    loadMoreUnprocessed: "Load older unprocessed items",
   },
   badges: {
     processed: "Processed",

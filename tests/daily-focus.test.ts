@@ -336,12 +336,35 @@ describe("quick capture inbox", () => {
     });
     expect((await getPage(converted.note.id)).parentId).toBe(parentNote.id);
 
-    // Paging processed items
-    const page1 = await listInboxItems({ processed: true, limit: 1, offset: 0 });
-    const page2 = await listInboxItems({ processed: true, limit: 1, offset: 1 });
-    expect(page1).toHaveLength(1);
-    expect(page2).toHaveLength(1);
-    expect(page1[0].id).not.toBe(page2[0].id);
+    // Keyset cursor paging does not skip older processed items when an even older unprocessed item is converted
+    const oldestUnprocessed = await createInboxItem({ content: "Oldest thought", source: "text" });
+    const db = await getDb();
+    const { inboxItems } = await import("@/db/schema");
+    const { eq } = await import("drizzle-orm");
+    await db.update(inboxItems).set({ createdAt: "2025-01-01T00:00:00.000Z" }).where(eq(inboxItems.id, oldestUnprocessed.id)).run();
+
+    const firstPage = await listInboxItems({ processed: true, limit: 1 });
+    expect(firstPage).toHaveLength(1);
+    const tail = firstPage[0];
+    const otherProcessedId = tail.id === noteThought.id ? voiceItem.id : noteThought.id;
+
+    // Converting the older unprocessed item shifts offset-based pagination, but cursor pagination must keep every item
+    await convertToTask(oldestUnprocessed.id);
+    const nextPage = await listInboxItems({
+      processed: true,
+      limit: 10,
+      beforeCreatedAt: tail.createdAt,
+      beforeId: tail.id,
+    });
+    expect(nextPage.map((item) => item.id)).toContain(otherProcessedId);
+    expect(nextPage.map((item) => item.id)).toContain(oldestUnprocessed.id);
+
+    // Rejects half-cursor queries over HTTP
+    const badCursorRes = await getInboxRoute(
+      new Request(`http://localhost/api/inbox?processed=true&beforeCreatedAt=${encodeURIComponent(tail.createdAt)}`),
+      emptyContext,
+    );
+    expect(badCursorRes.status).toBe(400);
 
     // PATCH and DELETE via HTTP routes
     const extra = await createInboxItem({ content: "Draft thought", source: "text" });

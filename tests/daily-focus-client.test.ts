@@ -161,7 +161,7 @@ describe("createSpeechController", () => {
     };
   }
 
-  it("captures interim and final transcripts and detaches handlers on stop so trailing events never re-insert text", () => {
+  it("commits pending interim speech on manual stop or onend, while commitInterim: false discards it cleanly", () => {
     const { controller, getState } = setup();
     expect(controller.start("ar-SA")).toBe(true);
     const first = FakeRecognition.instances[0];
@@ -175,25 +175,41 @@ describe("createSpeechController", () => {
     });
     expect(getState().interim).toBe("مرحبا");
 
-    savedOnResult?.({
-      resultIndex: 0,
-      results: [{ isFinal: true, 0: { transcript: "فكرة جديدة" } }],
-    });
-    expect(getState().finals).toEqual(["فكرة جديدة"]);
-
+    // Manual Stop commits unfinalized interim speech so clicking "Stop voice" never loses words.
     controller.stop();
     expect(first.aborted).toBe(true);
     expect(first.onresult).toBeNull();
     expect(first.onend).toBeNull();
     expect(getState().listening).toBe(false);
     expect(getState().interim).toBe("");
+    expect(getState().finals).toEqual(["مرحبا"]);
 
     // Even if a stale cached callback fires asynchronously after stop, it is ignored.
     savedOnResult?.({
       resultIndex: 0,
       results: [{ isFinal: true, 0: { transcript: "stale text" } }],
     });
-    expect(getState().finals).toEqual(["فكرة جديدة"]);
+    expect(getState().finals).toEqual(["مرحبا"]);
+
+    // Stopping with commitInterim: false (e.g., submitCapture already folded interimText or unmount) does not double-commit.
+    controller.start("en-US");
+    const second = FakeRecognition.instances[1];
+    second.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "already folded" } }],
+    });
+    controller.stop({ commitInterim: false });
+    expect(getState().finals).toEqual(["مرحبا"]);
+
+    // Browser-initiated onend with pending interim commits the unspoken remainder.
+    controller.start("en-US");
+    const third = FakeRecognition.instances[2];
+    third.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "tail phrase" } }],
+    });
+    third.onend?.();
+    expect(getState().finals).toEqual(["مرحبا", "tail phrase"]);
   });
 
   it("ignores stale onend events from an older instance after a rapid restart", () => {

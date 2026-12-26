@@ -41,18 +41,22 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const { tenantId, settings } = await getServerSettings();
   const activeTenantId = await findTenantId();
+  let resolvedTenantId: string | null = activeTenantId;
   let initialInboxCount = 0;
   let initialTodayFocusMinutes = 0;
   if (activeTenantId) {
     [initialInboxCount, initialTodayFocusMinutes] = await runAsTenant(activeTenantId, () =>
       Promise.all([countUnprocessedInbox(), getTodayFocusMinutes()]),
     ).catch((error) => {
-      if (error instanceof GuestEndedError) return [0, 0] as const;
+      if (error instanceof GuestEndedError) {
+        resolvedTenantId = null;
+        return [0, 0] as const;
+      }
       throw error;
     });
   }
   const focusStorageScope =
-    activeTenantId === null ? null : activeTenantId === OWNER_TENANT ? "owner" : `guest:${activeTenantId}`;
+    resolvedTenantId === null ? null : resolvedTenantId === OWNER_TENANT ? "owner" : `guest:${resolvedTenantId}`;
   const resources = await loadResources(settings.language);
   return (
     <html

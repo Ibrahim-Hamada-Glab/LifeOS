@@ -71,7 +71,7 @@ export function FocusTaskButton({
   size?: "sm" | "md";
 }) {
   const { t } = useTranslation("tasks");
-  const { session, startForTask, pause, resume } = useFocusTimer();
+  const { session, saving, startForTask, pause, resume } = useFocusTimer();
 
   const isActive = session?.taskId === task.id && session.mode === "focus";
   const isRunning = Boolean(isActive && session?.running);
@@ -91,11 +91,12 @@ export function FocusTaskButton({
   return (
     <button
       type="button"
+      disabled={saving}
       onClick={handleClick}
       aria-label={label}
       aria-pressed={isActive}
       title={label}
-      className={`grid shrink-0 place-items-center rounded-lg transition-colors ${
+      className={`grid shrink-0 place-items-center rounded-lg transition-colors disabled:opacity-50 ${
         size === "sm" ? "size-7" : "size-8"
       } ${
         isActive

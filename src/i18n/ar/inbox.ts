@@ -33,6 +33,7 @@ export default {
     openTask: "فتح المهمة",
     openNote: "فتح الملاحظة",
     loadMore: "تحميل العناصر المعالجة الأقدم",
+    loadMoreUnprocessed: "تحميل العناصر غير المعالجة الأقدم",
   },
   badges: {
     processed: "معالج",

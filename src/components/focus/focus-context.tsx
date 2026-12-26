@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -102,8 +103,11 @@ export function FocusProvider({
   const tRef = useRef(t);
   tRef.current = t;
   const { notify } = useShell();
+  const pathname = usePathname();
+  const effectiveScope = pathname === "/login" ? null : storageScope;
 
   const [session, setSession] = useState<ActiveFocusSession | null>(null);
+  const [hydratedScope, setHydratedScope] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [todayFocusMinutes, setTodayFocusMinutes] = useState(initialTodayFocusMinutes);
   const [lastCompletedFocus, setLastCompletedFocus] = useState<CompletedFocusEvent | null>(null);
@@ -113,16 +117,16 @@ export function FocusProvider({
 
   const sessionRef = useRef<ActiveFocusSession | null>(null);
   sessionRef.current = session;
-  const storageScopeRef = useRef<string | null>(storageScope);
-  storageScopeRef.current = storageScope;
+  const storageScopeRef = useRef<string | null>(effectiveScope);
+  storageScopeRef.current = effectiveScope;
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
   const notifyPrefRef = useRef(notificationsEnabled);
   notifyPrefRef.current = notificationsEnabled;
   const completingInstanceRef = useRef<number | null>(null);
+  const completedExpiredRawRef = useRef<string | null>(null);
   const instanceIdRef = useRef(0);
   const seqRef = useRef(0);
-  const hydratedScopeRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     setTodayFocusMinutes(initialTodayFocusMinutes);
@@ -296,46 +300,56 @@ export function FocusProvider({
   }, []);
 
   // Hydrate tenant-scoped active timer snapshot (never on /login or across tenants).
+  // Tracking hydratedScope in React state prevents the persistence effect from wiping sessionStorage
+  // during the mount commit (including React Strict Mode's double-effect pass).
   useEffect(() => {
-    hydratedScopeRef.current = storageScope;
-    if (!storageScope) {
+    if (!effectiveScope) {
       setSession(null);
+      setHydratedScope(null);
       return;
     }
 
     try {
       const raw = sessionStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
+      if (raw && completedExpiredRawRef.current === raw && sessionRef.current) {
+        setHydratedScope(effectiveScope);
+        return;
+      }
       instanceIdRef.current += 1;
-      const hydrated = hydrateStoredFocusSession(raw, storageScope, Date.now(), instanceIdRef.current);
+      const hydrated = hydrateStoredFocusSession(raw, effectiveScope, Date.now(), instanceIdRef.current);
       if (hydrated.invalidOrMismatched) {
         sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
         setSession(null);
+        setHydratedScope(effectiveScope);
         return;
       }
       setSession(hydrated.session);
+      setHydratedScope(effectiveScope);
       if (hydrated.expiredOnLoad && hydrated.session) {
+        completedExpiredRawRef.current = raw;
         sessionRef.current = hydrated.session;
         void completeSession(false, hydrated.session);
       }
     } catch {
       setSession(null);
+      setHydratedScope(effectiveScope);
     }
-  }, [storageScope, completeSession]);
+  }, [effectiveScope, completeSession]);
 
-  // Persist active session scoped to the active tenant so soft reloads keep the timer safely.
+  // Persist active session scoped to the active tenant only after hydration has committed.
   useEffect(() => {
-    if (hydratedScopeRef.current !== storageScope || !storageScope) return;
+    if (!effectiveScope || hydratedScope !== effectiveScope) return;
     try {
-      if (session) sessionStorage.setItem(FOCUS_SESSION_STORAGE_KEY, serializeFocusSession(storageScope, session));
+      if (session) sessionStorage.setItem(FOCUS_SESSION_STORAGE_KEY, serializeFocusSession(effectiveScope, session));
       else sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
     } catch {
       // Non-fatal
     }
-  }, [session, storageScope]);
+  }, [session, effectiveScope, hydratedScope]);
 
   // Wall-clock tick + visibility sync prevents setInterval throttling drift in background tabs.
   useEffect(() => {
-    if (!storageScope || !session?.running || !session.endsAtMs) return;
+    if (!effectiveScope || !session?.running || !session.endsAtMs) return;
 
     const syncRemaining = () => {
       const current = sessionRef.current;
@@ -366,7 +380,7 @@ export function FocusProvider({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [storageScope, session?.running, session?.endsAtMs, completeSession]);
+  }, [effectiveScope, session?.running, session?.endsAtMs, completeSession]);
 
   const startForTask = useCallback((task: { id: string; title: string }, preset: FocusPreset = "focus") => {
     if (!storageScopeRef.current) return;
@@ -421,13 +435,16 @@ export function FocusProvider({
   const resume = useCallback(() => {
     setSession((prev) => {
       if (!prev || prev.running) return prev;
-      const remaining = prev.remainingSeconds > 0 ? prev.remainingSeconds : prev.totalSeconds;
+      const restarting = prev.remainingSeconds <= 0;
+      const remaining = restarting ? prev.totalSeconds : prev.remainingSeconds;
       const now = Date.now();
+      const instanceId = restarting ? (instanceIdRef.current += 1) : prev.instanceId;
       return {
         ...prev,
+        instanceId,
         remainingSeconds: remaining,
         running: true,
-        startedAt: prev.startedAt ?? new Date(now).toISOString(),
+        startedAt: restarting || !prev.startedAt ? new Date(now).toISOString() : prev.startedAt,
         endsAtMs: now + remaining * 1000,
       };
     });
