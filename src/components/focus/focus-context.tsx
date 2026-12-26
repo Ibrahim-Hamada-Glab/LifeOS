@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -17,10 +18,16 @@ import { apiFetch } from "@/lib/client-api";
 import { playFocusChime } from "./chime";
 import {
   computeFocusDurationMinutes,
+  detachFocusTask,
+  effectiveFocusScope,
   FOCUS_PRESETS,
   FOCUS_SESSION_STORAGE_KEY,
   hydrateStoredFocusSession,
+  resumeFocusSession,
+  saveFocusWithDeletedTaskFallback,
   serializeFocusSession,
+  shouldPersistFocusSession,
+  transitionAfterFocusComplete,
   type ActiveFocusSession,
   type FocusMode,
   type FocusPreset,
@@ -63,6 +70,7 @@ type FocusTimerContextValue = {
   resume: () => void;
   reset: () => void;
   finishEarly: () => Promise<void>;
+  detachTask: (taskId: string) => void;
   dismiss: () => void;
 };
 
@@ -72,8 +80,22 @@ const SOUND_STORAGE_KEY = "lifeos.focus.sound";
 const NOTIFY_STORAGE_KEY = "lifeos.focus.notifications";
 const TICK_MS = 250;
 
-/** Clears any cached focus timer from sessionStorage (called on logout). */
+const clearListeners = new Set<() => void>();
+
+/** Registers a callback invoked synchronously when clearStoredFocusSession runs. */
+export function onClearStoredFocusSession(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => {
+    clearListeners.delete(listener);
+  };
+}
+
+/**
+ * Stops any live FocusProvider timer/persistence synchronously and removes cached sessionStorage state.
+ * Called on logout and guest session expiry so the tick interval cannot re-persist before navigation completes.
+ */
 export function clearStoredFocusSession(): void {
+  for (const listener of clearListeners) listener();
   if (typeof window === "undefined") return;
   try {
     sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
@@ -102,8 +124,13 @@ export function FocusProvider({
   const tRef = useRef(t);
   tRef.current = t;
   const { notify } = useShell();
+  const pathname = usePathname();
+
+  const [loggedOut, setLoggedOut] = useState(false);
+  const effectiveScope = effectiveFocusScope(pathname, storageScope, loggedOut);
 
   const [session, setSession] = useState<ActiveFocusSession | null>(null);
+  const [hydratedScope, setHydratedScope] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [todayFocusMinutes, setTodayFocusMinutes] = useState(initialTodayFocusMinutes);
   const [lastCompletedFocus, setLastCompletedFocus] = useState<CompletedFocusEvent | null>(null);
@@ -113,20 +140,33 @@ export function FocusProvider({
 
   const sessionRef = useRef<ActiveFocusSession | null>(null);
   sessionRef.current = session;
-  const storageScopeRef = useRef<string | null>(storageScope);
-  storageScopeRef.current = storageScope;
+  const storageScopeRef = useRef<string | null>(effectiveScope);
+  storageScopeRef.current = effectiveScope;
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
   const notifyPrefRef = useRef(notificationsEnabled);
   notifyPrefRef.current = notificationsEnabled;
   const completingInstanceRef = useRef<number | null>(null);
+  const completedExpiredRawRef = useRef<string | null>(null);
   const instanceIdRef = useRef(0);
   const seqRef = useRef(0);
-  const hydratedScopeRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     setTodayFocusMinutes(initialTodayFocusMinutes);
   }, [initialTodayFocusMinutes]);
+
+  // Synchronously halt ticking/persistence the moment logout or guest-expiry triggers.
+  useEffect(
+    () =>
+      onClearStoredFocusSession(() => {
+        storageScopeRef.current = null;
+        sessionRef.current = null;
+        setLoggedOut(true);
+        setSession(null);
+        setHydratedScope(null);
+      }),
+    [],
+  );
 
   const syncTodayFocusMinutes = useCallback((minutes: number) => {
     setTodayFocusMinutes(Math.max(0, Math.round(minutes)));
@@ -188,17 +228,24 @@ export function FocusProvider({
       const completedAt = new Date(now).toISOString();
       const startedAt = current.startedAt ?? new Date(now - durationMinutes * 60_000).toISOString();
 
-      try {
-        const saved = await apiFetch<SavedFocusResponse>("/api/focus", {
+      const postSession = (taskId: string | null) =>
+        apiFetch<SavedFocusResponse>("/api/focus", {
           method: "POST",
           body: {
-            taskId: current.taskId,
+            taskId,
             durationMinutes,
             mode: current.mode,
             startedAt,
             completedAt,
           },
         });
+
+      try {
+        const { saved, linkedTaskDeleted, displayTaskTitle } = await saveFocusWithDeletedTaskFallback(
+          { id: current.taskId, title: current.taskTitle },
+          postSession,
+        );
+        if (!storageScopeRef.current) return;
 
         if (saved.mode === "focus") {
           setTodayFocusMinutes((mins) => mins + saved.durationMinutes);
@@ -218,10 +265,10 @@ export function FocusProvider({
           try {
             if (saved.mode === "focus") {
               new Notification(tRef.current("focus:notification.focusDoneTitle"), {
-                body: current.taskTitle
+                body: displayTaskTitle
                   ? tRef.current("focus:notification.focusDoneTaskBody", {
                       duration: durationText,
-                      task: current.taskTitle,
+                      task: displayTaskTitle,
                     })
                   : tRef.current("focus:notification.focusDoneBody", { duration: durationText }),
               });
@@ -241,25 +288,15 @@ export function FocusProvider({
             : tRef.current("focus:notices.breakDone"),
         );
 
-        // Only update the visible timer if the user did not dismiss or switch tasks while saving.
-        if (sessionRef.current?.instanceId === completingId) {
-          const nextPreset: FocusPreset = current.mode === "focus" ? "short_break" : "focus";
-          const nextConfig = FOCUS_PRESETS[nextPreset];
-          instanceIdRef.current += 1;
-          setSession({
-            instanceId: instanceIdRef.current,
-            taskId: current.taskId,
-            taskTitle: current.taskTitle,
-            preset: nextPreset,
-            mode: nextConfig.mode,
-            totalSeconds: nextConfig.minutes * 60,
-            remainingSeconds: nextConfig.minutes * 60,
-            running: false,
-            startedAt: null,
-            endsAtMs: null,
-          });
+        // Only update the visible timer if the user did not dismiss, log out, or switch tasks while saving.
+        if (storageScopeRef.current && sessionRef.current?.instanceId === completingId) {
+          const nextId = (instanceIdRef.current += 1);
+          setSession((prev) =>
+            transitionAfterFocusComplete(prev, completingId, current.mode, linkedTaskDeleted, nextId),
+          );
         }
       } catch (cause) {
+        if (!storageScopeRef.current) return;
         if (sessionRef.current?.instanceId === completingId) {
           setSession((prev) =>
             prev && prev.instanceId === completingId
@@ -297,47 +334,56 @@ export function FocusProvider({
 
   // Hydrate tenant-scoped active timer snapshot (never on /login or across tenants).
   useEffect(() => {
-    hydratedScopeRef.current = storageScope;
-    if (!storageScope) {
+    if (!effectiveScope) {
       setSession(null);
+      setHydratedScope(null);
       return;
     }
 
     try {
       const raw = sessionStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
+      if (raw && completedExpiredRawRef.current === raw && sessionRef.current) {
+        setHydratedScope(effectiveScope);
+        return;
+      }
       instanceIdRef.current += 1;
-      const hydrated = hydrateStoredFocusSession(raw, storageScope, Date.now(), instanceIdRef.current);
+      const hydrated = hydrateStoredFocusSession(raw, effectiveScope, Date.now(), instanceIdRef.current);
       if (hydrated.invalidOrMismatched) {
         sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
         setSession(null);
+        setHydratedScope(effectiveScope);
         return;
       }
       setSession(hydrated.session);
+      setHydratedScope(effectiveScope);
       if (hydrated.expiredOnLoad && hydrated.session) {
+        completedExpiredRawRef.current = raw;
         sessionRef.current = hydrated.session;
         void completeSession(false, hydrated.session);
       }
     } catch {
       setSession(null);
+      setHydratedScope(effectiveScope);
     }
-  }, [storageScope, completeSession]);
+  }, [effectiveScope, completeSession]);
 
-  // Persist active session scoped to the active tenant so soft reloads keep the timer safely.
+  // Persist active session scoped to the active tenant only after hydration has committed.
   useEffect(() => {
-    if (hydratedScopeRef.current !== storageScope || !storageScope) return;
+    if (!shouldPersistFocusSession(effectiveScope, hydratedScope) || !effectiveScope) return;
     try {
-      if (session) sessionStorage.setItem(FOCUS_SESSION_STORAGE_KEY, serializeFocusSession(storageScope, session));
+      if (session) sessionStorage.setItem(FOCUS_SESSION_STORAGE_KEY, serializeFocusSession(effectiveScope, session));
       else sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
     } catch {
       // Non-fatal
     }
-  }, [session, storageScope]);
+  }, [session, effectiveScope, hydratedScope]);
 
   // Wall-clock tick + visibility sync prevents setInterval throttling drift in background tabs.
   useEffect(() => {
-    if (!storageScope || !session?.running || !session.endsAtMs) return;
+    if (!effectiveScope || !session?.running || !session.endsAtMs) return;
 
     const syncRemaining = () => {
+      if (!storageScopeRef.current) return;
       const current = sessionRef.current;
       if (!current?.running || !current.endsAtMs) return;
       const nextRemaining = Math.max(0, Math.ceil((current.endsAtMs - Date.now()) / 1000));
@@ -366,7 +412,7 @@ export function FocusProvider({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [storageScope, session?.running, session?.endsAtMs, completeSession]);
+  }, [effectiveScope, session?.running, session?.endsAtMs, completeSession]);
 
   const startForTask = useCallback((task: { id: string; title: string }, preset: FocusPreset = "focus") => {
     if (!storageScopeRef.current) return;
@@ -419,18 +465,7 @@ export function FocusProvider({
   }, []);
 
   const resume = useCallback(() => {
-    setSession((prev) => {
-      if (!prev || prev.running) return prev;
-      const remaining = prev.remainingSeconds > 0 ? prev.remainingSeconds : prev.totalSeconds;
-      const now = Date.now();
-      return {
-        ...prev,
-        remainingSeconds: remaining,
-        running: true,
-        startedAt: prev.startedAt ?? new Date(now).toISOString(),
-        endsAtMs: now + remaining * 1000,
-      };
-    });
+    setSession((prev) => resumeFocusSession(prev, Date.now(), () => (instanceIdRef.current += 1)));
   }, []);
 
   const reset = useCallback(() => {
@@ -447,6 +482,10 @@ export function FocusProvider({
   }, []);
 
   const finishEarly = useCallback(() => completeSession(true), [completeSession]);
+
+  const detachTask = useCallback((taskId: string) => {
+    setSession((prev) => detachFocusTask(prev, taskId));
+  }, []);
 
   const dismiss = useCallback(() => {
     setSession(null);
@@ -470,6 +509,7 @@ export function FocusProvider({
       resume,
       reset,
       finishEarly,
+      detachTask,
       dismiss,
     }),
     [
@@ -489,6 +529,7 @@ export function FocusProvider({
       resume,
       reset,
       finishEarly,
+      detachTask,
       dismiss,
     ],
   );

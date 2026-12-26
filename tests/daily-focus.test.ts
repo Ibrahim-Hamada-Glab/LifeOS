@@ -17,6 +17,7 @@ import { createFocusSession, getFocusStats, getTodayFocusMinutes, listFocusSessi
 import {
   convertToNote,
   convertToTask,
+  countInboxByStatus,
   countUnprocessedInbox,
   createInboxItem,
   deriveInboxTitle,
@@ -225,6 +226,34 @@ describe("focus sessions", () => {
     const sessions = await listFocusSessions({ mode: "focus", date: FIXED_DATE });
     expect(sessions.some((s) => s.id === saved1.id && s.taskId === null)).toBe(true);
     expect((await getFocusStats(FIXED_DATE)).todayMinutes).toBe(beforeDay + 26);
+
+    // Posting a session for a deleted task returns 400 linkedItemMissing, and retrying unlinked succeeds with 201
+    const deletedTaskRes = await postFocusRoute(
+      jsonRequest("http://localhost/api/focus", "POST", {
+        taskId: task.id,
+        durationMinutes: 4,
+        mode: "focus",
+        startedAt: new Date(noonMs - 4 * 60_000).toISOString(),
+        completedAt: end1,
+      }),
+      emptyContext,
+    );
+    expect(deletedTaskRes.status).toBe(400);
+    expect(await deletedTaskRes.json()).toMatchObject({ code: "linkedItemMissing" });
+
+    const fallbackRes = await postFocusRoute(
+      jsonRequest("http://localhost/api/focus", "POST", {
+        taskId: null,
+        durationMinutes: 4,
+        mode: "focus",
+        startedAt: new Date(noonMs - 4 * 60_000).toISOString(),
+        completedAt: end1,
+      }),
+      emptyContext,
+    );
+    expect(fallbackRes.status).toBe(201);
+    expect(await fallbackRes.json()).toMatchObject({ taskId: null, durationMinutes: 4, taskTotalFocusMinutes: null });
+    expect(await getTodayFocusMinutes(FIXED_DATE)).toBe(beforeDay + 30);
   });
 
   it("normalizes omitted-millisecond and microsecond ISO timestamps so range queries stay exact", async () => {
@@ -336,12 +365,39 @@ describe("quick capture inbox", () => {
     });
     expect((await getPage(converted.note.id)).parentId).toBe(parentNote.id);
 
-    // Paging processed items
-    const page1 = await listInboxItems({ processed: true, limit: 1, offset: 0 });
-    const page2 = await listInboxItems({ processed: true, limit: 1, offset: 1 });
-    expect(page1).toHaveLength(1);
-    expect(page2).toHaveLength(1);
-    expect(page1[0].id).not.toBe(page2[0].id);
+    // Keyset cursor paging does not skip older processed items when an even older unprocessed item is converted
+    const oldestUnprocessed = await createInboxItem({ content: "Oldest thought", source: "text" });
+    const db = await getDb();
+    const { inboxItems } = await import("@/db/schema");
+    const { eq } = await import("drizzle-orm");
+    await db.update(inboxItems).set({ createdAt: "2025-01-01T00:00:00.000Z" }).where(eq(inboxItems.id, oldestUnprocessed.id)).run();
+
+    const firstPage = await listInboxItems({ processed: true, limit: 1 });
+    expect(firstPage).toHaveLength(1);
+    const tail = firstPage[0];
+    const otherProcessedId = tail.id === noteThought.id ? voiceItem.id : noteThought.id;
+
+    // Converting the older unprocessed item shifts offset-based pagination, but cursor pagination must keep every item
+    await convertToTask(oldestUnprocessed.id);
+    const nextPage = await listInboxItems({
+      processed: true,
+      limit: 10,
+      beforeCreatedAt: tail.createdAt,
+      beforeId: tail.id,
+    });
+    expect(nextPage.map((item) => item.id)).toContain(otherProcessedId);
+    expect(nextPage.map((item) => item.id)).toContain(oldestUnprocessed.id);
+
+    const counts = await countInboxByStatus();
+    expect(counts.unprocessed).toBe(await countUnprocessedInbox());
+    expect(counts.processed).toBeGreaterThanOrEqual(3);
+
+    // Rejects half-cursor queries over HTTP
+    const badCursorRes = await getInboxRoute(
+      new Request(`http://localhost/api/inbox?processed=true&beforeCreatedAt=${encodeURIComponent(tail.createdAt)}`),
+      emptyContext,
+    );
+    expect(badCursorRes.status).toBe(400);
 
     // PATCH and DELETE via HTTP routes
     const extra = await createInboxItem({ content: "Draft thought", source: "text" });

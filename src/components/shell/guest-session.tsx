@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { clearStoredFocusSession } from "@/components/focus/focus-context";
 import { APP_NAME } from "@/lib/brand";
 import { ApiError, apiFetch } from "@/lib/client-api";
 
@@ -17,7 +18,10 @@ export function GuestSession() {
         await apiFetch("/api/auth/guest/heartbeat", { method: "POST" });
       } catch (error) {
         // Other failures, such as a lost connection, are tried again by the next heartbeat.
-        if (error instanceof ApiError && error.status === 401) window.location.assign("/login?guest=ended");
+        if (error instanceof ApiError && error.status === 401) {
+          clearStoredFocusSession();
+          window.location.assign("/login?guest=ended");
+        }
       }
     };
     const onVisible = () => {

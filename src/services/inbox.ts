@@ -1,4 +1,4 @@
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { INBOX_SOURCES, TASK_PRIORITIES, TASK_RECURRENCE_RULES, inboxItems } from "@/db/schema";
 import { MAX_INBOX_CONTENT, MAX_RECURRENCE_INTERVAL, MAX_TITLE } from "@/lib/limits";
@@ -22,10 +22,17 @@ export const updateInboxItemSchema = patchOf(
   }),
 );
 
-export const inboxFilterSchema = pagingSchema.extend({
-  processed: z.stringbool().optional(),
-  source: z.enum(INBOX_SOURCES).optional(),
-});
+export const inboxFilterSchema = pagingSchema
+  .extend({
+    processed: z.stringbool().optional(),
+    source: z.enum(INBOX_SOURCES).optional(),
+    beforeCreatedAt: z.iso.datetime().optional(),
+    beforeId: idSchema.optional(),
+  })
+  .refine(
+    (filter) => (filter.beforeCreatedAt === undefined) === (filter.beforeId === undefined),
+    "Send both beforeCreatedAt and beforeId together",
+  );
 
 export const convertToTaskSchema = z.strictObject({
   title: titleSchema.optional(),
@@ -62,6 +69,14 @@ export function deriveInboxTitle(content: string): string {
 export async function listInboxItems(filter: Partial<z.infer<typeof inboxFilterSchema>> = {}) {
   const { limit, offset } = pageOf(filter);
   const { db, own } = await getScope();
+  const beforeCreatedAt = filter.beforeCreatedAt ? new Date(filter.beforeCreatedAt).toISOString() : undefined;
+  const cursor =
+    beforeCreatedAt && filter.beforeId
+      ? or(
+          lt(inboxItems.createdAt, beforeCreatedAt),
+          and(eq(inboxItems.createdAt, beforeCreatedAt), lt(inboxItems.id, filter.beforeId)),
+        )
+      : undefined;
   return db
     .select()
     .from(inboxItems)
@@ -70,12 +85,30 @@ export async function listInboxItems(filter: Partial<z.infer<typeof inboxFilterS
         own(inboxItems),
         filter.processed === undefined ? undefined : eq(inboxItems.processed, filter.processed),
         filter.source ? eq(inboxItems.source, filter.source) : undefined,
+        cursor,
       ),
     )
     .orderBy(desc(inboxItems.createdAt), desc(inboxItems.id))
     .limit(limit)
     .offset(offset)
     .all();
+}
+
+export async function countInboxByStatus(): Promise<{ unprocessed: number; processed: number }> {
+  const { db, own } = await getScope();
+  const rows = await db
+    .select({ processed: inboxItems.processed, total: count() })
+    .from(inboxItems)
+    .where(own(inboxItems))
+    .groupBy(inboxItems.processed)
+    .all();
+  let unprocessed = 0;
+  let processed = 0;
+  for (const row of rows) {
+    if (row.processed) processed = Number(row.total ?? 0);
+    else unprocessed = Number(row.total ?? 0);
+  }
+  return { unprocessed, processed };
 }
 
 export async function countUnprocessedInbox(): Promise<number> {

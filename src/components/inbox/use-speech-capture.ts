@@ -61,13 +61,19 @@ export function createSpeechController(
   callbacks: SpeechControllerCallbacks,
 ) {
   let active: SpeechRecognitionLike | null = null;
+  let pendingInterim = "";
 
-  function stop(): void {
+  function stop(options: { commitInterim?: boolean } = {}): void {
     const prev = active;
+    const toCommit = options.commitInterim !== false ? pendingInterim.trim() : "";
     active = null;
+    pendingInterim = "";
     detachAndAbort(prev);
     callbacks.onListeningChange(false);
     callbacks.onInterimChange("");
+    if (toCommit) {
+      callbacks.onFinalTranscript(toCommit);
+    }
   }
 
   function start(lang: SpeechLang): boolean {
@@ -76,6 +82,7 @@ export function createSpeechController(
 
     const prev = active;
     active = null;
+    pendingInterim = "";
     detachAndAbort(prev);
 
     callbacks.onErrorChange(null);
@@ -96,7 +103,8 @@ export function createSpeechController(
         if (result.isFinal) finalChunk += text;
         else interimChunk += text;
       }
-      callbacks.onInterimChange(interimChunk.trim());
+      pendingInterim = interimChunk.trim();
+      callbacks.onInterimChange(pendingInterim);
       if (finalChunk.trim()) {
         callbacks.onFinalTranscript(finalChunk.trim());
       }
@@ -106,6 +114,7 @@ export function createSpeechController(
       if (active !== recognition) return;
       if (event.error === "aborted") return;
       active = null;
+      pendingInterim = "";
       detachAndAbort(recognition);
       callbacks.onListeningChange(false);
       callbacks.onInterimChange("");
@@ -116,9 +125,14 @@ export function createSpeechController(
 
     recognition.onend = () => {
       if (active !== recognition) return;
+      const toCommit = pendingInterim.trim();
       active = null;
+      pendingInterim = "";
       callbacks.onListeningChange(false);
       callbacks.onInterimChange("");
+      if (toCommit) {
+        callbacks.onFinalTranscript(toCommit);
+      }
     };
 
     active = recognition;
@@ -128,6 +142,7 @@ export function createSpeechController(
       return true;
     } catch {
       if (active === recognition) active = null;
+      pendingInterim = "";
       detachAndAbort(recognition);
       callbacks.onListeningChange(false);
       callbacks.onErrorChange("error");
@@ -188,12 +203,12 @@ export function useSpeechCapture({
   useEffect(() => {
     const controller = controllerRef.current;
     return () => {
-      controller?.stop();
+      controller?.stop({ commitInterim: false });
     };
   }, []);
 
-  const stop = useCallback(() => {
-    controllerRef.current?.stop();
+  const stop = useCallback((options?: { commitInterim?: boolean }) => {
+    controllerRef.current?.stop(options);
   }, []);
 
   const start = useCallback(() => {

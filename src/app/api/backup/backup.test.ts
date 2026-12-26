@@ -71,12 +71,14 @@ it("restores an identical copy after a clear, over HTTP", async () => {
 });
 
 it("restores more rows than fit in one insert", async () => {
-  const backup = await exported();
-  const task = backup.data.tasks[0];
-  backup.data.tasks = Array.from({ length: 1201 }, (_, i) => ({ ...task, id: `task-${i}` }));
-  backup.data.focusSessions = backup.data.focusSessions.map((session) => ({ ...session, taskId: null }));
-  await importBackup(backup);
+  const original = await exported();
+  const bulk = structuredClone(original);
+  const task = bulk.data.tasks[0];
+  bulk.data.tasks = Array.from({ length: 1201 }, (_, i) => ({ ...task, id: `task-${i}` }));
+  bulk.data.focusSessions = bulk.data.focusSessions.map((session) => ({ ...session, taskId: null }));
+  await importBackup(bulk);
   expect(await listTasks()).toHaveLength(1201);
+  await importBackup(original);
 });
 
 it("clears settings and AI keys but keeps the marker that stops starter data from returning", async () => {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { TASK_PRIORITIES, TASK_RECURRENCE_RULES, TASK_STATUSES, projects, tasks } from "@/db/schema";
 import { nextRecurrenceDate } from "@/lib/date";
 import { MAX_RECURRENCE_INTERVAL } from "@/lib/limits";
-import { found } from "./errors";
+import { found, InvalidInputError } from "./errors";
 import { assertLinked, getScope, insertOwn } from "./scope";
 import { dateSchema, idSchema, pageOf, pagingSchema, patchOf, tagsSchema, titleSchema } from "./validation";
 
@@ -74,89 +74,111 @@ export async function createTask(input: z.infer<typeof createTaskSchema>) {
   );
 }
 
+const MAX_CAS_ATTEMPTS = 5;
+
 export async function updateTask(id: string, patch: z.infer<typeof updateTaskSchema>): Promise<TaskUpdateResult> {
   const scope = await getScope();
   const { db, own } = scope;
-  const existing = found(await db.select().from(tasks).where(and(own(tasks), eq(tasks.id, id))).get(), "Task");
   await assertLinked(scope, projects, patch.projectId);
 
-  const now = new Date().toISOString();
-
-  if (patch.status === "done") {
-    // Atomically claim the non-done -> done transition so concurrent completion requests cannot double-spawn.
-    const transitioned = await db
+  if (patch.status !== "done") {
+    const row = await db
       .update(tasks)
-      .set({ ...patch, updatedAt: now })
-      .where(and(own(tasks), eq(tasks.id, id), ne(tasks.status, "done")))
+      .set({ ...patch, updatedAt: new Date().toISOString() })
+      .where(and(own(tasks), eq(tasks.id, id)))
       .returning()
       .get();
+    return found(row, "Task");
+  }
 
-    if (transitioned) {
-      if (transitioned.recurrenceRule !== "none") {
-        const nextDueDate = nextRecurrenceDate(
-          transitioned.recurrenceRule,
-          transitioned.recurrenceInterval,
-          transitioned.dueDate,
-        );
-        const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
-        try {
-          const nextOccurrence = await insertOwn(scope, tasks, (tenantId) =>
-            db
-              .insert(tasks)
-              .values({
-                tenantId,
-                title: transitioned.title,
-                description: transitioned.description,
-                status: "todo",
-                priority: transitioned.priority,
-                dueDate: nextDueDate,
-                tags: transitioned.tags,
-                projectId: transitioned.projectId,
-                order: nextOrder,
-                recurrenceRule: transitioned.recurrenceRule,
-                recurrenceInterval: transitioned.recurrenceInterval,
-                totalFocusMinutes: 0,
-              })
-              .returning()
-              .get(),
-          );
-          return { ...transitioned, nextOccurrence };
-        } catch (error) {
-          // Restore the entire pre-patch task row if spawning the next copy fails (e.g., guest row limit).
-          await db
-            .update(tasks)
-            .set({
-              title: existing.title,
-              description: existing.description,
-              status: existing.status,
-              priority: existing.priority,
-              dueDate: existing.dueDate,
-              tags: existing.tags,
-              projectId: existing.projectId,
-              order: existing.order,
-              recurrenceRule: existing.recurrenceRule,
-              recurrenceInterval: existing.recurrenceInterval,
-              updatedAt: existing.updatedAt,
-            })
-            .where(and(own(tasks), eq(tasks.id, id)))
-            .run();
-          throw error;
-        }
-      }
-      return transitioned;
+  // Run non-done -> done recurrence spawning inside one atomic db.batch transaction so concurrent
+  // updates never deadlock libSQL, never double-spawn, and roll back cleanly on guest row limits.
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+    const existing = found(
+      await db
+        .select({
+          status: tasks.status,
+          recurrenceRule: tasks.recurrenceRule,
+          recurrenceInterval: tasks.recurrenceInterval,
+          dueDate: tasks.dueDate,
+        })
+        .from(tasks)
+        .where(and(own(tasks), eq(tasks.id, id)))
+        .get(),
+      "Task",
+    );
+    const effectiveRule = patch.recurrenceRule ?? existing.recurrenceRule;
+    const effectiveInterval = patch.recurrenceInterval ?? existing.recurrenceInterval;
+    const effectiveDueDate = patch.dueDate !== undefined ? patch.dueDate : existing.dueDate;
+    const now = new Date().toISOString();
+
+    const matchesSchedule = and(
+      eq(tasks.recurrenceRule, existing.recurrenceRule),
+      eq(tasks.recurrenceInterval, existing.recurrenceInterval),
+      sql`${tasks.dueDate} IS ${existing.dueDate}`,
+    );
+
+    if (effectiveRule === "none" || existing.status === "done") {
+      // Guard against a concurrent edit turning this task into a recurring non-done task before our write.
+      const updated = await db
+        .update(tasks)
+        .set({ ...patch, updatedAt: now })
+        .where(
+          and(
+            own(tasks),
+            eq(tasks.id, id),
+            existing.status === "done" ? eq(tasks.status, "done") : matchesSchedule,
+          ),
+        )
+        .returning()
+        .get();
+      if (updated) return updated;
+      continue;
+    }
+
+    const nextDueDate = nextRecurrenceDate(effectiveRule, effectiveInterval, effectiveDueDate);
+    const nextId = crypto.randomUUID();
+    const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
+    const nextTitle = patch.title !== undefined ? sql`${patch.title}` : tasks.title;
+    const nextDescription = patch.description !== undefined ? sql`${patch.description}` : tasks.description;
+    const nextPriority = patch.priority !== undefined ? sql`${patch.priority}` : tasks.priority;
+    const nextTagsJson = patch.tags !== undefined ? sql`${JSON.stringify(patch.tags)}` : tasks.tags;
+    const nextProjectId = patch.projectId !== undefined ? sql`${patch.projectId}` : tasks.projectId;
+
+    const [, updatedRows, spawnedRows] = await insertOwn(scope, tasks, (tenantId) =>
+      db.batch([
+        // Statement 1 runs first: if a guest is at MAX_GUEST_ROWS, tenantId evaluates to NULL and
+        // aborts the entire batch transaction before Statement 2 mutates the original task.
+        db.run(sql`
+          INSERT INTO tasks (
+            id, tenantId, title, description, status, priority, dueDate, tagsJson,
+            projectId, "order", recurrenceRule, recurrenceInterval, totalFocusMinutes, createdAt, updatedAt
+          )
+          SELECT
+            ${nextId}, ${tenantId}, ${nextTitle}, ${nextDescription}, 'todo', ${nextPriority}, ${nextDueDate}, ${nextTagsJson},
+            ${nextProjectId}, ${nextOrder}, ${effectiveRule}, ${effectiveInterval}, 0, ${now}, ${now}
+          FROM tasks
+          WHERE ${and(own(tasks), eq(tasks.id, id), ne(tasks.status, "done"), matchesSchedule)}
+        `),
+        db
+          .update(tasks)
+          .set({ ...patch, updatedAt: now })
+          .where(and(own(tasks), eq(tasks.id, id), matchesSchedule))
+          .returning(),
+        db.select().from(tasks).where(and(own(tasks), eq(tasks.id, nextId))),
+      ]),
+    );
+
+    const updated = updatedRows.at(0);
+    if (updated) {
+      const nextOccurrence = spawnedRows.at(0);
+      return nextOccurrence ? { ...updated, nextOccurrence } : updated;
     }
   }
 
-  const updated = found(
-    await db
-      .update(tasks)
-      .set({ ...patch, updatedAt: now })
-      .where(and(own(tasks), eq(tasks.id, id)))
-      .returning()
-      .get(),
-    "Task",
-  );
-  return updated;
+  // Repeated concurrent schedule changes exhausted retries; fail loudly instead of silently dropping the patch.
+  found(await db.select({ id: tasks.id }).from(tasks).where(and(own(tasks), eq(tasks.id, id))).get(), "Task");
+  throw new InvalidInputError("Task changed while updating. Try again", "unexpected");
 }
 
 export async function deleteTask(id: string) {

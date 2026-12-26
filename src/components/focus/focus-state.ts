@@ -1,3 +1,5 @@
+import { ApiError } from "@/lib/client-api";
+
 export type FocusPreset = "focus" | "short_break" | "long_break" | "quick_1m";
 export type FocusMode = "focus" | "break";
 
@@ -28,6 +30,83 @@ type StoredFocusEnvelope = {
   scope: string;
   session: Omit<ActiveFocusSession, "instanceId">;
 };
+
+export function resolveFocusStorageScope(tenantId: string | null, ownerTenant: string): string | null {
+  if (tenantId === null) return null;
+  return tenantId === ownerTenant ? "owner" : `guest:${tenantId}`;
+}
+
+export function effectiveFocusScope(pathname: string, storageScope: string | null, loggedOut: boolean): string | null {
+  if (loggedOut || pathname === "/login") return null;
+  return storageScope;
+}
+
+export function shouldPersistFocusSession(effectiveScope: string | null, hydratedScope: string | null): boolean {
+  return Boolean(effectiveScope && hydratedScope === effectiveScope);
+}
+
+export function resumeFocusSession(
+  prev: ActiveFocusSession | null,
+  nowMs: number,
+  nextInstanceId: () => number,
+): ActiveFocusSession | null {
+  if (!prev || prev.running) return prev;
+  const restarting = prev.remainingSeconds <= 0;
+  const remaining = restarting ? prev.totalSeconds : prev.remainingSeconds;
+  const instanceId = restarting ? nextInstanceId() : prev.instanceId;
+  return {
+    ...prev,
+    instanceId,
+    remainingSeconds: remaining,
+    running: true,
+    startedAt: restarting || !prev.startedAt ? new Date(nowMs).toISOString() : prev.startedAt,
+    endsAtMs: nowMs + remaining * 1000,
+  };
+}
+
+export function detachFocusTask(prev: ActiveFocusSession | null, deletedTaskId: string): ActiveFocusSession | null {
+  if (!prev || prev.taskId !== deletedTaskId) return prev;
+  return { ...prev, taskId: null, taskTitle: null };
+}
+
+export async function saveFocusWithDeletedTaskFallback<T>(
+  task: { id: string | null; title: string | null },
+  postSession: (taskId: string | null) => Promise<T>,
+): Promise<{ saved: T; linkedTaskDeleted: boolean; displayTaskTitle: string | null }> {
+  try {
+    return { saved: await postSession(task.id), linkedTaskDeleted: false, displayTaskTitle: task.title };
+  } catch (cause) {
+    // If the linked task was deleted while timing (e.g. in another tab or MCP), save unlinked instead of losing time.
+    if (task.id && cause instanceof ApiError && cause.status === 400 && cause.code === "linkedItemMissing") {
+      return { saved: await postSession(null), linkedTaskDeleted: true, displayTaskTitle: null };
+    }
+    throw cause;
+  }
+}
+
+export function transitionAfterFocusComplete(
+  prev: ActiveFocusSession | null,
+  completingId: number,
+  completedMode: FocusMode,
+  linkedTaskDeleted: boolean,
+  nextInstanceId: number,
+): ActiveFocusSession | null {
+  if (!prev || prev.instanceId !== completingId) return prev;
+  const nextPreset: FocusPreset = completedMode === "focus" ? "short_break" : "focus";
+  const nextConfig = FOCUS_PRESETS[nextPreset];
+  return {
+    instanceId: nextInstanceId,
+    taskId: linkedTaskDeleted ? null : prev.taskId,
+    taskTitle: linkedTaskDeleted ? null : prev.taskTitle,
+    preset: nextPreset,
+    mode: nextConfig.mode,
+    totalSeconds: nextConfig.minutes * 60,
+    remainingSeconds: nextConfig.minutes * 60,
+    running: false,
+    startedAt: null,
+    endsAtMs: null,
+  };
+}
 
 export function isValidFocusPreset(value: unknown): value is FocusPreset {
   return typeof value === "string" && value in FOCUS_PRESETS;
