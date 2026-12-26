@@ -1,8 +1,68 @@
-# LifeOS
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/lifeos-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/lifeos-logo-light.svg" />
+    <img src="./docs/assets/lifeos-logo-dark.svg" alt="LifeOS — Personal workspace for notes, tasks, focus & AI" width="520" />
+  </picture>
 
-Notes, tasks, habits, a journal and projects in one place. By default everything is stored on your computer in `data/lifeos.db` (SQLite). You can also [deploy it to Vercel](#deploy-to-vercel) with a cloud database.
+  <p>
+    <strong>A calm, local-first personal workspace</strong> bringing together notes, recurring tasks, a built-in Pomodoro focus timer, quick capture inbox, habits, daily journal, projects, AI chat, and an MCP server.
+  </p>
 
-## Run it
+  <p>
+    <a href="https://github.com/Ibrahim-Hamada-Glab/LifeOS/actions/workflows/ci.yml">
+      <img src="https://github.com/Ibrahim-Hamada-Glab/LifeOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" />
+    </a>
+    <a href="https://github.com/Ibrahim-Hamada-Glab/LifeOS/actions/workflows/codeql.yml">
+      <img src="https://github.com/Ibrahim-Hamada-Glab/LifeOS/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL" />
+    </a>
+    <img src="https://img.shields.io/badge/Next.js-16-0F172A?logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+    <img src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 7" />
+    <img src="https://img.shields.io/badge/SQLite%20%2F%20Turso-Drizzle-5D5FEE" alt="SQLite / Turso with Drizzle" />
+    <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9%20RTL-4F46E5" alt="English and Arabic RTL" />
+  </p>
+
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#keyboard-shortcuts">Shortcuts</a> ·
+    <a href="#deploy-to-vercel">Deploy to Vercel</a> ·
+    <a href="#connect-ai-agents-mcp">MCP &amp; AI</a> ·
+    <a href="#back-up-your-data">Backups</a> ·
+    <a href="#architecture-and-ci">Architecture</a>
+  </p>
+</div>
+
+---
+
+By default everything stays on your computer in `data/lifeos.db` (SQLite) with no login required. When you want access from anywhere, [deploy to Vercel](#deploy-to-vercel) with a cloud Turso database, password protection, private Blob image storage, and optional isolated guest sessions.
+
+## Features
+
+| Area | What's Included |
+| --- | --- |
+| **Dashboard (`/`)** | Daily briefing with Today's Tasks, Today's Focus time total, quick capture trigger, habit check-ins, and active project progress. |
+| **Quick Capture Inbox (`/inbox`)** | Capture thoughts anywhere via `Alt + I`, top-bar, or Dashboard—with optional browser **Web Speech API voice-to-text** (Arabic & English)—then convert items into tasks or notes in one click. |
+| **Tasks & Focus Timer (`/tasks`)** | List and Kanban views, priorities, tags, **recurring tasks** (`daily`, `weekly`, `monthly` with custom intervals), and a persistent **Pomodoro Focus Timer** (`25m` / `5m` / `15m` / `1m`) floating across pages with logged task time, chime, and desktop notifications. |
+| **Notes (`/notes`)** | Nested Markdown pages, favorites, project links, interactive **tables**, and **image uploads** (local `public/uploads/` or private Vercel Blob). |
+| **Calendar, Habits & Journal** | Month/day schedule view (`/calendar`), daily habit tracker with streaks (`/habits`), and a daily Markdown journal. |
+| **Projects (`/projects`)** | Group related tasks and notes with target dates, custom colors, and live completion progress. |
+| **Built-in AI Chat (`/chat`)** | Full-page chat and slide-over assistant with workspace tool calling and background streaming replies that survive navigation. Supports **Anthropic Claude**, **Google Gemini**, and **OpenAI-compatible / local Ollama**. |
+| **MCP Server (`mcp/`)** | Local stdio and remote HTTP (`/api/mcp`) Model Context Protocol server exposing 20 workspace tools and 3 resources to Claude Code, Claude Desktop, and Antigravity (`agy`). |
+| **Bilingual & Calm UI** | Full **English** and **Arabic (`العربية`)** localization with LTR/RTL layout mirroring, `dir="auto"` content, Light/Dark themes, and command palette (`Ctrl/Cmd + K`). |
+
+## Tech Stack
+
+- **Framework:** Next.js 16 (App Router, Turbopack), React 19, TypeScript
+- **Styling:** Tailwind CSS v4 (slate + signal indigo tokens; see [DESIGN.md](./DESIGN.md))
+- **Database:** SQLite / Turso (`@libsql/client`) with Drizzle ORM migrations (`drizzle/`)
+- **Internationalization:** `i18next` + `react-i18next` (EN + AR with 6-form Arabic plurals)
+- **AI & Agents:** Native SSE chat providers + `@modelcontextprotocol/sdk`
+- **Quality & CI:** Vitest, GitHub Actions CI, CodeQL (`javascript-typescript` + `actions`), Dependabot, and Gemini PR Review
+
+## Quick Start
+
+Requires **Node.js 22+**.
 
 ```sh
 npm install
@@ -10,60 +70,71 @@ npm run build
 npm start
 ```
 
-Open http://localhost:3000. For development, use `npm run dev`.
+Open [http://localhost:3000](http://localhost:3000). For development with hot reload, run `npm run dev`.
 
 | Command | What it does |
 | --- | --- |
-| `npm run typecheck` | Check types |
-| `npm test` | Run all tests |
-| `npm run db:migrate` | Set up or migrate the configured database |
-| `npm run build:mcp` | Build the MCP server to `mcp/server.mjs` |
-| `npm run mcp` | Run the MCP server from source |
+| `npm run dev` | Start the local development server on `localhost:3000` |
+| `npm run build` | Run remote DB migrations (if Turso env vars are set) and build Next.js |
+| `npm start` | Start the production Next.js server |
+| `npm run typecheck` | Run `tsc --noEmit` (run `npx next typegen` first on a fresh checkout) |
+| `npm test` | Run all Vitest unit and integration test suites |
+| `npm run db:generate` | Generate a new Drizzle migration from `src/db/schema.ts` |
+| `npm run db:migrate` | Apply database migrations and seed starter data |
+| `npm run build:mcp` | Bundle the standalone MCP server to `mcp/server.mjs` |
+| `npm run mcp` | Run the MCP server directly from TypeScript source |
+
+## Keyboard Shortcuts
+
+Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl / Cmd + K` | Open Command Palette & global search |
+| `Ctrl / Cmd + \` | Toggle sidebar |
+| `Alt + I` | Open Quick Capture Inbox popup |
+| `Alt + T` | Quick-add a new task |
+| `Alt + N` | Quick-add a new note |
+| `?` | Show keyboard shortcuts dialog |
 
 ## Deploy to Vercel
 
-1. Create a database at [turso.tech](https://turso.tech) and copy its URL (`libsql://…`) and an auth token.
-2. Import this repository in Vercel and add these environment variables before the first deployment:
+1. Create a database at [turso.tech](https://turso.tech) and copy its URL (`libsql://…`) and auth token.
+2. Import this repository in Vercel and configure the required environment variables before your first deployment:
 
-| Variable | Value |
-| --- | --- |
-| `TURSO_DATABASE_URL` | The database URL from Turso |
-| `TURSO_AUTH_TOKEN` | The database token from Turso |
-| `APP_PASSWORD` | The password for the login page. Use a long one, because anyone can reach the page |
-| `MCP_API_KEY` | A random key for AI agents, such as the output of `openssl rand -hex 32` |
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `TURSO_DATABASE_URL` | Cloud | Turso database URL (`libsql://…`). Set both `TURSO_*` vars or neither. |
+| `TURSO_AUTH_TOKEN` | Cloud | Turso auth token. |
+| `APP_PASSWORD` | Cloud | Login page password. Use a strong password—without it, a deployed instance refuses all requests. |
+| `MCP_API_KEY` | Cloud MCP | Bearer token for `/api/mcp` (generate with `openssl rand -hex 32`). |
+| `BLOB_READ_WRITE_TOKEN` | Optional | Private Vercel Blob store token for note images (locally saved to `public/uploads/`). |
+| `AUTH_SECRET` | Optional | Extra session-cookie signing secret. Changing `APP_PASSWORD` or `AUTH_SECRET` logs out all devices. |
+| `LIFEOS_TIMEZONE` | Optional | IANA timezone (e.g., `Europe/London`, `Africa/Cairo`). Vercel runs in UTC, so set this to align "today". |
+| `GUEST_MODE` | Optional | Set to `1` to add **Continue as guest** on `/login` (requires `APP_PASSWORD`). Guests get isolated sample data automatically cleaned up after inactivity; AI chat, uploads, backups, and MCP stay owner-only. |
+| `CRON_SECRET` | Optional | Secret authorizing Vercel's daily guest-cleanup cron job (`/api/cron/guests`). |
+| `LIFEOS_MIGRATE_ON_START` | Optional | Set to `1` to run migrations on serverless cold start (normally handled at build time; leave unset). |
 
-3. Deploy, open the site and log in. The build applies database migrations and starter data before the app goes live. If you change the `TURSO_` variables later, redeploy so the build sets up the new database.
+3. Deploy, open the site, and sign in. The build applies migrations and starter data automatically. If you change `TURSO_*` variables later, redeploy so the new database is initialized.
 
-To add images to notes on the deployed app, create a **private** Blob store under Vercel → Storage, connect it to the project with a read-write token, and check that `BLOB_READ_WRITE_TOKEN` is set. Images then load through LifeOS, behind the login.
+> **Notes on Guest Mode & Large Backups:**
+> - LifeOS allows up to 50 concurrent guests (and 3 per IP on Vercel; behind another proxy, rate-limit at the proxy).
+> - To migrate data from local to Vercel, export a JSON backup in **Settings** and import it on your deployment. Because Vercel caps request bodies at 4.5 MB, import larger backups by running LifeOS locally with your `TURSO_*` variables set.
+> - All variables also work locally in `.env.local` (see [`.env.example`](./.env.example)); leave them unset for offline, no-login mode.
 
-More variables are optional:
+## Connect AI Agents (MCP)
 
-- `LIFEOS_TIMEZONE`, such as `Europe/London`. Vercel runs in UTC, so without it "today" can be the wrong date around midnight.
-- `AUTH_SECRET`, an extra secret for signing the session cookie.
-- `GUEST_MODE=1`, to add **Continue as guest** to the login page. Each guest gets separate sample data in your database. AI chat, image uploads, backups and MCP stay yours alone. A guest's access ends about 5 minutes after the last guest tab closes, or after 24 hours if the browser never reports it. The data is deleted when the next guest starts or by the daily job.
-  LifeOS allows 50 guests at once. On Vercel it also allows only 3 per address; elsewhere the address cannot be trusted, so limit requests in your own proxy.
-- `CRON_SECRET`, a random key that lets Vercel's daily job delete ended guests.
-- `LIFEOS_MIGRATE_ON_START=1`, to also run migrations and starter data on the first request of a serverless instance. Normally the build does this, so leave it unset.
+### Remote: Your Deployed LifeOS
 
-Changing `APP_PASSWORD` or `AUTH_SECRET` logs out every device. Without `APP_PASSWORD`, a deployed LifeOS refuses all requests.
+Your deployed app exposes all MCP tools over Streamable HTTP at `https://your-app.vercel.app/api/mcp` with `Authorization: Bearer <MCP_API_KEY>`. On **Settings → Remote (Vercel)** you can copy a ready-to-paste config.
 
-To move your data, export a backup from your local LifeOS and import it on the deployed one. Vercel rejects requests above 4.5 MB, so to import a larger backup, start LifeOS on your computer with the two `TURSO_` variables set and import it there.
-
-The same variables work locally in `.env.local`; see `.env.example`. Leave them all out to stay offline with no login.
-
-## Connect AI agents (MCP)
-
-### Remote: your deployed LifeOS
-
-The deployed app serves the same tools at `https://your-app.vercel.app/api/mcp`. Every request needs the header `Authorization: Bearer <MCP_API_KEY>`. On the Settings page of the deployed app, choose **Remote (Vercel)** to copy the config for your client.
-
-For Claude Code:
+For **Claude Code**:
 
 ```sh
 claude mcp add --transport http --scope user lifeos https://your-app.vercel.app/api/mcp --header "Authorization: Bearer YOUR_MCP_API_KEY"
 ```
 
-For Claude Desktop and agy, which connect through `mcp-remote`:
+For **Claude Desktop** and **Antigravity (`agy`)** via `mcp-remote`:
 
 ```json
 {
@@ -77,17 +148,17 @@ For Claude Desktop and agy, which connect through `mcp-remote`:
 }
 ```
 
-### Local: LifeOS on this computer
+### Local: LifeOS on Your Computer
 
-The `lifeos` MCP server lets AI agents on your computer read and update your data. It uses the same database as the web app, and both can run at the same time.
+The local stdio MCP server shares the same SQLite database as the web app, so both can run concurrently.
 
-**1. Build the server** in the LifeOS folder. After you update LifeOS, repeat this and restart the web app.
+1. **Build the bundle** (repeat after pulling updates, then restart your MCP client):
 
 ```sh
 npm run build:mcp
 ```
 
-**2. Add it to your client.** The Settings page shows this config with your own paths, ready to copy. To write it by hand, replace both paths below with absolute paths on your computer. On Windows, write each `\` as `\\` in JSON files. If the file already lists other servers, add only the `lifeos` entry.
+2. **Add `lifeos` to your client** (or copy the pre-filled JSON from **Settings**; on Windows escape backslashes as `\\`):
 
 ```json
 {
@@ -100,44 +171,53 @@ npm run build:mcp
 }
 ```
 
-| Client | Where the JSON goes |
+| Client | Config Location |
 | --- | --- |
-| Claude Desktop | `claude_desktop_config.json`. Open it from Settings → Developer → Edit Config |
-| Claude Code | `.mcp.json` in a project folder, or use the command below |
-| agy (Antigravity) | `~/.gemini/config/mcp_config.json` |
+| Claude Desktop | `claude_desktop_config.json` (Settings → Developer → Edit Config) |
+| Claude Code | `.mcp.json` in a project, or `claude mcp add lifeos --scope user -- "C:\Program Files\nodejs\node.exe" "C:\path\to\LifeOS\mcp\server.mjs"` |
+| Antigravity (`agy`) | `~/.gemini/config/mcp_config.json` |
 
-To add it to Claude Code for every project:
+3. **Restart the client.** Do not use `npm run mcp` as the client command—npm prints extra output that breaks stdio framing. If you override `LIFEOS_DB_PATH` for the web app, pass the same absolute path in an `env` object alongside `args`.
 
-```sh
-claude mcp add lifeos --scope user -- "C:\Program Files\nodejs\node.exe" "C:\path\to\LifeOS\mcp\server.mjs"
-```
-
-**3. Restart the client**, then ask it something like "What is on my LifeOS list today?"
-
-Do not use `npm run mcp` as the client command: npm prints extra text that breaks the connection.
-
-If you set `LIFEOS_DB_PATH` for the web app, set the same absolute path for the MCP server, in an `env` object next to `args`.
-
-### Tools
+### Available MCP Tools & Resources
 
 | Area | Tools |
 | --- | --- |
-| Overview | `get_today_summary`, `search_all` |
-| Notes | `list_notes`, `get_note`, `create_note`, `update_note` |
-| Tasks | `list_tasks`, `create_task`, `update_task`, `complete_task` |
-| Projects | `list_projects`, `create_project`, `get_project_progress` |
-| Habits | `list_habits`, `log_habit` |
-| Journal | `get_journal`, `upsert_journal` |
+| **Overview** | `get_today_summary`, `search_all` |
+| **Inbox** | `add_inbox_item`, `list_inbox` |
+| **Focus** | `get_focus_stats` |
+| **Notes** | `list_notes`, `get_note`, `create_note`, `update_note` |
+| **Tasks** | `list_tasks`, `create_task`, `update_task`, `complete_task` |
+| **Projects** | `list_projects`, `create_project`, `get_project_progress` |
+| **Habits** | `list_habits`, `log_habit` |
+| **Journal** | `get_journal`, `upsert_journal` |
 
-Resources: `lifeos://today`, `lifeos://projects` and `lifeos://notes/{id}`. No tool deletes anything, but updates replace the old text.
+**Resources:** `lifeos://today`, `lifeos://projects`, and `lifeos://notes/{id}`. No MCP tool deletes records, though update tools replace the provided fields.
 
-## Back up your data
+## Back Up Your Data
 
-On the Settings page you can export everything as one JSON file, restore it, or clear all data.
+On the **Settings** page you can export all workspace data as a single JSON file, restore a backup, or clear everything:
 
-- **Import replaces everything** you have now. If the file is not valid, nothing changes.
-- Removing an image or its note does not delete the image file.
-- Note images are not part of a backup. Copy `public/uploads/` yourself, or keep the same Blob store.
-- Backups from older versions of LifeOS are upgraded when you import them.
-- The export includes your chats, so keep the file private.
-- AI settings, including API keys, are never exported. Importing keeps the ones already in the database, and clearing deletes them. Keys are stored as plain text in the database (`data/lifeos.db` or Turso), so do not share it.
+- **Atomic replace:** Import replaces all current data; if validation fails, nothing is modified.
+- **Schema upgrades:** Backups from older versions of LifeOS are automatically upgraded on import.
+- **Images:** Note images are stored separately (`public/uploads/` locally or your Vercel Blob store) and are not embedded in the JSON export.
+- **Privacy & AI keys:** Exports include chat histories, so keep backup files private. AI provider API keys are never exported (importing preserves existing DB keys; clearing removes them). Keys are stored as plain text in the database, so keep `data/lifeos.db` and Turso credentials private.
+
+## Architecture and CI
+
+```text
+src/
+├── app/            # Next.js App Router pages and /api/* route handlers
+├── components/     # Feature workspaces (dashboard, inbox, focus, tasks, notes, chat, shell)
+├── db/             # Drizzle schema (schema.ts) and libSQL/SQLite client
+├── i18n/           # English (en/) and Arabic (ar/) dictionaries and formatting helpers
+├── lib/            # Auth, tenant context, shortcuts, dates, client fetch, limits
+└── services/       # Framework-free business logic shared by web routes, AI chat, and MCP
+mcp/                # Standalone stdio + HTTP MCP server (built to mcp/server.mjs)
+drizzle/            # SQLite/Turso migrations
+.github/workflows/  # CI (branch naming, typecheck, tests, builds), CodeQL, and Gemini PR Review
+```
+
+- **Design system:** [DESIGN.md](./DESIGN.md)
+- **Product scope:** [PRODUCT.md](./PRODUCT.md)
+- **AI review invariants:** [GEMINI.md](./GEMINI.md)

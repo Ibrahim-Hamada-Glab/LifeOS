@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 156" width="560" height="156" role="img" aria-labelledby="title desc">
+  <title id="title">LifeOS</title>
+  <desc id="desc">LifeOS logo mark and wordmark on a dark slate surface</desc>
+
+  <!-- Quiet Control Room dark surface panel -->
+  <rect x="1" y="1" width="558" height="154" rx="20" fill="#121521" stroke="#1F2436" stroke-width="1.5"/>
+
+  <!-- Subtle hairline accent bar on the left edge -->
+  <rect x="18" y="38" width="3" height="80" rx="1.5" fill="#5D5FEE" opacity="0.85"/>
+
+  <!-- Official LifeOS 2x2 module grid mark forming an "L" (exact 2.5x scale of public/favicon.svg) -->
+  <g transform="translate(38, 38)">
+    <rect width="80" height="80" rx="20" fill="#5D5FEE"/>
+    <rect x="17.5" y="17.5" width="20" height="20" rx="5" fill="#FFFFFF"/>
+    <rect x="42.5" y="17.5" width="20" height="20" rx="5" fill="#FFFFFF" opacity="0.35"/>
+    <rect x="17.5" y="42.5" width="20" height="20" rx="5" fill="#FFFFFF"/>
+    <rect x="42.5" y="42.5" width="20" height="20" rx="5" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Wordmark & tagline -->
+  <text x="142" y="65" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.2" fill="#E6E9F2">Life<tspan fill="#A5B4FC">OS</tspan></text>
+  <text x="142" y="89" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif" font-size="14" font-weight="500" fill="#98A2B8">Personal workspace for notes, tasks, focus &amp; AI</text>
+
+  <!-- Capability pills -->
+  <g font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif" font-size="11.5" font-weight="600">
+    <rect x="142" y="101" width="126" height="24" rx="6" fill="#0B0D14" stroke="#1F2436" stroke-width="1"/>
+    <text x="205" y="117" text-anchor="middle" fill="#E6E9F2">Local-First SQLite</text>
+
+    <rect x="276" y="101" width="112" height="24" rx="6" fill="#0B0D14" stroke="#1F2436" stroke-width="1"/>
+    <text x="332" y="117" text-anchor="middle" fill="#E6E9F2">EN · RTL Arabic</text>
+
+    <rect x="396" y="101" width="108" height="24" rx="6" fill="#5D5FEE" fill-opacity="0.16" stroke="#5D5FEE" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="450" y="117" text-anchor="middle" fill="#A5B4FC">MCP &amp; AI Chat</text>
+  </g>
+</svg>
