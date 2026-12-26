@@ -3,6 +3,7 @@ import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import type { ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/next";
 import { FocusProvider } from "@/components/focus/focus-context";
+import { resolveFocusStorageScope } from "@/components/focus/focus-state";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
 import { OWNER_TENANT } from "@/db/schema";
@@ -55,8 +56,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       throw error;
     });
   }
-  const focusStorageScope =
-    resolvedTenantId === null ? null : resolvedTenantId === OWNER_TENANT ? "owner" : `guest:${resolvedTenantId}`;
+  const focusStorageScope = resolveFocusStorageScope(resolvedTenantId, OWNER_TENANT);
   const resources = await loadResources(settings.language);
   return (
     <html

@@ -94,7 +94,19 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
   // Run non-done -> done recurrence spawning inside one atomic db.batch transaction so concurrent
   // updates never deadlock libSQL, never double-spawn, and roll back cleanly on guest row limits.
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
-    const existing = found(await db.select().from(tasks).where(and(own(tasks), eq(tasks.id, id))).get(), "Task");
+    const existing = found(
+      await db
+        .select({
+          status: tasks.status,
+          recurrenceRule: tasks.recurrenceRule,
+          recurrenceInterval: tasks.recurrenceInterval,
+          dueDate: tasks.dueDate,
+        })
+        .from(tasks)
+        .where(and(own(tasks), eq(tasks.id, id)))
+        .get(),
+      "Task",
+    );
     const effectiveRule = patch.recurrenceRule ?? existing.recurrenceRule;
     const effectiveInterval = patch.recurrenceInterval ?? existing.recurrenceInterval;
     const effectiveDueDate = patch.dueDate !== undefined ? patch.dueDate : existing.dueDate;

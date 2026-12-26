@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { InboxWorkspace, type InboxCursor } from "@/components/inbox/inbox-workspace";
+import { InboxWorkspace } from "@/components/inbox/inbox-workspace";
+import type { InboxCursor } from "@/components/inbox/inbox-state";
 import { getServerT } from "@/i18n/server";
 import { DEFAULT_LIST_LIMIT } from "@/lib/limits";
-import { countProcessedInbox, countUnprocessedInbox, listInboxItems } from "@/services/inbox";
+import { countInboxByStatus, listInboxItems } from "@/services/inbox";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getServerT("shell");
@@ -17,11 +18,10 @@ function tailCursor(rows: ReadonlyArray<{ createdAt: string; id: string }>): Inb
 }
 
 export default async function InboxPage() {
-  const [unprocessedPage, processedPage, totalUnprocessed, totalProcessed] = await Promise.all([
+  const [unprocessedPage, processedPage, counts] = await Promise.all([
     listInboxItems({ processed: false, limit: INBOX_PAGE_SIZE + 1 }),
     listInboxItems({ processed: true, limit: INBOX_PAGE_SIZE + 1 }),
-    countUnprocessedInbox(),
-    countProcessedInbox(),
+    countInboxByStatus(),
   ]);
 
   const hasMoreUnprocessed = unprocessedPage.length > INBOX_PAGE_SIZE;
@@ -44,8 +44,8 @@ export default async function InboxPage() {
   return (
     <InboxWorkspace
       initialItems={initialItems}
-      initialUnprocessedTotal={totalUnprocessed}
-      initialProcessedTotal={totalProcessed}
+      initialUnprocessedTotal={counts.unprocessed}
+      initialProcessedTotal={counts.processed}
       initialHasMoreUnprocessed={hasMoreUnprocessed}
       initialHasMoreProcessed={hasMoreProcessed}
       initialUnprocessedCursor={tailCursor(unprocessed)}

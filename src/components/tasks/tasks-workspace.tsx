@@ -65,7 +65,7 @@ export function TasksWorkspace({
   tRef.current = t;
   const fmt = useFormat();
   const { notify } = useShell();
-  const { lastCompletedFocus } = useFocusTimer();
+  const { lastCompletedFocus, detachTask } = useFocusTimer();
   const quickTitleId = useId();
   const quickDueId = useId();
   const quickPriorityId = useId();
@@ -272,6 +272,7 @@ export function TasksWorkspace({
 
   async function handleDeleteTask(id: string) {
     await apiFetch<void>(`/api/tasks/${id}`, { method: "DELETE" });
+    detachTask(id);
     setTasks((prev) => prev.filter((task) => task.id !== id));
     notify(t("notices.deleted"));
   }

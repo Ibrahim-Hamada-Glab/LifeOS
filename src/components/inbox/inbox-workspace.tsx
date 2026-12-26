@@ -16,28 +16,40 @@ import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { DEFAULT_LIST_LIMIT, MAX_INBOX_CONTENT, MAX_LIST_LIMIT } from "@/lib/limits";
+import {
+  applyInboxCapture,
+  applyInboxConvert,
+  applyInboxDelete,
+  applyInboxPage,
+  type InboxCursor,
+  type InboxItemView,
+  type InboxListState,
+} from "./inbox-state";
 import { useSpeechCapture } from "./use-speech-capture";
 
-export type InboxItemView = {
-  id: string;
-  content: string;
-  source: "text" | "voice";
-  processed: boolean;
-  createdAt: string;
-};
-
-export type InboxCursor = {
-  createdAt: string;
-  id: string;
-};
+export type { InboxCursor, InboxItemView };
 
 type InboxTab = "unprocessed" | "processed" | "all";
 
-function mergeSortedInbox(existing: InboxItemView[], incoming: InboxItemView[]): InboxItemView[] {
-  const byId = new Map<string, InboxItemView>();
-  for (const item of existing) byId.set(item.id, item);
-  for (const item of incoming) byId.set(item.id, item);
-  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+function makeInitialState(
+  items: InboxItemView[],
+  unprocessedTotal: number | undefined,
+  processedTotal: number | undefined,
+  hasMoreUnprocessed: boolean,
+  hasMoreProcessed: boolean,
+  unprocessedCursor: InboxCursor | null,
+  processedCursor: InboxCursor | null,
+): InboxListState {
+  const loadedUnprocessed = items.filter((item) => !item.processed).length;
+  return {
+    items,
+    totalUnprocessed: unprocessedTotal ?? loadedUnprocessed,
+    totalProcessed: processedTotal ?? items.length - loadedUnprocessed,
+    hasMoreUnprocessed,
+    hasMoreProcessed,
+    unprocessedCursor,
+    processedCursor,
+  };
 }
 
 export function InboxWorkspace({
@@ -64,16 +76,17 @@ export function InboxWorkspace({
   const { notify, setInboxCount } = useShell();
   const inputId = useId();
 
-  const computedUnprocessed = useMemo(() => initialItems.filter((item) => !item.processed).length, [initialItems]);
-  const computedProcessed = initialItems.length - computedUnprocessed;
-
-  const [items, setItems] = useState<InboxItemView[]>(initialItems);
-  const [totalUnprocessed, setTotalUnprocessed] = useState(initialUnprocessedTotal ?? computedUnprocessed);
-  const [totalProcessed, setTotalProcessed] = useState(initialProcessedTotal ?? computedProcessed);
-  const [hasMoreUnprocessed, setHasMoreUnprocessed] = useState(initialHasMoreUnprocessed);
-  const [hasMoreProcessed, setHasMoreProcessed] = useState(initialHasMoreProcessed);
-  const [unprocessedCursor, setUnprocessedCursor] = useState<InboxCursor | null>(initialUnprocessedCursor);
-  const [processedCursor, setProcessedCursor] = useState<InboxCursor | null>(initialProcessedCursor);
+  const [listState, setListState] = useState<InboxListState>(() =>
+    makeInitialState(
+      initialItems,
+      initialUnprocessedTotal,
+      initialProcessedTotal,
+      initialHasMoreUnprocessed,
+      initialHasMoreProcessed,
+      initialUnprocessedCursor,
+      initialProcessedCursor,
+    ),
+  );
   const [loadingMore, setLoadingMore] = useState<"unprocessed" | "processed" | null>(null);
   const [tab, setTab] = useState<InboxTab>("unprocessed");
   const [draft, setDraft] = useState("");
@@ -82,13 +95,17 @@ export function InboxWorkspace({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    setItems(initialItems);
-    setTotalUnprocessed(initialUnprocessedTotal ?? initialItems.filter((item) => !item.processed).length);
-    setTotalProcessed(initialProcessedTotal ?? initialItems.filter((item) => item.processed).length);
-    setHasMoreUnprocessed(initialHasMoreUnprocessed);
-    setHasMoreProcessed(initialHasMoreProcessed);
-    setUnprocessedCursor(initialUnprocessedCursor);
-    setProcessedCursor(initialProcessedCursor);
+    setListState(
+      makeInitialState(
+        initialItems,
+        initialUnprocessedTotal,
+        initialProcessedTotal,
+        initialHasMoreUnprocessed,
+        initialHasMoreProcessed,
+        initialUnprocessedCursor,
+        initialProcessedCursor,
+      ),
+    );
   }, [
     initialItems,
     initialUnprocessedTotal,
@@ -98,6 +115,9 @@ export function InboxWorkspace({
     initialUnprocessedCursor,
     initialProcessedCursor,
   ]);
+
+  const { items, totalUnprocessed, totalProcessed, hasMoreUnprocessed, hasMoreProcessed, unprocessedCursor, processedCursor } =
+    listState;
 
   useEffect(() => {
     setInboxCount(totalUnprocessed);
@@ -136,8 +156,7 @@ export function InboxWorkspace({
         method: "POST",
         body: { content: combined, source: effectiveSource },
       });
-      setItems((prev) => mergeSortedInbox(prev, [created]));
-      setTotalUnprocessed((count) => count + 1);
+      setListState((prev) => applyInboxCapture(prev, created));
       setDraft("");
       setDraftSource("text");
       notify(t("quickCapture.savedNotice"));
@@ -164,20 +183,7 @@ export function InboxWorkspace({
           beforeId: cursor.id,
         })}`,
       );
-      const more = next.length > effectivePageSize;
-      const page = more ? next.slice(0, effectivePageSize) : next;
-      const tail = page.at(-1);
-      const nextCursor = tail ? { createdAt: tail.createdAt, id: tail.id } : null;
-      if (bucket === "processed") {
-        setHasMoreProcessed(more);
-        setProcessedCursor(nextCursor);
-      } else {
-        setHasMoreUnprocessed(more);
-        setUnprocessedCursor(nextCursor);
-      }
-      if (page.length > 0) {
-        setItems((prev) => mergeSortedInbox(prev, page));
-      }
+      setListState((prev) => applyInboxPage(prev, bucket, next, effectivePageSize));
     } catch (cause) {
       notify(errorText(t, cause, t("notices.loadMoreError")));
     } finally {
@@ -206,9 +212,7 @@ export function InboxWorkspace({
         method: "POST",
         body: { target },
       });
-      setItems((prev) => prev.map((item) => (item.id === id ? result.inboxItem : item)));
-      setTotalUnprocessed((count) => Math.max(0, count - 1));
-      setTotalProcessed((count) => count + 1);
+      setListState((prev) => applyInboxConvert(prev, result.inboxItem));
       notify(target === "task" ? t("notices.convertedTask") : t("notices.convertedNote"));
     } catch (cause) {
       notify(errorText(t, cause, t("notices.convertError")));
@@ -222,9 +226,7 @@ export function InboxWorkspace({
     setBusyId(item.id);
     try {
       await apiFetch<void>(`/api/inbox/${item.id}`, { method: "DELETE" });
-      setItems((prev) => prev.filter((entry) => entry.id !== item.id));
-      if (item.processed) setTotalProcessed((count) => Math.max(0, count - 1));
-      else setTotalUnprocessed((count) => Math.max(0, count - 1));
+      setListState((prev) => applyInboxDelete(prev, item));
       notify(t("notices.deleted"));
     } catch (cause) {
       notify(errorText(t, cause, t("notices.deleteError")));

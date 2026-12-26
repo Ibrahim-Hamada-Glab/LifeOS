@@ -94,24 +94,25 @@ export async function listInboxItems(filter: Partial<z.infer<typeof inboxFilterS
     .all();
 }
 
-export async function countUnprocessedInbox(): Promise<number> {
+export async function countInboxByStatus(): Promise<{ unprocessed: number; processed: number }> {
   const { db, own } = await getScope();
-  const row = await db
-    .select({ total: count() })
+  const rows = await db
+    .select({ processed: inboxItems.processed, total: count() })
     .from(inboxItems)
-    .where(and(own(inboxItems), eq(inboxItems.processed, false)))
-    .get();
-  return Number(row?.total ?? 0);
+    .where(own(inboxItems))
+    .groupBy(inboxItems.processed)
+    .all();
+  let unprocessed = 0;
+  let processed = 0;
+  for (const row of rows) {
+    if (row.processed) processed = Number(row.total ?? 0);
+    else unprocessed = Number(row.total ?? 0);
+  }
+  return { unprocessed, processed };
 }
 
-export async function countProcessedInbox(): Promise<number> {
-  const { db, own } = await getScope();
-  const row = await db
-    .select({ total: count() })
-    .from(inboxItems)
-    .where(and(own(inboxItems), eq(inboxItems.processed, true)))
-    .get();
-  return Number(row?.total ?? 0);
+export async function countUnprocessedInbox(): Promise<number> {
+  return (await countInboxByStatus()).unprocessed;
 }
 
 export async function getInboxItem(id: string) {

@@ -29,6 +29,44 @@ type StoredFocusEnvelope = {
   session: Omit<ActiveFocusSession, "instanceId">;
 };
 
+export function resolveFocusStorageScope(tenantId: string | null, ownerTenant: string): string | null {
+  if (tenantId === null) return null;
+  return tenantId === ownerTenant ? "owner" : `guest:${tenantId}`;
+}
+
+export function effectiveFocusScope(pathname: string, storageScope: string | null, loggedOut: boolean): string | null {
+  if (loggedOut || pathname === "/login") return null;
+  return storageScope;
+}
+
+export function shouldPersistFocusSession(effectiveScope: string | null, hydratedScope: string | null): boolean {
+  return Boolean(effectiveScope && hydratedScope === effectiveScope);
+}
+
+export function resumeFocusSession(
+  prev: ActiveFocusSession | null,
+  nowMs: number,
+  nextInstanceId: () => number,
+): ActiveFocusSession | null {
+  if (!prev || prev.running) return prev;
+  const restarting = prev.remainingSeconds <= 0;
+  const remaining = restarting ? prev.totalSeconds : prev.remainingSeconds;
+  const instanceId = restarting ? nextInstanceId() : prev.instanceId;
+  return {
+    ...prev,
+    instanceId,
+    remainingSeconds: remaining,
+    running: true,
+    startedAt: restarting || !prev.startedAt ? new Date(nowMs).toISOString() : prev.startedAt,
+    endsAtMs: nowMs + remaining * 1000,
+  };
+}
+
+export function detachFocusTask(prev: ActiveFocusSession | null, deletedTaskId: string): ActiveFocusSession | null {
+  if (!prev || prev.taskId !== deletedTaskId) return prev;
+  return { ...prev, taskId: null, taskTitle: null };
+}
+
 export function isValidFocusPreset(value: unknown): value is FocusPreset {
   return typeof value === "string" && value in FOCUS_PRESETS;
 }

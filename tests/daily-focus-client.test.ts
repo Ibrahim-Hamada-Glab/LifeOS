@@ -1,12 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
+import { clearStoredFocusSession, onClearStoredFocusSession } from "@/components/focus/focus-context";
 import {
   computeFocusDurationMinutes,
+  detachFocusTask,
+  effectiveFocusScope,
   formatClock,
   hydrateStoredFocusSession,
+  resolveFocusStorageScope,
+  resumeFocusSession,
   serializeFocusSession,
+  shouldPersistFocusSession,
   type ActiveFocusSession,
 } from "@/components/focus/focus-state";
 import { formatFocusDuration } from "@/components/focus/format-duration";
+import {
+  applyInboxCapture,
+  applyInboxConvert,
+  applyInboxDelete,
+  applyInboxPage,
+  mergeSortedInbox,
+  type InboxItemView,
+  type InboxListState,
+} from "@/components/inbox/inbox-state";
 import {
   createSpeechController,
   type SpeechErrorKind,
@@ -52,7 +67,7 @@ describe("formatFocusDuration & formatClock", () => {
   });
 });
 
-describe("hydrateStoredFocusSession", () => {
+describe("focus state machine & storage scope helpers", () => {
   const baseSession: ActiveFocusSession = {
     instanceId: 1,
     taskId: "task-1",
@@ -65,6 +80,23 @@ describe("hydrateStoredFocusSession", () => {
     startedAt: "2026-06-15T10:00:00.000Z",
     endsAtMs: 1_700_000_000_000 + 1_200_000,
   };
+
+  it("resolves tenant storage scope, disables on /login or logout, and defers persistence until hydrated", () => {
+    expect(resolveFocusStorageScope(null, "owner")).toBeNull();
+    expect(resolveFocusStorageScope("owner", "owner")).toBe("owner");
+    expect(resolveFocusStorageScope("g-123", "owner")).toBe("guest:g-123");
+
+    expect(effectiveFocusScope("/tasks", "owner", false)).toBe("owner");
+    expect(effectiveFocusScope("/login", "owner", false)).toBeNull();
+    expect(effectiveFocusScope("/login", "guest:g-123", false)).toBeNull();
+    expect(effectiveFocusScope("/tasks", "owner", true)).toBeNull();
+
+    // Persistence must stay off on initial mount commit before hydration commits (Strict Mode safe).
+    expect(shouldPersistFocusSession("owner", null)).toBe(false);
+    expect(shouldPersistFocusSession("owner", "guest:g-123")).toBe(false);
+    expect(shouldPersistFocusSession(null, null)).toBe(false);
+    expect(shouldPersistFocusSession("owner", "owner")).toBe(true);
+  });
 
   it("hydrates a valid running session for the matching tenant scope", () => {
     const raw = serializeFocusSession("owner", baseSession);
@@ -112,6 +144,92 @@ describe("hydrateStoredFocusSession", () => {
     });
     const res = hydrateStoredFocusSession(badPaused, "owner", 0, 1);
     expect(res).toEqual({ session: null, expiredOnLoad: false, invalidOrMismatched: true });
+  });
+
+  it("preserves instanceId on pause/resume, allocates a fresh instanceId & startedAt on restart from 0, and detaches deleted tasks", () => {
+    let id = 10;
+    const nextId = () => ++id;
+    const paused: ActiveFocusSession = { ...baseSession, running: false, remainingSeconds: 400, endsAtMs: null };
+    const resumed = resumeFocusSession(paused, 1_700_000_500_000, nextId);
+    expect(resumed).toMatchObject({
+      instanceId: 1,
+      running: true,
+      remainingSeconds: 400,
+      startedAt: baseSession.startedAt,
+      endsAtMs: 1_700_000_900_000,
+    });
+
+    const finished: ActiveFocusSession = { ...baseSession, running: false, remainingSeconds: 0, endsAtMs: null };
+    const restarted = resumeFocusSession(finished, 1_700_001_000_000, nextId);
+    expect(restarted).toMatchObject({
+      instanceId: 11,
+      running: true,
+      remainingSeconds: 1500,
+      startedAt: new Date(1_700_001_000_000).toISOString(),
+      endsAtMs: 1_700_002_500_000,
+    });
+
+    expect(detachFocusTask(baseSession, "other-task")).toBe(baseSession);
+    expect(detachFocusTask(baseSession, "task-1")).toMatchObject({ taskId: null, taskTitle: null, remainingSeconds: 1200 });
+
+    const listener = vi.fn();
+    const unsubscribe = onClearStoredFocusSession(listener);
+    clearStoredFocusSession();
+    expect(listener).toHaveBeenCalledOnce();
+    unsubscribe();
+    clearStoredFocusSession();
+    expect(listener).toHaveBeenCalledOnce();
+  });
+});
+
+describe("inbox dual-bucket cursor state helpers", () => {
+  const mkItem = (id: string, createdAt: string, processed: boolean): InboxItemView => ({
+    id,
+    content: `item ${id}`,
+    source: "text",
+    processed,
+    createdAt,
+  });
+
+  it("merges sorted pages without skipping items after converting an older unprocessed item and keeps exact totals", () => {
+    const p1 = mkItem("p1", "2026-06-05T10:00:00.000Z", true);
+    const p2 = mkItem("p2", "2026-06-04T10:00:00.000Z", true);
+    const p3 = mkItem("p3", "2026-06-03T10:00:00.000Z", true);
+    const uOld = mkItem("u-old", "2026-01-01T10:00:00.000Z", false);
+    const uNew = mkItem("u-new", "2026-06-06T10:00:00.000Z", false);
+
+    let state: InboxListState = {
+      items: mergeSortedInbox([], [p1, p2, uOld]),
+      totalUnprocessed: 520,
+      totalProcessed: 3,
+      hasMoreUnprocessed: true,
+      hasMoreProcessed: true,
+      unprocessedCursor: { createdAt: uOld.createdAt, id: uOld.id },
+      processedCursor: { createdAt: p2.createdAt, id: p2.id },
+    };
+
+    // Capturing increments true totalUnprocessed from 520 -> 521 (never overwritten by loaded item length).
+    state = applyInboxCapture(state, uNew);
+    expect(state.totalUnprocessed).toBe(521);
+    expect(state.items[0].id).toBe("u-new");
+
+    // Converting uOld decrements totalUnprocessed, increments totalProcessed, and leaves processedCursor at p2.
+    state = applyInboxConvert(state, { ...uOld, processed: true });
+    expect(state.totalUnprocessed).toBe(520);
+    expect(state.totalProcessed).toBe(4);
+    expect(state.processedCursor).toEqual({ createdAt: p2.createdAt, id: p2.id });
+
+    // Loading older processed page after cursor p2 merges p3 cleanly and keeps createdAt DESC order in All.
+    state = applyInboxPage(state, "processed", [p3, { ...uOld, processed: true }], 2);
+    expect(state.hasMoreProcessed).toBe(false);
+    expect(state.items.map((item) => item.id)).toEqual(["u-new", "p1", "p2", "p3", "u-old"]);
+
+    // Deleting processed vs unprocessed updates the right bucket total.
+    state = applyInboxDelete(state, p3);
+    expect(state.totalProcessed).toBe(3);
+    expect(state.totalUnprocessed).toBe(520);
+    state = applyInboxDelete(state, uNew);
+    expect(state.totalUnprocessed).toBe(519);
   });
 });
 

@@ -17,6 +17,7 @@ import { createFocusSession, getFocusStats, getTodayFocusMinutes, listFocusSessi
 import {
   convertToNote,
   convertToTask,
+  countInboxByStatus,
   countUnprocessedInbox,
   createInboxItem,
   deriveInboxTitle,
@@ -358,6 +359,10 @@ describe("quick capture inbox", () => {
     });
     expect(nextPage.map((item) => item.id)).toContain(otherProcessedId);
     expect(nextPage.map((item) => item.id)).toContain(oldestUnprocessed.id);
+
+    const counts = await countInboxByStatus();
+    expect(counts.unprocessed).toBe(await countUnprocessedInbox());
+    expect(counts.processed).toBeGreaterThanOrEqual(3);
 
     // Rejects half-cursor queries over HTTP
     const badCursorRes = await getInboxRoute(
