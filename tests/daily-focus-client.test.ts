@@ -8,8 +8,10 @@ import {
   hydrateStoredFocusSession,
   resolveFocusStorageScope,
   resumeFocusSession,
+  saveFocusWithDeletedTaskFallback,
   serializeFocusSession,
   shouldPersistFocusSession,
+  transitionAfterFocusComplete,
   type ActiveFocusSession,
 } from "@/components/focus/focus-state";
 import { formatFocusDuration } from "@/components/focus/format-duration";
@@ -32,6 +34,7 @@ import {
 import ar from "@/i18n/ar";
 import { createI18n } from "@/i18n/create-i18n";
 import en from "@/i18n/en";
+import { ApiError } from "@/lib/client-api";
 
 describe("formatFocusDuration & formatClock", () => {
   const enI18n = createI18n("en", en);
@@ -179,6 +182,109 @@ describe("focus state machine & storage scope helpers", () => {
     unsubscribe();
     clearStoredFocusSession();
     expect(listener).toHaveBeenCalledOnce();
+  });
+
+  it("retries unlinked on 400 linkedItemMissing, clears displayTaskTitle, and rethrows other errors", async () => {
+    const okPost = vi.fn(async (taskId: string | null) => ({ id: "s1", taskId }));
+    const okResult = await saveFocusWithDeletedTaskFallback({ id: "task-1", title: "Write docs" }, okPost);
+    expect(okPost).toHaveBeenCalledTimes(1);
+    expect(okPost).toHaveBeenCalledWith("task-1");
+    expect(okResult).toEqual({ saved: { id: "s1", taskId: "task-1" }, linkedTaskDeleted: false, displayTaskTitle: "Write docs" });
+
+    const fallbackPost = vi
+      .fn<(taskId: string | null) => Promise<{ id: string; taskId: string | null }>>()
+      .mockRejectedValueOnce(new ApiError("A linked item does not exist", 400, "linkedItemMissing"))
+      .mockResolvedValueOnce({ id: "s2", taskId: null });
+    const fallbackResult = await saveFocusWithDeletedTaskFallback({ id: "task-1", title: "Write docs" }, fallbackPost);
+    expect(fallbackPost.mock.calls).toEqual([["task-1"], [null]]);
+    expect(fallbackResult).toEqual({ saved: { id: "s2", taskId: null }, linkedTaskDeleted: true, displayTaskTitle: null });
+
+    // Does not retry when taskId is already null or when the error is not 400 linkedItemMissing.
+    const unlinkedPost = vi.fn(async () => {
+      throw new ApiError("A linked item does not exist", 400, "linkedItemMissing");
+    });
+    await expect(saveFocusWithDeletedTaskFallback({ id: null, title: null }, unlinkedPost)).rejects.toThrow(ApiError);
+    expect(unlinkedPost).toHaveBeenCalledTimes(1);
+
+    const otherApiErrPost = vi.fn(async () => {
+      throw new ApiError("Validation failed", 400, "invalidInput");
+    });
+    await expect(saveFocusWithDeletedTaskFallback({ id: "task-1", title: "Write docs" }, otherApiErrPost)).rejects.toThrow(
+      "Validation failed",
+    );
+    expect(otherApiErrPost).toHaveBeenCalledTimes(1);
+
+    const serverErrPost = vi.fn(async () => {
+      throw new ApiError("Server error", 500, "linkedItemMissing");
+    });
+    await expect(saveFocusWithDeletedTaskFallback({ id: "task-1", title: "Write docs" }, serverErrPost)).rejects.toThrow(
+      "Server error",
+    );
+    expect(serverErrPost).toHaveBeenCalledTimes(1);
+
+    const retryFailPost = vi
+      .fn<(taskId: string | null) => Promise<{ id: string }>>()
+      .mockRejectedValueOnce(new ApiError("Missing", 400, "linkedItemMissing"))
+      .mockRejectedValueOnce(new ApiError("Limit reached", 429, "guestLimit"));
+    await expect(saveFocusWithDeletedTaskFallback({ id: "task-1", title: "Write docs" }, retryFailPost)).rejects.toThrow(
+      "Limit reached",
+    );
+    expect(retryFailPost.mock.calls).toEqual([["task-1"], [null]]);
+  });
+
+  it("transitions to the next preset without re-attaching a task detached in flight or deleted externally", () => {
+    // Normal focus -> short_break keeps the linked task.
+    const nextBreak = transitionAfterFocusComplete(baseSession, 1, "focus", false, 2);
+    expect(nextBreak).toMatchObject({
+      instanceId: 2,
+      taskId: "task-1",
+      taskTitle: "Write docs",
+      preset: "short_break",
+      mode: "break",
+      totalSeconds: 300,
+      remainingSeconds: 300,
+      running: false,
+      startedAt: null,
+      endsAtMs: null,
+    });
+
+    // Break -> focus flips back to 25m focus.
+    const nextFocus = transitionAfterFocusComplete(nextBreak, 2, "break", false, 3);
+    expect(nextFocus).toMatchObject({
+      instanceId: 3,
+      taskId: "task-1",
+      taskTitle: "Write docs",
+      preset: "focus",
+      mode: "focus",
+      totalSeconds: 1500,
+      remainingSeconds: 1500,
+    });
+
+    // If detachFocusTask cleared taskId/taskTitle while POST /api/focus was in flight, follow-up break stays detached.
+    const detachedInFlight = detachFocusTask(baseSession, "task-1");
+    expect(detachedInFlight?.instanceId).toBe(1);
+    const afterInFlightDetach = transitionAfterFocusComplete(detachedInFlight, 1, "focus", false, 4);
+    expect(afterInFlightDetach).toMatchObject({
+      instanceId: 4,
+      taskId: null,
+      taskTitle: null,
+      preset: "short_break",
+      mode: "break",
+    });
+
+    // If linkedTaskDeleted is true (external deletion retry), follow-up break clears taskId/taskTitle even if prev still had it.
+    const afterExternalDelete = transitionAfterFocusComplete(baseSession, 1, "focus", true, 5);
+    expect(afterExternalDelete).toMatchObject({
+      instanceId: 5,
+      taskId: null,
+      taskTitle: null,
+      preset: "short_break",
+    });
+
+    // Does not overwrite a dismissed session or a newer timer instance.
+    expect(transitionAfterFocusComplete(null, 1, "focus", false, 6)).toBeNull();
+    const switched = { ...baseSession, instanceId: 9, taskId: "task-2", taskTitle: "Other" };
+    expect(transitionAfterFocusComplete(switched, 1, "focus", false, 7)).toBe(switched);
   });
 });
 

@@ -226,6 +226,34 @@ describe("focus sessions", () => {
     const sessions = await listFocusSessions({ mode: "focus", date: FIXED_DATE });
     expect(sessions.some((s) => s.id === saved1.id && s.taskId === null)).toBe(true);
     expect((await getFocusStats(FIXED_DATE)).todayMinutes).toBe(beforeDay + 26);
+
+    // Posting a session for a deleted task returns 400 linkedItemMissing, and retrying unlinked succeeds with 201
+    const deletedTaskRes = await postFocusRoute(
+      jsonRequest("http://localhost/api/focus", "POST", {
+        taskId: task.id,
+        durationMinutes: 4,
+        mode: "focus",
+        startedAt: new Date(noonMs - 4 * 60_000).toISOString(),
+        completedAt: end1,
+      }),
+      emptyContext,
+    );
+    expect(deletedTaskRes.status).toBe(400);
+    expect(await deletedTaskRes.json()).toMatchObject({ code: "linkedItemMissing" });
+
+    const fallbackRes = await postFocusRoute(
+      jsonRequest("http://localhost/api/focus", "POST", {
+        taskId: null,
+        durationMinutes: 4,
+        mode: "focus",
+        startedAt: new Date(noonMs - 4 * 60_000).toISOString(),
+        completedAt: end1,
+      }),
+      emptyContext,
+    );
+    expect(fallbackRes.status).toBe(201);
+    expect(await fallbackRes.json()).toMatchObject({ taskId: null, durationMinutes: 4, taskTotalFocusMinutes: null });
+    expect(await getTodayFocusMinutes(FIXED_DATE)).toBe(beforeDay + 30);
   });
 
   it("normalizes omitted-millisecond and microsecond ISO timestamps so range queries stay exact", async () => {

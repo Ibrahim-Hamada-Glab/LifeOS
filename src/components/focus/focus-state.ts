@@ -1,3 +1,5 @@
+import { ApiError } from "@/lib/client-api";
+
 export type FocusPreset = "focus" | "short_break" | "long_break" | "quick_1m";
 export type FocusMode = "focus" | "break";
 
@@ -65,6 +67,45 @@ export function resumeFocusSession(
 export function detachFocusTask(prev: ActiveFocusSession | null, deletedTaskId: string): ActiveFocusSession | null {
   if (!prev || prev.taskId !== deletedTaskId) return prev;
   return { ...prev, taskId: null, taskTitle: null };
+}
+
+export async function saveFocusWithDeletedTaskFallback<T>(
+  task: { id: string | null; title: string | null },
+  postSession: (taskId: string | null) => Promise<T>,
+): Promise<{ saved: T; linkedTaskDeleted: boolean; displayTaskTitle: string | null }> {
+  try {
+    return { saved: await postSession(task.id), linkedTaskDeleted: false, displayTaskTitle: task.title };
+  } catch (cause) {
+    // If the linked task was deleted while timing (e.g. in another tab or MCP), save unlinked instead of losing time.
+    if (task.id && cause instanceof ApiError && cause.status === 400 && cause.code === "linkedItemMissing") {
+      return { saved: await postSession(null), linkedTaskDeleted: true, displayTaskTitle: null };
+    }
+    throw cause;
+  }
+}
+
+export function transitionAfterFocusComplete(
+  prev: ActiveFocusSession | null,
+  completingId: number,
+  completedMode: FocusMode,
+  linkedTaskDeleted: boolean,
+  nextInstanceId: number,
+): ActiveFocusSession | null {
+  if (!prev || prev.instanceId !== completingId) return prev;
+  const nextPreset: FocusPreset = completedMode === "focus" ? "short_break" : "focus";
+  const nextConfig = FOCUS_PRESETS[nextPreset];
+  return {
+    instanceId: nextInstanceId,
+    taskId: linkedTaskDeleted ? null : prev.taskId,
+    taskTitle: linkedTaskDeleted ? null : prev.taskTitle,
+    preset: nextPreset,
+    mode: nextConfig.mode,
+    totalSeconds: nextConfig.minutes * 60,
+    remainingSeconds: nextConfig.minutes * 60,
+    running: false,
+    startedAt: null,
+    endsAtMs: null,
+  };
 }
 
 export function isValidFocusPreset(value: unknown): value is FocusPreset {

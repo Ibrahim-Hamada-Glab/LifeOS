@@ -112,7 +112,13 @@ export async function countInboxByStatus(): Promise<{ unprocessed: number; proce
 }
 
 export async function countUnprocessedInbox(): Promise<number> {
-  return (await countInboxByStatus()).unprocessed;
+  const { db, own } = await getScope();
+  const row = await db
+    .select({ total: count() })
+    .from(inboxItems)
+    .where(and(own(inboxItems), eq(inboxItems.processed, false)))
+    .get();
+  return Number(row?.total ?? 0);
 }
 
 export async function getInboxItem(id: string) {

@@ -14,7 +14,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
-import { ApiError, apiFetch } from "@/lib/client-api";
+import { apiFetch } from "@/lib/client-api";
 import { playFocusChime } from "./chime";
 import {
   computeFocusDurationMinutes,
@@ -24,8 +24,10 @@ import {
   FOCUS_SESSION_STORAGE_KEY,
   hydrateStoredFocusSession,
   resumeFocusSession,
+  saveFocusWithDeletedTaskFallback,
   serializeFocusSession,
   shouldPersistFocusSession,
+  transitionAfterFocusComplete,
   type ActiveFocusSession,
   type FocusMode,
   type FocusPreset,
@@ -239,19 +241,11 @@ export function FocusProvider({
         });
 
       try {
-        let saved: SavedFocusResponse;
-        let linkedTaskDeleted = false;
-        try {
-          saved = await postSession(current.taskId);
-        } catch (cause) {
-          // If the linked task was deleted while timing (e.g. in another tab or MCP), save unlinked instead of losing time.
-          if (current.taskId && cause instanceof ApiError && cause.status === 400 && cause.code === "linkedItemMissing") {
-            linkedTaskDeleted = true;
-            saved = await postSession(null);
-          } else {
-            throw cause;
-          }
-        }
+        const { saved, linkedTaskDeleted, displayTaskTitle } = await saveFocusWithDeletedTaskFallback(
+          { id: current.taskId, title: current.taskTitle },
+          postSession,
+        );
+        if (!storageScopeRef.current) return;
 
         if (saved.mode === "focus") {
           setTodayFocusMinutes((mins) => mins + saved.durationMinutes);
@@ -267,7 +261,6 @@ export function FocusProvider({
         if (soundRef.current) playFocusChime();
 
         const durationText = formatFocusDuration(tRef.current, saved.durationMinutes);
-        const displayTaskTitle = linkedTaskDeleted ? null : current.taskTitle;
         if (notifyPrefRef.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
           try {
             if (saved.mode === "focus") {
@@ -297,24 +290,14 @@ export function FocusProvider({
 
         // Only update the visible timer if the user did not dismiss, log out, or switch tasks while saving.
         if (storageScopeRef.current && sessionRef.current?.instanceId === completingId) {
-          const nextPreset: FocusPreset = current.mode === "focus" ? "short_break" : "focus";
-          const nextConfig = FOCUS_PRESETS[nextPreset];
-          instanceIdRef.current += 1;
-          setSession({
-            instanceId: instanceIdRef.current,
-            taskId: linkedTaskDeleted ? null : current.taskId,
-            taskTitle: displayTaskTitle,
-            preset: nextPreset,
-            mode: nextConfig.mode,
-            totalSeconds: nextConfig.minutes * 60,
-            remainingSeconds: nextConfig.minutes * 60,
-            running: false,
-            startedAt: null,
-            endsAtMs: null,
-          });
+          const nextId = (instanceIdRef.current += 1);
+          setSession((prev) =>
+            transitionAfterFocusComplete(prev, completingId, current.mode, linkedTaskDeleted, nextId),
+          );
         }
       } catch (cause) {
-        if (storageScopeRef.current && sessionRef.current?.instanceId === completingId) {
+        if (!storageScopeRef.current) return;
+        if (sessionRef.current?.instanceId === completingId) {
           setSession((prev) =>
             prev && prev.instanceId === completingId
               ? { ...prev, running: false, remainingSeconds: remaining, endsAtMs: null }
