@@ -58,7 +58,7 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 - **Database:** SQLite / Turso (`@libsql/client`) with Drizzle ORM migrations (`drizzle/`)
 - **Internationalization:** `i18next` + `react-i18next` (EN + AR with 6-form Arabic plurals)
 - **AI & Agents:** Native SSE chat providers + `@modelcontextprotocol/sdk`
-- **Quality & CI:** Vitest, GitHub Actions CI, CodeQL (`javascript-typescript` + `actions`), Dependabot, and Gemini PR Review
+- **Quality & CI:** Vitest, GitHub Actions CI, CodeQL (`javascript-typescript` + `actions`), and Dependabot
 
 ## Quick Start
 
@@ -215,7 +215,7 @@ src/
 └── services/       # Framework-free business logic shared by web routes, AI chat, and MCP
 mcp/                # Standalone stdio + HTTP MCP server (built to mcp/server.mjs)
 drizzle/            # SQLite/Turso migrations
-.github/workflows/  # CI (branch naming, typecheck, tests, builds), CodeQL, and Gemini PR Review
+.github/workflows/  # CI (branch naming, typecheck, tests, builds) and CodeQL
 ```
 
 - **Design system:** [DESIGN.md](./DESIGN.md)
