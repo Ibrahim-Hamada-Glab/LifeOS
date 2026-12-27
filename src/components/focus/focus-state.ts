@@ -377,6 +377,37 @@ export function isRunAlreadyCompleted(
 }
 
 /**
+ * Returns true only when a StorageEvent belongs to `localStorage`.
+ * If `localStorage` is unavailable (`null`), any event carrying a non-null `storageArea`
+ * (e.g. a same-origin iframe's `sessionStorage`) is rejected rather than falling through.
+ */
+export function isLocalStorageEvent(
+  eventStorageArea: Storage | null | undefined,
+  localStore: Storage | null,
+): boolean {
+  if (!eventStorageArea) return true;
+  return localStore !== null && eventStorageArea === localStore;
+}
+
+/**
+ * Returns true if an incoming storage update echoes the exact `runId` currently being completed
+ * in this tab, preventing `onStorage` from bumping `instanceId` and invalidating `completingInstanceId` mid-POST.
+ */
+export function shouldIgnoreInFlightRunEcho(
+  completingInstanceId: number | null,
+  currentSession: ActiveFocusSession | null,
+  incomingSession: ActiveFocusSession | null,
+): boolean {
+  return Boolean(
+    completingInstanceId !== null &&
+      currentSession !== null &&
+      currentSession.instanceId === completingInstanceId &&
+      incomingSession !== null &&
+      incomingSession.runId === currentSession.runId,
+  );
+}
+
+/**
  * Returns true if `raw` parses as a JSON object tagged with a different non-empty tenant `scope`.
  * Used to prevent a stale background tab from saving into or overwriting a newly logged-in tenant's data.
  */
@@ -413,6 +444,120 @@ export function isPersistedRunStale(
   const hydrated = hydrateStoredFocusSession(storedRaw, expectedScope, nowMs, 0);
   if (hydrated.invalidOrMismatched) return false;
   return Boolean(hydrated.session && hydrated.session.runId !== currentRunId);
+}
+
+export type CompletionStorageResolution =
+  | { kind: "proceed"; completedState: CompletedRunsState | null }
+  | { kind: "tenant_switched" }
+  | {
+      kind: "external_sync";
+      completedRecordToApply: CompletedFocusRunRecord | null;
+      nextSession: ActiveFocusSession | null;
+      nextLastPersistedRaw: string | null;
+      removeStoredActive: boolean;
+    };
+
+/**
+ * Single pure decision point shared by the lock-acquired pre-POST check and the `!acquired` timeout path.
+ * Reconciles cross-tenant switches, already-completed runs, and external dismissals/replacements without
+ * resurrecting dismissed `00:00` timers or silently wiping unsaved runs.
+ */
+export function reconcileCompletionStorage(
+  storedActiveRaw: string | null,
+  storedCompletedRaw: string | null,
+  expectedScope: string,
+  currentRunId: string,
+  hadPersistedSnapshot: boolean,
+  nowMs: number,
+  nextInstanceId: number,
+): CompletionStorageResolution {
+  if (
+    hasDifferentStoredScope(storedCompletedRaw, expectedScope) ||
+    hasDifferentStoredScope(storedActiveRaw, expectedScope)
+  ) {
+    return { kind: "tenant_switched" };
+  }
+
+  const completedState = parseCompletedRunsState(storedCompletedRaw, expectedScope).state;
+  const runConfirmedCompleted = isRunAlreadyCompleted(completedState, expectedScope, currentRunId);
+  const runStale =
+    !runConfirmedCompleted &&
+    isPersistedRunStale(storedActiveRaw, expectedScope, currentRunId, hadPersistedSnapshot, nowMs);
+
+  if (!runConfirmedCompleted && !runStale) {
+    return { kind: "proceed", completedState };
+  }
+
+  const completedRecordToApply =
+    runConfirmedCompleted && completedState?.latest.runId === currentRunId ? completedState.latest : null;
+
+  if (!storedActiveRaw) {
+    return {
+      kind: "external_sync",
+      completedRecordToApply,
+      nextSession: null,
+      nextLastPersistedRaw: null,
+      removeStoredActive: false,
+    };
+  }
+
+  const synced = hydrateStoredFocusSession(storedActiveRaw, expectedScope, nowMs, nextInstanceId);
+  if (synced.invalidOrMismatched) {
+    return {
+      kind: "external_sync",
+      completedRecordToApply,
+      nextSession: null,
+      nextLastPersistedRaw: null,
+      removeStoredActive: false,
+    };
+  }
+
+  const alreadyDoneInStorage = Boolean(
+    synced.session &&
+      ((runConfirmedCompleted && synced.session.runId === currentRunId) ||
+        (synced.expiredOnLoad && isRunAlreadyCompleted(completedState, expectedScope, synced.session.runId))),
+  );
+  if (alreadyDoneInStorage) {
+    return {
+      kind: "external_sync",
+      completedRecordToApply,
+      nextSession: null,
+      nextLastPersistedRaw: null,
+      removeStoredActive: true,
+    };
+  }
+
+  return {
+    kind: "external_sync",
+    completedRecordToApply,
+    nextSession: synced.session,
+    nextLastPersistedRaw: storedActiveRaw,
+    removeStoredActive: false,
+  };
+}
+
+export type PostSaveStorageGuard = "ok" | "tenant_switched" | "cleared_in_flight";
+
+/**
+ * Verifies after `POST /api/focus` resolves that another tab did not switch tenants, log out,
+ * or clear focus storage while the request was in flight before writing back to `localStorage`.
+ */
+export function shouldAbortPostSaveStorageWrite(
+  storedActiveRaw: string | null,
+  storedCompletedRaw: string | null,
+  expectedScope: string,
+  hadPersistedSnapshot: boolean,
+): PostSaveStorageGuard {
+  if (
+    hasDifferentStoredScope(storedCompletedRaw, expectedScope) ||
+    hasDifferentStoredScope(storedActiveRaw, expectedScope)
+  ) {
+    return "tenant_switched";
+  }
+  if (hadPersistedSnapshot && storedActiveRaw === null) {
+    return "cleared_in_flight";
+  }
+  return "ok";
 }
 
 export type StorageLeaseLockOptions = {

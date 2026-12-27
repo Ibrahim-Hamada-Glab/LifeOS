@@ -20,6 +20,7 @@ import {
   clampTimerPosition,
   FOCUS_POSITION_STORAGE_KEY,
   formatClock,
+  isLocalStorageEvent,
   nextTimerCornerPosition,
   parseStoredTimerPosition,
   serializeTimerPosition,
@@ -132,11 +133,13 @@ export function FloatingMiniTimer() {
       // Non-fatal
     }
     const onStorage = (event: StorageEvent) => {
+      let localStore: Storage | null = null;
       try {
-        if (event.storageArea && event.storageArea !== window.localStorage) return;
+        localStore = window.localStorage;
       } catch {
-        // Non-fatal in restricted storage contexts
+        localStore = null;
       }
+      if (!isLocalStorageEvent(event.storageArea, localStore)) return;
       if (event.key === null) {
         setPosition(null);
         return;

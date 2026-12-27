@@ -11,6 +11,7 @@ import {
   formatClock,
   hasDifferentStoredScope,
   hydrateStoredFocusSession,
+  isLocalStorageEvent,
   isPersistedRunStale,
   isRunAlreadyCompleted,
   MAX_COMPLETED_RUN_HISTORY,
@@ -18,6 +19,7 @@ import {
   parseCompletedRunsState,
   parseStoredTimerPosition,
   readStoredFocusRaw,
+  reconcileCompletionStorage,
   recordCompletedRun,
   resetFocusSession,
   resolveFocusCompletedAt,
@@ -27,7 +29,9 @@ import {
   serializeCompletedRunsState,
   serializeFocusSession,
   serializeTimerPosition,
+  shouldAbortPostSaveStorageWrite,
   shouldClearStoredFocusOnMount,
+  shouldIgnoreInFlightRunEcho,
   shouldPersistFocusSession,
   transitionAfterFocusComplete,
   withStorageLeaseLock,
@@ -501,6 +505,110 @@ describe("focus state machine & storage scope helpers", () => {
     const fallbackWork = vi.fn(async () => undefined);
     expect(await withStorageLeaseLock(throwingStorage, fallbackWork)).toBe(true);
     expect(fallbackWork).toHaveBeenCalledOnce();
+  });
+
+  it("reconciles completion storage, post-save write guards, in-flight echo suppression, and storageArea filtering", () => {
+    const nowMs = 1_700_000_000_000 + 600_000;
+    const rawRun1 = serializeFocusSession("owner", baseSession);
+    const shortBreakSession: ActiveFocusSession = {
+      ...baseSession,
+      runId: "run-break",
+      preset: "short_break",
+      mode: "break",
+      totalSeconds: 300,
+      remainingSeconds: 300,
+      running: false,
+      startedAt: null,
+      endsAtMs: null,
+    };
+    const rawBreak = serializeFocusSession("owner", shortBreakSession);
+    const rawOtherTenant = serializeFocusSession("guest:new", { ...baseSession, runId: "run-guest" });
+
+    const run1Completed: CompletedFocusRunRecord = {
+      scope: "owner",
+      runId: "run-1",
+      mode: "focus",
+      taskId: "task-1",
+      addedMinutes: 25,
+      taskTotalFocusMinutes: 50,
+      completedAt: "2026-06-15T10:25:00.000Z",
+      completedAtMs: nowMs,
+    };
+    const rawCompletedRun1 = serializeCompletedRunsState(recordCompletedRun(null, run1Completed));
+    const rawCompletedOtherTenant = serializeCompletedRunsState(
+      recordCompletedRun(null, { ...run1Completed, scope: "guest:new", runId: "run-guest" }),
+    );
+
+    // 1. Unsaved active run -> proceed (POST inside lock; pause + alert on !acquired timeout without deleting storage).
+    expect(reconcileCompletionStorage(rawRun1, null, "owner", "run-1", true, nowMs, 5)).toEqual({
+      kind: "proceed",
+      completedState: null,
+    });
+    // Restricted storage where snapshot was never persisted -> still proceed.
+    expect(reconcileCompletionStorage(null, null, "owner", "run-1", false, nowMs, 5)).toEqual({
+      kind: "proceed",
+      completedState: null,
+    });
+
+    // 2. External dismissal or logout cleared localStorage while waiting on lock (hadPersistedSnapshot captured upfront).
+    expect(reconcileCompletionStorage(null, null, "owner", "run-1", true, nowMs, 5)).toEqual({
+      kind: "external_sync",
+      completedRecordToApply: null,
+      nextSession: null,
+      nextLastPersistedRaw: null,
+      removeStoredActive: false,
+    });
+
+    // 3. Another tab completed run-1 and transitioned to short_break -> apply stats and sync to short_break.
+    const syncedBreak = reconcileCompletionStorage(rawBreak, rawCompletedRun1, "owner", "run-1", true, nowMs, 9);
+    expect(syncedBreak).toMatchObject({
+      kind: "external_sync",
+      completedRecordToApply: run1Completed,
+      nextLastPersistedRaw: rawBreak,
+      removeStoredActive: false,
+      nextSession: { instanceId: 9, runId: "run-break", preset: "short_break" },
+    });
+
+    // 4. Another tab completed run-1 after dismissing mid-save, leaving stale run-1 in storage -> clear, never resurrect 00:00.
+    expect(reconcileCompletionStorage(rawRun1, rawCompletedRun1, "owner", "run-1", true, nowMs, 9)).toEqual({
+      kind: "external_sync",
+      completedRecordToApply: run1Completed,
+      nextSession: null,
+      nextLastPersistedRaw: null,
+      removeStoredActive: true,
+    });
+
+    // 5. Cross-tenant switch detected in either active or completed storage -> tenant_switched (halts stale tab).
+    expect(reconcileCompletionStorage(rawOtherTenant, null, "owner", "run-1", true, nowMs, 9)).toEqual({
+      kind: "tenant_switched",
+    });
+    expect(reconcileCompletionStorage(rawRun1, rawCompletedOtherTenant, "owner", "run-1", true, nowMs, 9)).toEqual({
+      kind: "tenant_switched",
+    });
+
+    // 6. Post-POST write guard prevents leaking old tenant records after logout or tenant switch mid-request.
+    expect(shouldAbortPostSaveStorageWrite(rawRun1, null, "owner", true)).toBe("ok");
+    expect(shouldAbortPostSaveStorageWrite(null, null, "owner", false)).toBe("ok");
+    expect(shouldAbortPostSaveStorageWrite(null, null, "owner", true)).toBe("cleared_in_flight");
+    expect(shouldAbortPostSaveStorageWrite(rawOtherTenant, null, "owner", true)).toBe("tenant_switched");
+    expect(shouldAbortPostSaveStorageWrite(null, rawCompletedOtherTenant, "owner", true)).toBe("tenant_switched");
+
+    // 7. Same-runId echo suppression keeps completingInstanceId intact while allowing dismissals and new runs through.
+    const echoPaused: ActiveFocusSession = { ...baseSession, instanceId: 0, running: false, remainingSeconds: 0, endsAtMs: null };
+    expect(shouldIgnoreInFlightRunEcho(1, baseSession, echoPaused)).toBe(true);
+    expect(shouldIgnoreInFlightRunEcho(null, baseSession, echoPaused)).toBe(false);
+    expect(shouldIgnoreInFlightRunEcho(2, baseSession, echoPaused)).toBe(false);
+    expect(shouldIgnoreInFlightRunEcho(1, baseSession, null)).toBe(false);
+    expect(shouldIgnoreInFlightRunEcho(1, baseSession, shortBreakSession)).toBe(false);
+
+    // 8. StorageEvent area filtering rejects non-localStorage events even when localStorage itself is unavailable.
+    const fakeLocal = {} as Storage;
+    const fakeSession = {} as Storage;
+    expect(isLocalStorageEvent(fakeLocal, fakeLocal)).toBe(true);
+    expect(isLocalStorageEvent(null, fakeLocal)).toBe(true);
+    expect(isLocalStorageEvent(null, null)).toBe(true);
+    expect(isLocalStorageEvent(fakeSession, fakeLocal)).toBe(false);
+    expect(isLocalStorageEvent(fakeSession, null)).toBe(false);
   });
 
   it("preserves instanceId and runId on pause/resume, allocates fresh ids on restart/reset, and detaches deleted tasks", () => {
