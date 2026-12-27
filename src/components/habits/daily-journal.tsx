@@ -10,15 +10,21 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiErrorFromBody } from "@/lib/client-api";
-import { addDays, reconcileDateOnTodayChange } from "@/lib/date";
+import { addDays } from "@/lib/date";
 import {
+  beginJournalDateSwitch,
+  commitJournalDateSwitch,
+  createJournalSwitchTracker,
   findOutdatedDates,
+  finishJournalDateSwitch,
   overlayUnsavedJournal,
   parseGuidedJournal,
   resolveJournalDateSync,
+  resolveJournalInitialDateSync,
   serializeGuidedJournal,
   type JournalPayload,
   type JournalSections,
+  type JournalSwitchTracker,
 } from "./journal-markdown";
 
 export type JournalEntryItem = {
@@ -99,11 +105,9 @@ export function DailyJournal({
   const [mood, setMood] = useState<string | null>(initialCached?.mood ?? null);
   const [saveState, setSaveState] = useState<KeySaveStatus>("saved");
 
-  const activeDateRef = useRef(initialDate);
-  const pendingDateRef = useRef<string | null>(null);
+  const switchTrackerRef = useRef<JournalSwitchTracker>(createJournalSwitchTracker(initialDate));
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
-  const switchSeqRef = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const onEntrySavedRef = useRef(onEntrySaved);
@@ -147,7 +151,7 @@ export function DailyJournal({
         notifyRef.current(errorText(tRef.current, cause, tRef.current("journal.saveError")));
       },
       onStatusChange: (date, status) => {
-        if (activeDateRef.current === date) {
+        if (switchTrackerRef.current.activeDate === date) {
           setSaveState(status);
         }
       },
@@ -156,7 +160,7 @@ export function DailyJournal({
 
   const flushCurrentDate = useCallback(async (): Promise<boolean> => {
     if (!queueRef.current) return true;
-    return queueRef.current.flush(activeDateRef.current);
+    return queueRef.current.flush(switchTrackerRef.current.activeDate);
   }, []);
 
   // Flush with normal fetch on tab hide / unmount, keepalive only on pagehide
@@ -181,13 +185,18 @@ export function DailyJournal({
 
   const switchDate = useCallback(
     async (nextDate: string, syncUrl = true) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || nextDate === activeDateRef.current) return;
-      const seq = (switchSeqRef.current += 1);
-      pendingDateRef.current = nextDate;
+      const tracker = switchTrackerRef.current;
+      const decision = beginJournalDateSwitch(tracker, nextDate);
+      if (decision.action === "ignore") return;
+      if (decision.action === "cancel") {
+        setLoadingDate(false);
+        return;
+      }
+      const { seq } = decision;
 
       try {
         const flushed = await flushCurrentDate();
-        if (!flushed || seq !== switchSeqRef.current) return;
+        if (!flushed || seq !== tracker.seq) return;
 
         let loaded: JournalEntryItem | null = null;
         if (journalCacheRef.current.has(nextDate)) {
@@ -199,20 +208,19 @@ export function DailyJournal({
             loaded = await fetchJournalEntry(nextDate);
             journalCacheRef.current.set(nextDate, loaded);
           } catch (cause) {
-            if (seq === switchSeqRef.current) {
+            if (seq === tracker.seq) {
               notify(errorText(tRef.current, cause, tRef.current("journal.loadError")));
               setLoadingDate(false);
             }
             return;
           } finally {
-            if (seq === switchSeqRef.current) setLoadingDate(false);
+            if (seq === tracker.seq) setLoadingDate(false);
           }
         }
 
-        if (seq !== switchSeqRef.current) return;
+        if (!commitJournalDateSwitch(tracker, seq, nextDate)) return;
         const effective = overlayUnsavedJournal(loaded, queueRef.current?.getUnsaved(nextDate) ?? null);
 
-        activeDateRef.current = nextDate;
         setSelectedDate(nextDate);
         setSections(parseGuidedJournal(effective.content));
         setMood(effective.mood);
@@ -225,7 +233,7 @@ export function DailyJournal({
           window.history.replaceState(null, "", url.toString());
         }
       } finally {
-        if (seq === switchSeqRef.current) pendingDateRef.current = null;
+        finishJournalDateSwitch(tracker, seq);
       }
     },
     [flushCurrentDate, journalCacheRef, notify],
@@ -239,7 +247,7 @@ export function DailyJournal({
     // The recent entries cover a limited period, so the entry of the URL's date is checked as well.
     const serverEntries = serverEntry ? [...recentEntries, serverEntry] : recentEntries;
     for (const date of findOutdatedDates(serverEntries, cache, hasUnsaved)) {
-      if (date !== activeDateRef.current) {
+      if (date !== switchTrackerRef.current.activeDate) {
         cache.delete(date);
         continue;
       }
@@ -250,7 +258,7 @@ export function DailyJournal({
           // Skip when the user typed or saved in the meantime.
           if (cache.get(date) !== outdated || hasUnsaved(date)) return;
           cache.set(date, entry);
-          if (date !== activeDateRef.current) return;
+          if (date !== switchTrackerRef.current.activeDate) return;
           setSections(parseGuidedJournal(entry?.content ?? ""));
           setMood(entry?.mood ?? null);
         })
@@ -263,7 +271,8 @@ export function DailyJournal({
   // Sync when navigating to a specific ?tab=journal&date=... URL (tracks replaceState via useSearchParams)
   const urlDate = searchParams.get("date");
   useEffect(() => {
-    const target = resolveJournalDateSync(isActive, urlDate, activeDateRef.current);
+    const tracker = switchTrackerRef.current;
+    const target = resolveJournalDateSync(isActive, urlDate, tracker.pendingDate ?? tracker.activeDate);
     if (target) {
       void switchDate(target, false);
     }
@@ -276,10 +285,15 @@ export function DailyJournal({
     const prevInitial = prevInitialDateRef.current;
     if (prevInitial === initialDate) return;
     prevInitialDateRef.current = initialDate;
-    if (urlDate || queueRef.current?.getUnsaved(prevInitial)) return;
-    const effectiveDate = pendingDateRef.current ?? activeDateRef.current;
-    const nextDate = reconcileDateOnTodayChange(effectiveDate, prevInitial, initialDate);
-    if (nextDate === effectiveDate) return;
+    const hasUnsaved = (date: string) => Boolean(queueRef.current?.getUnsaved(date));
+    const nextDate = resolveJournalInitialDateSync(
+      switchTrackerRef.current,
+      prevInitial,
+      initialDate,
+      urlDate,
+      hasUnsaved,
+    );
+    if (!nextDate) return;
     if (!journalCacheRef.current.has(nextDate)) {
       journalCacheRef.current.set(nextDate, serverEntry);
     }
@@ -289,7 +303,7 @@ export function DailyJournal({
   function updateSection(key: keyof JournalSections, value: string) {
     const next = { ...sections, [key]: value };
     setSections(next);
-    queueRef.current?.schedule(activeDateRef.current, {
+    queueRef.current?.schedule(switchTrackerRef.current.activeDate, {
       content: serializeGuidedJournal(next),
       mood,
     });
@@ -298,11 +312,12 @@ export function DailyJournal({
   function toggleMood(option: string) {
     const nextMood = mood === option ? null : option;
     setMood(nextMood);
-    queueRef.current?.schedule(activeDateRef.current, {
+    const activeDate = switchTrackerRef.current.activeDate;
+    queueRef.current?.schedule(activeDate, {
       content: serializeGuidedJournal(sections),
       mood: nextMood,
     });
-    void queueRef.current?.flush(activeDateRef.current);
+    void queueRef.current?.flush(activeDate);
   }
 
   const visibleRecentEntries = useMemo(

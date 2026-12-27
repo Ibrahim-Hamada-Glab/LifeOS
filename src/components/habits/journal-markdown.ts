@@ -1,3 +1,5 @@
+import { reconcileDateOnTodayChange } from "@/lib/date";
+
 export type JournalSections = {
   focus: string;
   reflections: string;
@@ -31,6 +33,71 @@ export function resolveJournalDateSync(
 ): string | null {
   if (!isActive || !urlDate || !ISO_DATE_RE.test(urlDate)) return null;
   return urlDate !== currentDate ? urlDate : null;
+}
+
+export type JournalSwitchTracker = {
+  /** Currently committed date shown in the editor. */
+  activeDate: string;
+  /** Target date of an in-flight switchDate call, or null when idle. */
+  pendingDate: string | null;
+  /** Monotonic sequence counter invalidating stale in-flight switches. */
+  seq: number;
+};
+
+export function createJournalSwitchTracker(initialDate: string): JournalSwitchTracker {
+  return { activeDate: initialDate, pendingDate: null, seq: 0 };
+}
+
+/**
+ * Starts a journal date switch, or cancels an in-flight switch back to `activeDate`.
+ */
+export function beginJournalDateSwitch(
+  tracker: JournalSwitchTracker,
+  nextDate: string,
+): { action: "ignore" } | { action: "cancel" } | { action: "fetch"; seq: number } {
+  if (!ISO_DATE_RE.test(nextDate)) return { action: "ignore" };
+  if (nextDate === tracker.activeDate) {
+    if (tracker.pendingDate === null) return { action: "ignore" };
+    tracker.seq += 1;
+    tracker.pendingDate = null;
+    return { action: "cancel" };
+  }
+  if (nextDate === tracker.pendingDate) return { action: "ignore" };
+  tracker.seq += 1;
+  tracker.pendingDate = nextDate;
+  return { action: "fetch", seq: tracker.seq };
+}
+
+/** Commits a completed switch only when `seq` is still the latest request. */
+export function commitJournalDateSwitch(tracker: JournalSwitchTracker, seq: number, nextDate: string): boolean {
+  if (seq !== tracker.seq) return false;
+  tracker.activeDate = nextDate;
+  tracker.pendingDate = null;
+  return true;
+}
+
+/** Releases `pendingDate` when a switch finishes, fails, or aborts, only if `seq` is still current. */
+export function finishJournalDateSwitch(tracker: JournalSwitchTracker, seq: number): void {
+  if (seq === tracker.seq) tracker.pendingDate = null;
+}
+
+/**
+ * Resolves whether an SSR `initialDate` rollover (e.g. from TimezoneSync) should switch the editor.
+ * Skips when an explicit `?date=` URL param is set, unsaved edits exist on the active or previous date,
+ * or the user is already viewing or switching to a different date.
+ */
+export function resolveJournalInitialDateSync(
+  tracker: JournalSwitchTracker,
+  prevInitial: string,
+  nextInitial: string,
+  urlDate: string | null,
+  hasUnsaved: (date: string) => boolean,
+): string | null {
+  if (prevInitial === nextInitial || !ISO_DATE_RE.test(nextInitial)) return null;
+  if (urlDate || hasUnsaved(prevInitial) || hasUnsaved(tracker.activeDate)) return null;
+  const effectiveDate = tracker.pendingDate ?? tracker.activeDate;
+  const target = reconcileDateOnTodayChange(effectiveDate, prevInitial, nextInitial);
+  return target === effectiveDate ? null : target;
 }
 
 const FOCUS_HEADING = "## Today's Focus";

@@ -1,6 +1,13 @@
 import { describe, expect, test, vi } from "vitest";
 import { buildSystemPrompt } from "@/app/api/chat/_lib/prompt";
 import {
+  beginJournalDateSwitch,
+  commitJournalDateSwitch,
+  createJournalSwitchTracker,
+  finishJournalDateSwitch,
+  resolveJournalInitialDateSync,
+} from "@/components/habits/journal-markdown";
+import {
   buildTimezoneCookie,
   readCookieValue,
   shouldRefreshForTimezone,
@@ -241,5 +248,50 @@ describe("IANA timezone handling and DST boundaries", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("guards in-flight journal date switches and cancels back to activeDate cleanly on rollover or click", () => {
+    const noUnsaved = () => false;
+
+    // 1) Normal rollover while idle on prevInitial switches to nextInitial.
+    const idle = createJournalSwitchTracker("2026-12-27");
+    expect(resolveJournalInitialDateSync(idle, "2026-12-27", "2026-12-26", null, noUnsaved)).toBe("2026-12-26");
+    expect(resolveJournalInitialDateSync(idle, "2026-12-27", "2026-12-26", "2026-12-20", noUnsaved)).toBeNull();
+    expect(resolveJournalInitialDateSync(idle, "2026-12-27", "2026-12-26", null, (d) => d === "2026-12-27")).toBeNull();
+
+    // 2) Manual in-flight switch to another date ("2026-12-20") is NOT aborted by an SSR initialDate rollover.
+    const manual = createJournalSwitchTracker("2026-12-27");
+    const started = beginJournalDateSwitch(manual, "2026-12-20");
+    expect(started).toEqual({ action: "fetch", seq: 1 });
+    expect(beginJournalDateSwitch(manual, "2026-12-20")).toEqual({ action: "ignore" });
+    expect(resolveJournalInitialDateSync(manual, "2026-12-27", "2026-12-26", null, noUnsaved)).toBeNull();
+    expect(commitJournalDateSwitch(manual, 1, "2026-12-20")).toBe(true);
+    expect(manual).toEqual({ activeDate: "2026-12-20", pendingDate: null, seq: 1 });
+
+    // 3) Switching back to activeDate ("2026-12-26") while prevInitial ("2026-12-27") is in flight cancels the stale fetch.
+    const reverting = createJournalSwitchTracker("2026-12-26");
+    const stale = beginJournalDateSwitch(reverting, "2026-12-27");
+    expect(stale).toEqual({ action: "fetch", seq: 1 });
+    // Unsaved edits on activeDate also block rollover.
+    expect(resolveJournalInitialDateSync(reverting, "2026-12-27", "2026-12-26", null, (d) => d === "2026-12-26")).toBeNull();
+    // Without unsaved edits, rollover targets "2026-12-26", which cancels the in-flight "2026-12-27" switch.
+    const rolloverTarget = resolveJournalInitialDateSync(reverting, "2026-12-27", "2026-12-26", null, noUnsaved);
+    expect(rolloverTarget).toBe("2026-12-26");
+    expect(beginJournalDateSwitch(reverting, rolloverTarget!)).toEqual({ action: "cancel" });
+    expect(reverting.pendingDate).toBeNull();
+    // When the stale request finally resolves, it cannot commit or clear a newer pending switch.
+    expect(commitJournalDateSwitch(reverting, 1, "2026-12-27")).toBe(false);
+    expect(reverting.activeDate).toBe("2026-12-26");
+
+    // 4) Superseded request's finishJournalDateSwitch does not clear a newer request's pendingDate.
+    const race = createJournalSwitchTracker("2026-12-26");
+    const req1 = beginJournalDateSwitch(race, "2026-12-25");
+    const req2 = beginJournalDateSwitch(race, "2026-12-24");
+    expect(req1).toEqual({ action: "fetch", seq: 1 });
+    expect(req2).toEqual({ action: "fetch", seq: 2 });
+    finishJournalDateSwitch(race, 1);
+    expect(race.pendingDate).toBe("2026-12-24");
+    finishJournalDateSwitch(race, 2);
+    expect(race.pendingDate).toBeNull();
   });
 });
