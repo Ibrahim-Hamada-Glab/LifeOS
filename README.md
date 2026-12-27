@@ -45,6 +45,7 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 | **Quick Capture Inbox (`/inbox`)** | Capture thoughts anywhere via `Alt + I`, top-bar, or Dashboard—with optional browser **Web Speech API voice-to-text** (Arabic & English)—then convert items into tasks or notes in one click. |
 | **Tasks & Focus Timer (`/tasks`)** | List and Kanban views, priorities, tags, **recurring tasks** (`daily`, `weekly`, `monthly` with custom intervals), and a persistent **Pomodoro Focus Timer** (`25m` / `5m` / `15m` / `1m`) floating across pages with logged task time, chime, and desktop notifications. |
 | **Notes (`/notes`)** | Nested Markdown pages, favorites, project links, interactive **tables**, and **image uploads** (local `public/uploads/` or private Vercel Blob). |
+| **Insights (`/insights`)** | Focus time and completed tasks for the last 7 days compared with the 7 before, time per day and project, projects that got no time, and manual time entry. |
 | **Calendar, Habits & Journal** | Month/day schedule view (`/calendar`), daily habit tracker with streaks (`/habits`), and a daily Markdown journal. |
 | **Projects (`/projects`)** | Group related tasks and notes with target dates, custom colors, and live completion progress. |
 | **Built-in AI Chat (`/chat`)** | Full-page chat and slide-over assistant with workspace tool calling and background streaming replies that survive navigation. Supports **Anthropic Claude**, **Google Gemini**, and **OpenAI-compatible / local Ollama**. |

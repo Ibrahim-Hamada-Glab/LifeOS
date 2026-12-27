@@ -6,6 +6,7 @@ import errors from "./errors";
 import focus from "./focus";
 import habits from "./habits";
 import inbox from "./inbox";
+import insights from "./insights";
 import login from "./login";
 import notes from "./notes";
 import projects from "./projects";
@@ -28,6 +29,7 @@ const ar = {
   errors,
   focus,
   inbox,
+  insights,
 };
 
 export default ar;

@@ -104,12 +104,15 @@ export const tasks = sqliteTable(
     recurrenceRule: text({ enum: TASK_RECURRENCE_RULES }).notNull().default("none"),
     recurrenceInterval: integer().notNull().default(1),
     totalFocusMinutes: integer().notNull().default(0),
+    /** When the task was last finished. Null while it is open. */
+    completedAt: text(),
     createdAt: timestamp(),
     updatedAt: timestamp(),
   },
   (t) => [
     index("tasks_projectId_idx").on(t.projectId),
     index("tasks_tenantId_dueDate_idx").on(t.tenantId, t.dueDate),
+    index("tasks_tenantId_completedAt_idx").on(t.tenantId, t.completedAt),
     index("tasks_tenantId_order_createdAt_idx").on(t.tenantId, t.order, t.createdAt),
   ],
 );

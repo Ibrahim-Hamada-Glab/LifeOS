@@ -113,7 +113,7 @@ it("runs newer migrations on an older backup", async () => {
   delete backup.data.focusSessions;
   delete backup.data.inboxItems;
   backup.data.tasks = backup.data.tasks.map(
-    ({ recurrenceRule: _r, recurrenceInterval: _i, totalFocusMinutes: _f, ...task }) => task,
+    ({ recurrenceRule: _r, recurrenceInterval: _i, totalFocusMinutes: _f, completedAt: _c, ...task }) => task,
   );
   backup.data.journalEntries = [{ ...entry, feeling: "calm" }];
   // The first version did not track how a chat reply ended.
