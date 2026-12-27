@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Clock,
   FilePlus,
   FileText,
   FolderKanban,
@@ -32,6 +33,7 @@ import { RECURRENCE_RULES, type TaskRecurrenceRule } from "@/components/tasks/ty
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
+import { currentHour, msUntilNextMinute } from "@/lib/date";
 
 export type DashboardTask = {
   id: string;
@@ -82,8 +84,10 @@ const CHECKBOX_HIT_AREA = "relative before:absolute before:-inset-2.5";
 
 type DashboardProps = {
   today: string;
-  /** When `today` ends in the server's time zone, in epoch milliseconds. */
+  /** When `today` ends in the active request timezone, in epoch milliseconds. */
   todayEndsAt: number;
+  /** Server render timestamp in UTC epoch ms so the live header clock hydrates without mismatch. */
+  initialNowMs: number;
   initialGreeting: GreetingPeriod;
   initialTasks: DashboardTask[];
   initialHabits: DashboardHabit[];
@@ -113,6 +117,7 @@ function pickDashboardTask(task: DashboardTask): DashboardTask {
 export function DashboardClient({
   today,
   todayEndsAt,
+  initialNowMs,
   initialGreeting,
   initialTasks,
   initialHabits,
@@ -131,7 +136,7 @@ export function DashboardClient({
   const quickRepeatId = useId();
 
   const [greeting, setGreeting] = useState<GreetingPeriod>(initialGreeting);
-  const [nowMs, setNowMs] = useState(() => Date.parse(`${today}T12:00:00Z`));
+  const [nowMs, setNowMs] = useState(initialNowMs);
   const [tasks, setTasks] = useState(initialTasks);
   const [habits, setHabits] = useState(initialHabits);
   const [habitLogs, setHabitLogs] = useState(initialHabitLogs);
@@ -197,10 +202,36 @@ export function DashboardClient({
     };
   }, [todayEndsAt, router]);
 
+  // Keep the Dashboard live clock, greeting, and relative timestamps synced on every minute boundary.
   useEffect(() => {
-    setGreeting(greetingForHour(new Date().getHours()));
-    setNowMs(Date.now());
-  }, [today]);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const tick = () => {
+      const now = new Date();
+      setNowMs(now.getTime());
+      setGreeting(greetingForHour(currentHour(now, fmt.timeZone)));
+    };
+    const scheduleNext = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.visibilityState === "visible") tick();
+        scheduleNext();
+      }, msUntilNextMinute(Date.now()));
+    };
+
+    tick();
+    scheduleNext();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        tick();
+        scheduleNext();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [today, fmt.timeZone]);
 
   function formatLongDate(isoDate: string): string {
     const [y, m, d] = isoDate.split("-").map(Number);
@@ -378,7 +409,19 @@ export function DashboardClient({
       <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:px-5">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
-            <p className="text-xs font-medium tracking-wide text-muted uppercase">{formatLongDate(today)}</p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tracking-wide text-muted">
+              <p className="uppercase">{formatLongDate(today)}</p>
+              <span aria-hidden="true" className="text-line">
+                •
+              </span>
+              <time
+                dateTime={new Date(nowMs).toISOString()}
+                className="inline-flex items-center gap-1 tabular-nums text-fg/80"
+              >
+                <Clock className="size-3 text-accent-fg" aria-hidden="true" />
+                <bdi>{fmt.date(nowMs, { hour: "numeric", minute: "2-digit" })}</bdi>
+              </time>
+            </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t(`greeting.${greeting}`)}</h1>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-0.5 text-xs font-medium text-muted">

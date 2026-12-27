@@ -1,5 +1,6 @@
 import { localeOf, type Language } from "./languages";
 
+const MAX_FORMATTERS = 256;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function getFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -12,6 +13,7 @@ function getFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Int
     : locale;
   let formatter = formatters.get(key);
   if (!formatter) {
+    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
     formatter = new Intl.DateTimeFormat(locale, options);
     formatters.set(key, formatter);
   }

@@ -1,8 +1,30 @@
-import { expect, test } from "vitest";
-import { addMonths, dayEndsAt, dayStartsAt, localDayRangeUtc, nextRecurrenceDate, toLocalDate } from "@/lib/date";
+import { describe, expect, test, vi } from "vitest";
+import {
+  buildTimezoneCookie,
+  readCookieValue,
+  shouldRefreshForTimezone,
+} from "@/components/shell/timezone-sync";
+import {
+  addDays,
+  addMonths,
+  currentHour,
+  dayEndsAt,
+  dayStartsAt,
+  isValidTimeZone,
+  localDayRangeUtc,
+  msUntilNextMinute,
+  nextRecurrenceDate,
+  parseTimeZone,
+  TIMEZONE_COOKIE,
+  toDateInTimeZone,
+  toLocalDate,
+  todayLocal,
+} from "@/lib/date";
+import { formatDate } from "@/i18n/format";
+import { runWithTimeZone, timeZoneFromCookieHeader } from "@/lib/timezone";
 
-const lastMomentOf = (isoDate: string) => toLocalDate(new Date(dayEndsAt(isoDate) - 1));
-const firstMomentAfter = (isoDate: string) => toLocalDate(new Date(dayEndsAt(isoDate)));
+const lastMomentOf = (isoDate: string, tz?: string) => toDateInTimeZone(new Date(dayEndsAt(isoDate, tz) - 1), tz);
+const firstMomentAfter = (isoDate: string, tz?: string) => toDateInTimeZone(new Date(dayEndsAt(isoDate, tz)), tz);
 
 test("a day ends exactly when the next local day starts", () => {
   expect(lastMomentOf("2026-12-25")).toBe("2026-12-25");
@@ -39,4 +61,135 @@ test("localDayRangeUtc covers exactly [dayStartsAt, dayEndsAt)", () => {
   expect(Date.parse(endIso)).toBe(dayEndsAt("2026-06-15"));
   expect(toLocalDate(new Date(Date.parse(startIso)))).toBe("2026-06-15");
   expect(toLocalDate(new Date(Date.parse(endIso) - 1))).toBe("2026-06-15");
+});
+
+describe("IANA timezone handling and DST boundaries", () => {
+  test("validates and parses encoded IANA timezone cookies safely", () => {
+    expect(isValidTimeZone("Africa/Cairo")).toBe(true);
+    expect(isValidTimeZone("America/New_York")).toBe(true);
+    expect(isValidTimeZone("Europe/London")).toBe(true);
+    expect(isValidTimeZone("Invalid/Zone")).toBe(false);
+    expect(isValidTimeZone("Cairo")).toBe(false);
+    expect(isValidTimeZone("")).toBe(false);
+    expect(isValidTimeZone("A".repeat(80))).toBe(false);
+
+    expect(parseTimeZone("America%2FNew_York")).toBe("America/New_York");
+    expect(parseTimeZone("Africa/Cairo")).toBe("Africa/Cairo");
+    expect(parseTimeZone("%E0%A4%A")).toBeNull();
+    expect(parseTimeZone("Not/Real")).toBeNull();
+
+    expect(timeZoneFromCookieHeader("foo=1; lifeos_tz=Europe%2FLondon; bar=2")).toBe("Europe/London");
+    expect(timeZoneFromCookieHeader("lifeos_tz=bad; lifeos_tz=America%2FNew_York")).toBe("America/New_York");
+    expect(timeZoneFromCookieHeader("lifeos_tz=Invalid/Zone")).toBeNull();
+    expect(timeZoneFromCookieHeader(null)).toBeNull();
+  });
+
+  test("resolves the same UTC instant to different local dates and hours across Cairo, London, and New York", () => {
+    // 2026-12-26 23:23 UTC = Sun Dec 27 01:23 Cairo, Sat Dec 26 23:23 London, Sat Dec 26 18:23 New York
+    const instant = new Date("2026-12-26T23:23:00.000Z");
+
+    expect(toDateInTimeZone(instant, "Africa/Cairo")).toBe("2026-12-27");
+    expect(currentHour(instant, "Africa/Cairo")).toBe(1);
+
+    expect(toDateInTimeZone(instant, "Europe/London")).toBe("2026-12-26");
+    expect(currentHour(instant, "Europe/London")).toBe(23);
+
+    expect(toDateInTimeZone(instant, "America/New_York")).toBe("2026-12-26");
+    expect(currentHour(instant, "America/New_York")).toBe(18);
+  });
+
+  test("computes exact day boundaries across DST transitions (including Egypt midnight spring-forward and US 23h/25h days)", () => {
+    const cases: Array<{ tz: string; date: string; expectedHours: number }> = [
+      // Africa/Cairo winter (UTC+2, 24h)
+      { tz: "Africa/Cairo", date: "2026-12-27", expectedHours: 24 },
+      // Africa/Cairo DST spring-forward at midnight (last Friday of April 2026: Apr 24 skips 00:00->01:00 -> 23h)
+      { tz: "Africa/Cairo", date: "2026-04-24", expectedHours: 23 },
+      // Africa/Cairo DST fall-back (last Thursday of October 2026: Oct 29 -> 25h)
+      { tz: "Africa/Cairo", date: "2026-10-29", expectedHours: 25 },
+      // America/New_York spring-forward (Mar 8, 2026 -> 23h) and fall-back (Nov 1, 2026 -> 25h)
+      { tz: "America/New_York", date: "2026-03-08", expectedHours: 23 },
+      { tz: "America/New_York", date: "2026-11-01", expectedHours: 25 },
+      // Europe/London spring-forward (Mar 29, 2026 -> 23h)
+      { tz: "Europe/London", date: "2026-03-29", expectedHours: 23 },
+      // Fractional offsets: Asia/Kolkata (+05:30) and Pacific/Chatham (+12:45)
+      { tz: "Asia/Kolkata", date: "2026-06-15", expectedHours: 24 },
+      { tz: "Pacific/Chatham", date: "2026-06-15", expectedHours: 24 },
+      // America/Havana fall-back occurs at 00:00 midnight (repeated midnight -> 25h)
+      { tz: "America/Havana", date: "2026-11-01", expectedHours: 25 },
+    ];
+
+    for (const { tz, date, expectedHours } of cases) {
+      const start = dayStartsAt(date, tz);
+      const end = dayEndsAt(date, tz);
+      expect((end - start) / 3_600_000, `${tz} ${date}`).toBe(expectedHours);
+      expect(toDateInTimeZone(new Date(start - 1), tz), `${tz} ${date} start-1`).toBe(addDays(date, -1));
+      expect(toDateInTimeZone(new Date(start), tz), `${tz} ${date} start`).toBe(date);
+      expect(toDateInTimeZone(new Date(end - 1), tz), `${tz} ${date} end-1`).toBe(date);
+      expect(toDateInTimeZone(new Date(end), tz), `${tz} ${date} end`).toBe(addDays(date, 1));
+    }
+  });
+
+  test("isolates concurrent per-request timezone scopes via AsyncLocalStorage", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-26T23:23:00.000Z"));
+      const [cairo, newYork, london] = await Promise.all([
+        runWithTimeZone("Africa/Cairo", async () => {
+          await Promise.resolve();
+          return { today: todayLocal(), hour: currentHour() };
+        }),
+        runWithTimeZone("America/New_York", async () => {
+          await Promise.resolve();
+          return { today: todayLocal(), hour: currentHour() };
+        }),
+        runWithTimeZone("Europe/London", async () => {
+          await Promise.resolve();
+          return { today: todayLocal(), hour: currentHour() };
+        }),
+      ]);
+
+      expect(cairo).toEqual({ today: "2026-12-27", hour: 1 });
+      expect(newYork).toEqual({ today: "2026-12-26", hour: 18 });
+      expect(london).toEqual({ today: "2026-12-26", hour: 23 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("builds and checks browser timezone cookies without triggering refresh loops", () => {
+    expect(buildTimezoneCookie("America/New_York", true)).toBe(
+      `${TIMEZONE_COOKIE}=America%2FNew_York; Path=/; Max-Age=31536000; SameSite=Lax; Secure`,
+    );
+    expect(buildTimezoneCookie("Africa/Cairo", false)).toBe(
+      `${TIMEZONE_COOKIE}=Africa%2FCairo; Path=/; Max-Age=31536000; SameSite=Lax`,
+    );
+    expect(readCookieValue("a=1; lifeos_tz=America%2FNew_York; b=2", TIMEZONE_COOKIE)).toBe("America%2FNew_York");
+    expect(readCookieValue("a=1; b=2", TIMEZONE_COOKIE)).toBeNull();
+
+    // Refreshes once when browser TZ differs from server TZ and the cookie persisted.
+    expect(shouldRefreshForTimezone("America/New_York", "Africa/Cairo", "America/New_York", null)).toBe(true);
+    // Does not refresh again for the same transition (prevents infinite loops).
+    expect(
+      shouldRefreshForTimezone("America/New_York", "Africa/Cairo", "America/New_York", "Africa/Cairo->America/New_York"),
+    ).toBe(false);
+    // Does not refresh if cookies are blocked and failed to persist.
+    expect(shouldRefreshForTimezone("America/New_York", "Africa/Cairo", null, null)).toBe(false);
+    // Does not refresh when server already matches browser.
+    expect(shouldRefreshForTimezone("Europe/London", "Europe/London", "Europe/London", null)).toBe(false);
+  });
+
+  test("formats Dashboard clock time in the active timezone and schedules minute-boundary ticks", () => {
+    const instantMs = Date.parse("2026-12-26T23:23:40.000Z");
+    const cairoEn = formatDate("en", instantMs, { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
+    const nyEn = formatDate("en", instantMs, { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+    const cairoAr = formatDate("ar", instantMs, { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
+
+    expect(cairoEn).toMatch(/1:23\s*AM/i);
+    expect(nyEn).toMatch(/6:23\s*PM/i);
+    expect(cairoAr).toMatch(/1:23/);
+
+    expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:00.000Z"))).toBe(60_050);
+    expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:40.000Z"))).toBe(20_050);
+    expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:59.999Z"))).toBe(51);
+  });
 });

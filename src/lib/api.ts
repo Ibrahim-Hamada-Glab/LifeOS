@@ -3,6 +3,7 @@ import { brokenConstraint } from "@/db/errors";
 import type { ErrorCode } from "@/i18n/error-text";
 import { MAX_GUEST_BODY_CHARS } from "@/lib/limits";
 import { isGuest } from "@/lib/tenant";
+import { runWithTimeZone, timeZoneFromRequest } from "@/lib/timezone";
 import {
   GuestLimitError,
   GuestNotAllowedError,
@@ -67,12 +68,15 @@ function toErrorResponse(error: unknown): Response {
 /** Wraps a service call as a route handler: JSON result, 204 when there is none, or its own Response. */
 export function handle<P = Record<string, never>>(handler: Handler<P>, status = 200) {
   return async (request: Request, context: Context<P>): Promise<Response> => {
-    try {
-      const result = await handler(request, await context.params);
-      if (result instanceof Response) return result;
-      return result === undefined ? new Response(null, { status: 204 }) : Response.json(result, { status });
-    } catch (error) {
-      return toErrorResponse(error);
-    }
+    const timeZone = timeZoneFromRequest(request);
+    return runWithTimeZone(timeZone, async () => {
+      try {
+        const result = await handler(request, await context.params);
+        if (result instanceof Response) return result;
+        return result === undefined ? new Response(null, { status: 204 }) : Response.json(result, { status });
+      } catch (error) {
+        return toErrorResponse(error);
+      }
+    });
   };
 }

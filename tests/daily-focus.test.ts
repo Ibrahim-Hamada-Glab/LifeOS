@@ -295,6 +295,38 @@ describe("focus sessions", () => {
     );
     expect(res.status).toBe(400);
   });
+
+  it("uses the request lifeos_tz cookie to resolve today and day boundaries per browser timezone", async () => {
+    // 2026-12-26 23:23 UTC -> Sunday 2026-12-27 in Africa/Cairo, Saturday 2026-12-26 in America/New_York.
+    const completedAt = "2026-12-26T23:23:00.000Z";
+    const startedAt = "2026-12-26T23:08:00.000Z";
+    await createFocusSession({ durationMinutes: 15, mode: "focus", startedAt, completedAt });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(completedAt));
+
+      const cairoRes = await getFocusStatsRoute(
+        new Request("http://localhost/api/focus/stats", {
+          headers: { cookie: "lifeos_tz=Africa%2FCairo" },
+        }),
+        emptyContext,
+      );
+      expect(cairoRes.status).toBe(200);
+      expect(await cairoRes.json()).toMatchObject({ date: "2026-12-27", todayMinutes: 15 });
+
+      const nyRes = await getFocusStatsRoute(
+        new Request("http://localhost/api/focus/stats", {
+          headers: { cookie: "lifeos_tz=America%2FNew_York" },
+        }),
+        emptyContext,
+      );
+      expect(nyRes.status).toBe(200);
+      expect(await nyRes.json()).toMatchObject({ date: "2026-12-26", todayMinutes: 15 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("quick capture inbox", () => {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { TasksWorkspace } from "@/components/tasks/tasks-workspace";
 import { getServerT } from "@/i18n/server";
 import { todayLocal } from "@/lib/date";
+import { withRequestTimeZone } from "@/lib/timezone";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
 import { listTasks } from "@/services/tasks";
@@ -16,21 +17,23 @@ type TasksPageProps = {
 };
 
 export default async function TasksPage({ searchParams }: TasksPageProps) {
-  const params = await searchParams;
-  const today = todayLocal();
-  const [tasks, allProjects, tags] = await Promise.all([listTasks(), listProjects(), listTags()]);
-  const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
+  return withRequestTimeZone(async () => {
+    const params = await searchParams;
+    const today = todayLocal();
+    const [tasks, allProjects, tags] = await Promise.all([listTasks(), listProjects(), listTags()]);
+    const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
 
-  return (
-    <TasksWorkspace
-      today={today}
-      initialTasks={tasks}
-      initialProjects={projects}
-      initialTags={tags}
-      initialEditId={params.id ?? null}
-      initialTagFilter={params.tag ?? ""}
-      initialProjectFilter={params.project ?? ""}
-      initialView={params.view === "kanban" ? "kanban" : "list"}
-    />
-  );
+    return (
+      <TasksWorkspace
+        today={today}
+        initialTasks={tasks}
+        initialProjects={projects}
+        initialTags={tags}
+        initialEditId={params.id ?? null}
+        initialTagFilter={params.tag ?? ""}
+        initialProjectFilter={params.project ?? ""}
+        initialView={params.view === "kanban" ? "kanban" : "list"}
+      />
+    );
+  });
 }

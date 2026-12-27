@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { OWNER_TENANT } from "@/db/schema";
 import { hasMcpKey } from "@/lib/auth";
 import { runAsTenant } from "@/lib/tenant";
+import { getServerFallbackTimeZone, runWithTimeZone } from "@/lib/timezone";
 import { createServer } from "../../../../mcp/create-server";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +31,9 @@ export async function POST(request: Request): Promise<Response> {
   await server.connect(transport);
   try {
     // The key belongs to the owner, whatever cookies the request carries.
-    return await runAsTenant(OWNER_TENANT, () => transport.handleRequest(request));
+    return await runWithTimeZone(getServerFallbackTimeZone(), () =>
+      runAsTenant(OWNER_TENANT, () => transport.handleRequest(request)),
+    );
   } finally {
     await server.close();
   }
