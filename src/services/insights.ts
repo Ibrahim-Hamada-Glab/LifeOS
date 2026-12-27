@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, ne, or, sql } from "drizzle-orm";
 import { focusSessions, projects, tasks } from "@/db/schema";
 import { addDays, localDayRangeUtc, toDateInTimeZone, todayLocal } from "@/lib/date";
 import { getScope } from "./scope";
@@ -28,6 +28,8 @@ export type WorkInsights = {
   completedTasks: { id: string; title: string; completedAt: string | null; projectTitle: string | null }[];
   /** Active projects with open tasks but no focus time in the current period. */
   neglectedProjects: { id: string; title: string; color: string; openTasks: number }[];
+  /** Every task time can be logged on: the open ones, then all those completed in the current period. */
+  loggableTasks: { id: string; title: string }[];
 };
 
 /** What was worked on in the 7 local days ending on a date, next to the 7 days before them. */
@@ -38,7 +40,7 @@ export async function getWorkInsights(date: string = todayLocal()): Promise<Work
   const previousStart = localDayRangeUtc(addDays(firstDay, -INSIGHTS_DAYS)).startIso;
   const end = localDayRangeUtc(date).endIso;
 
-  const [sessions, [completed], completedTasks, openProjects] = await db.batch([
+  const [sessions, [completed], completedTasks, openProjects, loggableTasks] = await db.batch([
     db
       .select({
         completedAt: focusSessions.completedAt,
@@ -80,6 +82,11 @@ export async function getWorkInsights(date: string = todayLocal()): Promise<Work
       .where(and(own(projects), eq(projects.status, "active")))
       .groupBy(projects.id)
       .orderBy(desc(count()), projects.title),
+    db
+      .select({ id: tasks.id, title: tasks.title })
+      .from(tasks)
+      .where(and(own(tasks), or(ne(tasks.status, "done"), and(gte(tasks.completedAt, start), lt(tasks.completedAt, end)))))
+      .orderBy(sql`${tasks.status} = 'done'`, asc(tasks.order), asc(tasks.createdAt), asc(tasks.id)),
   ]);
 
   const minutesByDay = new Map<string, number>();
@@ -115,5 +122,6 @@ export async function getWorkInsights(date: string = todayLocal()): Promise<Work
     projectTime: [...timeByProject.values()].sort((a, b) => b.minutes - a.minutes),
     completedTasks,
     neglectedProjects: openProjects.filter((project) => !timeByProject.has(project.id)),
+    loggableTasks,
   };
 }

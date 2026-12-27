@@ -132,6 +132,22 @@ describe("getWorkInsights", () => {
     expect(previous.completedTasks).toBe(1);
   });
 
+  it("offers open tasks and every task completed in the period for logging time", async () => {
+    const open = await createTask({ title: "Still open" });
+    setNow("2025-08-01T10:00:00.000Z");
+    const tooOld = await createTask({ title: "Too old", status: "done" });
+    setNow("2025-08-12T10:00:00.000Z");
+    const finished = [];
+    for (let i = 0; i < 25; i += 1) finished.push(await createTask({ title: `Finished ${i}`, status: "done" }));
+
+    const { completedTasks, loggableTasks } = await inCairo(() => getWorkInsights("2025-08-14"));
+    expect(completedTasks).toHaveLength(20);
+    // Open tasks come first, and only the fields the picker needs are read.
+    expect(loggableTasks.slice(-25)).toEqual(finished.map(({ id, title }) => ({ id, title })));
+    expect(loggableTasks.slice(0, -25)).toContainEqual({ id: open.id, title: "Still open" });
+    expect(loggableTasks.map((task) => task.id)).not.toContain(tooOld.id);
+  });
+
   it("names only active projects that have open tasks and got no time", async () => {
     const make = async (title: string) => {
       const project = await createProject({ title });

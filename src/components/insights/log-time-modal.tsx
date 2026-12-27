@@ -8,9 +8,8 @@ import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 import { MAX_FOCUS_MINUTES } from "@/lib/limits";
+import type { WorkInsights } from "@/services/insights";
 import { manualSessionTimes } from "./manual-time";
-
-export type LogTimeTask = { id: string; title: string };
 
 const FIELD = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-accent";
 const LABEL = "block text-xs font-medium text-muted";
@@ -21,7 +20,7 @@ export function LogTimeModal({
   onSaved,
   onClose,
 }: {
-  tasks: LogTimeTask[];
+  tasks: WorkInsights["loggableTasks"];
   onSaved: (minutes: number) => void;
   onClose: () => void;
 }) {

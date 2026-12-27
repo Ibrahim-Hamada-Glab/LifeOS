@@ -11,7 +11,7 @@ import { Card, PageHeader } from "@/components/section";
 import { useShell } from "@/components/shell/shell-context";
 import { useFormat } from "@/i18n/use-format";
 import type { ProjectTime, WorkInsights } from "@/services/insights";
-import { LogTimeModal, type LogTimeTask } from "./log-time-modal";
+import { LogTimeModal } from "./log-time-modal";
 
 const percentOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
@@ -48,7 +48,7 @@ function Dot({ color }: { color?: string }) {
   );
 }
 
-export function InsightsWorkspace({ insights, tasks }: { insights: WorkInsights; tasks: LogTimeTask[] }) {
+export function InsightsWorkspace({ insights }: { insights: WorkInsights }) {
   const { t } = useTranslation(["insights", "focus"]);
   const fmt = useFormat();
   const router = useRouter();
@@ -65,7 +65,7 @@ export function InsightsWorkspace({ insights, tasks }: { insights: WorkInsights;
     router.refresh();
   }, [finishedSeq, router]);
 
-  const { days, current, previous, projectTime, completedTasks, neglectedProjects } = insights;
+  const { days, current, previous, projectTime, completedTasks, neglectedProjects, loggableTasks } = insights;
   const duration = (minutes: number) => formatFocusDuration(t, minutes);
   const busiestDay = Math.max(...days.map((day) => day.minutes));
 
@@ -236,7 +236,7 @@ export function InsightsWorkspace({ insights, tasks }: { insights: WorkInsights;
 
       {logging && (
         <LogTimeModal
-          tasks={tasks}
+          tasks={loggableTasks}
           onSaved={(minutes) => notify(t("logTimeForm.saved", { duration: duration(minutes) }))}
           onClose={() => setLogging(false)}
         />
