@@ -7,6 +7,7 @@ export default {
     calendar: "التقويم",
     habits: "العادات واليوميات",
     projects: "المشاريع",
+    insights: "الإحصاءات",
     chat: "المحادثة الذكية",
     settings: "الإعدادات",
   },

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClient, type Client } from "@libsql/client";
@@ -74,6 +74,27 @@ it("reports broken links once, after the migration that caused them, and still o
 
   await applyMigrations(db, folder);
   expect(warn).toHaveBeenCalledTimes(1);
+});
+
+it("dates tasks that were already done by their last update, and leaves open ones without a date", async () => {
+  const db = drizzle(client, { schema });
+  cpSync("drizzle", folder, { recursive: true });
+  const journalPath = path.join(folder, "meta", "_journal.json");
+  const journal = readFileSync(journalPath, "utf8");
+  const parsed = JSON.parse(journal);
+  const added = parsed.entries.findIndex((entry: { tag: string }) => entry.tag === "0005_task_completed_at");
+  writeFileSync(journalPath, JSON.stringify({ ...parsed, entries: parsed.entries.slice(0, added) }));
+  await applyMigrations(db, folder);
+  await client.execute(`INSERT INTO tasks (id, title, status, createdAt, updatedAt) VALUES
+    ('done', 'Done', 'done', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'),
+    ('open', 'Open', 'todo', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')`);
+
+  writeFileSync(journalPath, journal);
+  await applyMigrations(db, folder);
+  expect((await client.execute("SELECT id, completedAt FROM tasks ORDER BY id")).rows).toMatchObject([
+    { id: "done", completedAt: "2026-01-02T00:00:00.000Z" },
+    { id: "open", completedAt: null },
+  ]);
 });
 
 it("initializes local databases at runtime but skips remote ones on Vercel unless opted in", () => {

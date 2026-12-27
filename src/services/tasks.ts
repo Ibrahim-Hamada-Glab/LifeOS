@@ -65,10 +65,11 @@ export async function createTask(input: z.infer<typeof createTaskSchema>) {
   const scope = await getScope();
   await assertLinked(scope, projects, input.projectId);
   const nextOrder = sql<number>`(SELECT COALESCE(MAX("order") + 1, 0) FROM tasks WHERE tenantId = ${scope.tenantId})`;
+  const completedAt = input.status === "done" ? new Date().toISOString() : null;
   return insertOwn(scope, tasks, (tenantId) =>
     scope.db
       .insert(tasks)
-      .values({ ...input, tenantId, order: input.order ?? nextOrder })
+      .values({ ...input, tenantId, completedAt, order: input.order ?? nextOrder })
       .returning()
       .get(),
   );
@@ -82,9 +83,10 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
   await assertLinked(scope, projects, patch.projectId);
 
   if (patch.status !== "done") {
+    const reopened = patch.status ? { completedAt: null } : {};
     const row = await db
       .update(tasks)
-      .set({ ...patch, updatedAt: new Date().toISOString() })
+      .set({ ...patch, ...reopened, updatedAt: new Date().toISOString() })
       .where(and(own(tasks), eq(tasks.id, id)))
       .returning()
       .get();
@@ -111,6 +113,8 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
     const effectiveInterval = patch.recurrenceInterval ?? existing.recurrenceInterval;
     const effectiveDueDate = patch.dueDate !== undefined ? patch.dueDate : existing.dueDate;
     const now = new Date().toISOString();
+    // Finishing a task that is already done keeps its first completion date.
+    const completedAt = sql`COALESCE(${tasks.completedAt}, ${now})`;
 
     const matchesSchedule = and(
       eq(tasks.recurrenceRule, existing.recurrenceRule),
@@ -122,7 +126,7 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
       // Guard against a concurrent edit turning this task into a recurring non-done task before our write.
       const updated = await db
         .update(tasks)
-        .set({ ...patch, updatedAt: now })
+        .set({ ...patch, completedAt, updatedAt: now })
         .where(
           and(
             own(tasks),
@@ -162,7 +166,7 @@ export async function updateTask(id: string, patch: z.infer<typeof updateTaskSch
         `),
         db
           .update(tasks)
-          .set({ ...patch, updatedAt: now })
+          .set({ ...patch, completedAt, updatedAt: now })
           .where(and(own(tasks), eq(tasks.id, id), matchesSchedule))
           .returning(),
         db.select().from(tasks).where(and(own(tasks), eq(tasks.id, nextId))),

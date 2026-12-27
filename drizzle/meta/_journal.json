@@ -36,6 +36,13 @@
       "when": 1798231663669,
       "tag": "0004_furry_sabra",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798374102381,
+      "tag": "0005_task_completed_at",
+      "breakpoints": true
     }
   ]
 }

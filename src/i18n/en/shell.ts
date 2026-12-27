@@ -7,6 +7,7 @@ export default {
     calendar: "Calendar",
     habits: "Habits & Journal",
     projects: "Projects",
+    insights: "Insights",
     chat: "AI Chat",
     settings: "Settings",
   },

@@ -53,7 +53,7 @@ export function sampleContent(db: Db, tenantId: string): BatchItem<"sqlite">[] {
       { tenantId, title: "Book the flights", priority: "high", dueDate: today, projectId: trip, tags: ["travel"], order: 0 },
       { tenantId, title: "Choose a hotel", status: "in_progress", dueDate: addDays(today, 2), projectId: trip, order: 1 },
       { tenantId, title: "Sketch the home page", dueDate: addDays(today, 4), projectId: website, tags: ["design"], order: 2 },
-      { tenantId, title: "Pick a domain name", status: "done", priority: "low", projectId: website, order: 3 },
+      { tenantId, title: "Pick a domain name", status: "done", completedAt: new Date().toISOString(), priority: "low", projectId: website, order: 3 },
     ]),
     db.insert(habits).values([
       { id: water, tenantId, title: "Drink water", icon: "💧", color: "#0EA5E9" },
