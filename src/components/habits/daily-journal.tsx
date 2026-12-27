@@ -10,7 +10,7 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiErrorFromBody } from "@/lib/client-api";
-import { addDays } from "@/lib/date";
+import { addDays, reconcileDateOnTodayChange } from "@/lib/date";
 import {
   findOutdatedDates,
   overlayUnsavedJournal,
@@ -262,6 +262,22 @@ export function DailyJournal({
       void switchDate(target, false);
     }
   }, [isActive, urlDate, switchDate]);
+
+  // Sync default journal date when SSR updates initialDate (e.g. after TimezoneSync refreshes),
+  // unless an explicit ?date= URL param is active or the user already has unsaved edits on the old date.
+  const prevInitialDateRef = useRef(initialDate);
+  useEffect(() => {
+    const prevInitial = prevInitialDateRef.current;
+    if (prevInitial === initialDate) return;
+    prevInitialDateRef.current = initialDate;
+    if (urlDate || queueRef.current?.getUnsaved(prevInitial)) return;
+    const nextDate = reconcileDateOnTodayChange(activeDateRef.current, prevInitial, initialDate);
+    if (nextDate === activeDateRef.current) return;
+    if (!journalCacheRef.current.has(nextDate)) {
+      journalCacheRef.current.set(nextDate, serverEntry);
+    }
+    void switchDate(nextDate, false);
+  }, [initialDate, urlDate, serverEntry, journalCacheRef, switchDate]);
 
   function updateSection(key: keyof JournalSections, value: string) {
     const next = { ...sections, [key]: value };

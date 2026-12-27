@@ -18,7 +18,7 @@ import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
-import { addDays, toLocalDate } from "@/lib/date";
+import { addDays, reconcileDateOnTodayChange, toLocalDate } from "@/lib/date";
 import { DailyJournal, type JournalEntryItem, type JournalSummaryItem } from "./daily-journal";
 import { HabitModal, type HabitItem } from "./habit-modal";
 import { extractJournalPreview } from "./journal-markdown";
@@ -71,9 +71,16 @@ export function HabitsWorkspace({
 
   const [period, setPeriod] = useState<GridPeriod>("week");
   const [cursorDate, setCursorDate] = useState(today);
+  const prevTodayRef = useRef(today);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitItem | null>(null);
 
+  useEffect(() => {
+    const prevToday = prevTodayRef.current;
+    if (prevToday === today) return;
+    prevTodayRef.current = today;
+    setCursorDate((prev) => reconcileDateOnTodayChange(prev, prevToday, today));
+  }, [today]);
   useEffect(() => setHabits(initialHabits), [initialHabits]);
   useEffect(() => setLogs(initialLogs), [initialLogs]);
   useEffect(() => setRecentJournals(initialRecentJournals), [initialRecentJournals]);

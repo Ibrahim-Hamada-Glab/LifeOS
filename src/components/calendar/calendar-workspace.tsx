@@ -21,7 +21,7 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
-import { addDays, toLocalDate } from "@/lib/date";
+import { addDays, reconcileDateOnTodayChange, toLocalDate } from "@/lib/date";
 
 export type CalendarTask = {
   id: string;
@@ -131,6 +131,7 @@ export function CalendarWorkspace({
   const [view, setView] = useState<CalendarViewMode>("month");
   const [cursorDate, setCursorDate] = useState(today);
   const [selectedDate, setSelectedDate] = useState(today);
+  const prevTodayRef = useRef(today);
   const [loadingRange, setLoadingRange] = useState(false);
 
   const [newTaskTitle, setNewTaskTitle] = useState("");
@@ -158,6 +159,13 @@ export function CalendarWorkspace({
     refreshGenRef.current += 1;
     setRefreshGen(refreshGenRef.current);
   }, [initialTasks, initialJournals, initialRange]);
+  useEffect(() => {
+    const prevToday = prevTodayRef.current;
+    if (prevToday === today) return;
+    prevTodayRef.current = today;
+    setCursorDate((prev) => reconcileDateOnTodayChange(prev, prevToday, today));
+    setSelectedDate((prev) => reconcileDateOnTodayChange(prev, prevToday, today));
+  }, [today]);
   useEffect(() => setProjects(initialProjects), [initialProjects]);
 
   const weekdays = useMemo(

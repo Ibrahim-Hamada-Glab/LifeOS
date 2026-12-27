@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { buildSystemPrompt } from "@/app/api/chat/_lib/prompt";
 import {
   buildTimezoneCookie,
   readCookieValue,
@@ -15,10 +16,12 @@ import {
   msUntilNextMinute,
   nextRecurrenceDate,
   parseTimeZone,
+  reconcileDateOnTodayChange,
   TIMEZONE_COOKIE,
   toDateInTimeZone,
   toLocalDate,
   todayLocal,
+  weekdayOfIsoDate,
 } from "@/lib/date";
 import { formatDate } from "@/i18n/format";
 import { runWithTimeZone, timeZoneFromCookieHeader } from "@/lib/timezone";
@@ -127,6 +130,19 @@ describe("IANA timezone handling and DST boundaries", () => {
       expect(toDateInTimeZone(new Date(end - 1), tz), `${tz} ${date} end-1`).toBe(date);
       expect(toDateInTimeZone(new Date(end), tz), `${tz} ${date} end`).toBe(addDays(date, 1));
     }
+
+    // International Date Line skipped dates (Pacific/Apia skipped 2011-12-30; Pacific/Kiritimati skipped 1994-12-31)
+    // must produce an exact empty half-open range [transition, transition) without bleeding into adjacent days.
+    const apiaRange = localDayRangeUtc("2011-12-30", "Pacific/Apia");
+    expect(apiaRange.startIso).toBe("2011-12-30T10:00:00.000Z");
+    expect(apiaRange.endIso).toBe("2011-12-30T10:00:00.000Z");
+    expect(localDayRangeUtc("2011-12-29", "Pacific/Apia").endIso).toBe("2011-12-30T10:00:00.000Z");
+    expect(localDayRangeUtc("2011-12-31", "Pacific/Apia").startIso).toBe("2011-12-30T10:00:00.000Z");
+
+    const kiritimatiRange = localDayRangeUtc("1994-12-31", "Pacific/Kiritimati");
+    expect(kiritimatiRange.startIso).toBe(kiritimatiRange.endIso);
+    expect(localDayRangeUtc("1994-12-30", "Pacific/Kiritimati").endIso).toBe(kiritimatiRange.startIso);
+    expect(localDayRangeUtc("1995-01-01", "Pacific/Kiritimati").startIso).toBe(kiritimatiRange.endIso);
   });
 
   test("isolates concurrent per-request timezone scopes via AsyncLocalStorage", async () => {
@@ -191,5 +207,24 @@ describe("IANA timezone handling and DST boundaries", () => {
     expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:00.000Z"))).toBe(60_050);
     expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:40.000Z"))).toBe(20_050);
     expect(msUntilNextMinute(Date.parse("2026-12-26T23:23:59.999Z"))).toBe(51);
+  });
+
+  test("derives matching weekday in buildSystemPrompt per request timezone and reconciles SSR today updates", async () => {
+    expect(weekdayOfIsoDate("2026-12-26")).toBe("Saturday");
+    expect(weekdayOfIsoDate("2026-12-27")).toBe("Sunday");
+
+    expect(reconcileDateOnTodayChange("2026-12-27", "2026-12-27", "2026-12-26")).toBe("2026-12-26");
+    expect(reconcileDateOnTodayChange("2026-12-10", "2026-12-27", "2026-12-26")).toBe("2026-12-10");
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-26T23:23:00.000Z"));
+      const cairoPrompt = await runWithTimeZone("Africa/Cairo", () => buildSystemPrompt(null));
+      const nyPrompt = await runWithTimeZone("America/New_York", () => buildSystemPrompt(null));
+      expect(cairoPrompt).toContain("Today is Sunday, 2026-12-27 (local time).");
+      expect(nyPrompt).toContain("Today is Saturday, 2026-12-26 (local time).");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -141,6 +141,22 @@ export function currentHour(date: Date = new Date(), timeZone?: string): number 
   return zonedParts(date, tz).hour;
 }
 
+const EN_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+
+/** English weekday name for a YYYY-MM-DD calendar date (timezone-independent). */
+export function weekdayOfIsoDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return EN_WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
+/**
+ * When SSR updates `today` (e.g. after TimezoneSync refreshes or midnight rollover),
+ * advance date state that was still pinned to the previous `today` while preserving manual selections.
+ */
+export function reconcileDateOnTodayChange(currentDate: string, prevToday: string, nextToday: string): string {
+  return currentDate === prevToday ? nextToday : currentDate;
+}
+
 /** Milliseconds until just past the next wall-clock minute boundary (for minute-aligned clocks). */
 export function msUntilNextMinute(nowMs: number): number {
   const remainder = ((nowMs % 60_000) + 60_000) % 60_000;
@@ -203,9 +219,10 @@ export function dayStartsAt(isoDate: string, timeZone?: string): number {
     return candidate;
   }
 
-  // Exact binary search at 1-second resolution over +-4h for midnight DST transitions.
-  let lo = Math.floor((candidate - 4 * 3_600_000) / 1000);
-  let hi = Math.ceil((candidate + 4 * 3_600_000) / 1000);
+  // Exact binary search at 1-second resolution over +-36h from targetUtc so both midnight DST shifts
+  // and 24-hour International Date Line skips (e.g. Pacific/Apia 2011-12-30) are always bracketed.
+  let lo = Math.floor((targetUtc - 36 * 3_600_000) / 1000);
+  let hi = Math.ceil((targetUtc + 36 * 3_600_000) / 1000);
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
     if (toDateInTimeZone(new Date(mid * 1000), tz) < isoDate) lo = mid + 1;
