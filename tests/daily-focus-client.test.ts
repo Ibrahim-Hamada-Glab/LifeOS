@@ -9,6 +9,7 @@ import {
   FOCUS_COMPLETE_LOCK_STORAGE_KEY,
   FOCUS_SESSION_STORAGE_KEY,
   formatClock,
+  hasDifferentStoredScope,
   hydrateStoredFocusSession,
   isPersistedRunStale,
   isRunAlreadyCompleted,
@@ -308,16 +309,48 @@ describe("focus state machine & storage scope helpers", () => {
     expect(parseCompletedRunsState("{invalid", "owner")).toEqual({ state: null, invalidOrMismatched: true });
     expect(parseCompletedRunsState(null, "owner")).toEqual({ state: null, invalidOrMismatched: false });
 
-    // Stale persisted-run detection catches suspended tabs even if another tab dismissed or started a newer run.
+    // Stale persisted-run detection catches suspended tabs even if another tab dismissed, started a newer run,
+    // or switched tenants (while corrupt unparseable JSON does not falsely block a valid save).
     const rawRun1 = serializeFocusSession("owner", baseSession);
     const rawRun2 = serializeFocusSession("owner", { ...baseSession, runId: "run-2" });
+    const rawOtherTenant = serializeFocusSession("guest:new", { ...baseSession, runId: "run-1" });
+    expect(hasDifferentStoredScope(rawRun1, "owner")).toBe(false);
+    expect(hasDifferentStoredScope(rawOtherTenant, "owner")).toBe(true);
+    expect(hasDifferentStoredScope("{broken", "owner")).toBe(false);
+    expect(hasDifferentStoredScope(null, "owner")).toBe(false);
+
     expect(isPersistedRunStale(rawRun1, "owner", "run-1", true, 1_700_000_000_000)).toBe(false);
     expect(isPersistedRunStale(rawRun2, "owner", "run-1", true, 1_700_000_000_000)).toBe(true);
+    expect(isPersistedRunStale(rawOtherTenant, "owner", "run-1", true, 1_700_000_000_000)).toBe(true);
+    expect(isPersistedRunStale(rawOtherTenant, "owner", "run-1", false, 1_700_000_000_000)).toBe(true);
+    expect(isPersistedRunStale("{broken", "owner", "run-1", true, 1_700_000_000_000)).toBe(false);
     expect(isPersistedRunStale(null, "owner", "run-1", true, 1_700_000_000_000)).toBe(true);
     expect(isPersistedRunStale(null, "owner", "run-1", false, 1_700_000_000_000)).toBe(false);
   });
 
-  it("serializes cross-tab completion via localStorage lease fallback when Web Locks are unavailable", async () => {
+  it("serializes cross-tab completion deterministically via localStorage lease fallback when Web Locks are unavailable", async () => {
+    const createFakeClock = (startMs = 1_000_000) => {
+      let time = startMs;
+      const queue: Array<{ wakeAt: number; resolve: () => void }> = [];
+      const now = () => time;
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => {
+          queue.push({ wakeAt: time + ms, resolve });
+        });
+      const advanceAll = async (maxSteps = 500) => {
+        for (let step = 0; step < maxSteps; step += 1) {
+          await Promise.resolve();
+          await Promise.resolve();
+          if (queue.length === 0) break;
+          queue.sort((a, b) => a.wakeAt - b.wakeAt);
+          const next = queue.shift()!;
+          time = Math.max(time, next.wakeAt);
+          next.resolve();
+        }
+      };
+      return { now, sleep, advanceAll };
+    };
+
     const map = new Map<string, string>();
     const storage: StorageLike = {
       getItem: (k) => map.get(k) ?? null,
@@ -327,6 +360,7 @@ describe("focus state machine & storage scope helpers", () => {
       },
     };
 
+    const clock = createFakeClock();
     let activeCount = 0;
     let maxConcurrent = 0;
     const order: string[] = [];
@@ -338,14 +372,25 @@ describe("focus state machine & storage scope helpers", () => {
           activeCount += 1;
           maxConcurrent = Math.max(maxConcurrent, activeCount);
           order.push(`${label}:start`);
-          await new Promise((resolve) => setTimeout(resolve, 25));
+          await clock.sleep(100);
           order.push(`${label}:end`);
           activeCount -= 1;
         },
-        { leaseMs: 500, settleMs: 10, retryMs: 10, jitterMs: 5, timeoutMs: 1000, nextOwnerId: () => `owner-${label}` },
+        {
+          leaseMs: 1_000,
+          settleMs: 25,
+          retryMs: 50,
+          jitterMs: 0,
+          timeoutMs: 2_000,
+          now: clock.now,
+          sleep: clock.sleep,
+          nextOwnerId: () => `owner-${label}`,
+        },
       );
 
-    const [okA, okB] = await Promise.all([runWork("A"), runWork("B")]);
+    const pending = Promise.all([runWork("A"), runWork("B")]);
+    await clock.advanceAll();
+    const [okA, okB] = await pending;
     expect(okA).toBe(true);
     expect(okB).toBe(true);
     expect(maxConcurrent).toBe(1);
@@ -355,31 +400,92 @@ describe("focus state machine & storage scope helpers", () => {
     expect(order[3].endsWith(":end")).toBe(true);
     expect(map.has(FOCUS_COMPLETE_LOCK_STORAGE_KEY)).toBe(false);
 
-    // Reclaims an expired lease left behind by a crashed tab and releases on error.
-    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "crashed-tab", expiresAt: Date.now() - 1000 }));
-    await expect(
-      withStorageLeaseLock(
-        storage,
-        async () => {
-          throw new Error("boom");
+    // A tab suspended across sleep(settleMs) past expiresAt must NOT enter work() with an expired lease.
+    let suspendedTime = 2_000_000;
+    const expiredWork = vi.fn(async () => undefined);
+    const suspendedAcquired = await withStorageLeaseLock(storage, expiredWork, {
+      leaseMs: 15_000,
+      settleMs: 25,
+      retryMs: 50,
+      jitterMs: 0,
+      timeoutMs: 20_000,
+      now: () => suspendedTime,
+      sleep: async () => {
+        // Simulate browser suspension past leaseMs AND past deadline during settle sleep.
+        suspendedTime += 25_000;
+      },
+      nextOwnerId: () => "owner-suspended",
+    });
+    expect(suspendedAcquired).toBe(false);
+    expect(expiredWork).not.toHaveBeenCalled();
+
+    // Acquiring after settle synchronously renews expiresAt so work() starts with a full lease window.
+    map.clear();
+    let renewTime = 3_000_000;
+    let observedExpiresAt = 0;
+    const renewed = await withStorageLeaseLock(
+      storage,
+      async () => {
+        const stored = JSON.parse(map.get(FOCUS_COMPLETE_LOCK_STORAGE_KEY)!) as { expiresAt: number };
+        observedExpiresAt = stored.expiresAt;
+      },
+      {
+        leaseMs: 15_000,
+        settleMs: 25,
+        retryMs: 50,
+        jitterMs: 0,
+        timeoutMs: 20_000,
+        now: () => renewTime,
+        sleep: async () => {
+          renewTime += 10_000; // Still unexpired (5s left), should renew back to renewTime + 15_000.
         },
-        { leaseMs: 500, settleMs: 5, retryMs: 5, jitterMs: 0, timeoutMs: 500, nextOwnerId: () => "owner-recover" },
-      ),
-    ).rejects.toThrow("boom");
+        nextOwnerId: () => "owner-renew",
+      },
+    );
+    expect(renewed).toBe(true);
+    expect(observedExpiresAt).toBe(3_010_000 + 15_000);
+    expect(map.has(FOCUS_COMPLETE_LOCK_STORAGE_KEY)).toBe(false);
+
+    // Reclaims an expired lease left behind by a crashed tab and releases on error.
+    const errClock = createFakeClock(4_000_000);
+    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "crashed-tab", expiresAt: errClock.now() - 1000 }));
+    const errPromise = withStorageLeaseLock(
+      storage,
+      async () => {
+        throw new Error("boom");
+      },
+      {
+        leaseMs: 500,
+        settleMs: 10,
+        retryMs: 10,
+        jitterMs: 0,
+        timeoutMs: 500,
+        now: errClock.now,
+        sleep: errClock.sleep,
+        nextOwnerId: () => "owner-recover",
+      },
+    );
+    errPromise.catch(() => undefined);
+    await errClock.advanceAll();
+    await expect(errPromise).rejects.toThrow("boom");
     expect(map.has(FOCUS_COMPLETE_LOCK_STORAGE_KEY)).toBe(false);
 
     // Returns false without running work if another live tab holds an unexpired lease past timeoutMs.
-    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "live-tab", expiresAt: Date.now() + 60_000 }));
+    const liveClock = createFakeClock(5_000_000);
+    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "live-tab", expiresAt: liveClock.now() + 60_000 }));
     const blockedWork = vi.fn(async () => undefined);
-    const acquired = await withStorageLeaseLock(storage, blockedWork, {
+    const blockedPromise = withStorageLeaseLock(storage, blockedWork, {
       leaseMs: 500,
-      settleMs: 5,
-      retryMs: 10,
+      settleMs: 10,
+      retryMs: 25,
       jitterMs: 0,
-      timeoutMs: 35,
+      timeoutMs: 100,
+      now: liveClock.now,
+      sleep: liveClock.sleep,
       nextOwnerId: () => "owner-blocked",
     });
-    expect(acquired).toBe(false);
+    await liveClock.advanceAll();
+    expect(await blockedPromise).toBe(false);
     expect(blockedWork).not.toHaveBeenCalled();
 
     // Falls back gracefully when storage throws (e.g. restricted browsing context).

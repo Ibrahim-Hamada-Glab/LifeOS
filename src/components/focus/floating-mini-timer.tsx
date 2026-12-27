@@ -132,7 +132,11 @@ export function FloatingMiniTimer() {
       // Non-fatal
     }
     const onStorage = (event: StorageEvent) => {
-      if (event.storageArea && event.storageArea !== localStorage) return;
+      try {
+        if (event.storageArea && event.storageArea !== window.localStorage) return;
+      } catch {
+        // Non-fatal in restricted storage contexts
+      }
       if (event.key === null) {
         setPosition(null);
         return;

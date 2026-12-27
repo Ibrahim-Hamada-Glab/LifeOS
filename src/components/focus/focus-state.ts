@@ -377,8 +377,29 @@ export function isRunAlreadyCompleted(
 }
 
 /**
- * Checks whether a tab's in-memory `currentRunId` has been superseded or cleared in shared `localStorage`
- * (for example, while this tab was suspended in the background across other completions or a dismissal).
+ * Returns true if `raw` parses as a JSON object tagged with a different non-empty tenant `scope`.
+ * Used to prevent a stale background tab from saving into or overwriting a newly logged-in tenant's data.
+ */
+export function hasDifferentStoredScope(raw: string | null, expectedScope: string): boolean {
+  if (!raw || !expectedScope) return false;
+  try {
+    const parsed = JSON.parse(raw) as { scope?: unknown };
+    return Boolean(
+      parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.scope === "string" &&
+        parsed.scope.length > 0 &&
+        parsed.scope !== expectedScope,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a tab's in-memory `currentRunId` has been superseded, dismissed, or replaced by another
+ * tenant in shared `localStorage` (e.g. while this tab was suspended in the background).
  */
 export function isPersistedRunStale(
   storedRaw: string | null,
@@ -388,6 +409,7 @@ export function isPersistedRunStale(
   nowMs: number,
 ): boolean {
   if (!storedRaw) return hadPersistedSnapshot;
+  if (hasDifferentStoredScope(storedRaw, expectedScope)) return true;
   const hydrated = hydrateStoredFocusSession(storedRaw, expectedScope, nowMs, 0);
   if (hydrated.invalidOrMismatched) return false;
   return Boolean(hydrated.session && hydrated.session.runId !== currentRunId);
@@ -484,7 +506,13 @@ export async function withStorageLeaseLock(
         return true;
       }
 
-      if (confirmed?.owner === owner) {
+      if (confirmed?.owner === owner && confirmed.expiresAt > now()) {
+        // Renew synchronously on acquisition so work() starts with a full leaseMs window (even after settle delay).
+        try {
+          storage.setItem(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner, expiresAt: now() + leaseMs }));
+        } catch {
+          // Non-fatal; confirmed lease is still unexpired.
+        }
         const renewEvery = Math.max(100, Math.floor(leaseMs / 3));
         const heartbeat =
           leaseMs > 0

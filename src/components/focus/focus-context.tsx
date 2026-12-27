@@ -26,6 +26,7 @@ import {
   FOCUS_PRESETS,
   FOCUS_SESSION_STORAGE_KEY,
   generateFocusRunId,
+  hasDifferentStoredScope,
   hydrateStoredFocusSession,
   isPersistedRunStale,
   isRunAlreadyCompleted,
@@ -126,6 +127,24 @@ export function clearStoredFocusSession(): void {
   }
 }
 
+function safeLocalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Serializes completion across open tabs via Web Locks when available, falling back to a
  * `localStorage` lease mutex so browsers without `navigator.locks` still cannot double-POST.
@@ -137,8 +156,7 @@ async function withCrossTabLock(work: () => Promise<void>): Promise<boolean> {
     });
     return true;
   }
-  const storage = typeof window !== "undefined" ? localStorage : null;
-  return withStorageLeaseLock(storage, work);
+  return withStorageLeaseLock(safeLocalStorage(), work);
 }
 
 export function useFocusTimer(): FocusTimerContextValue {
@@ -275,7 +293,7 @@ export function FocusProvider({
   }, [notificationsEnabled, notify]);
 
   const syncSessionFromStorageAfterExternalChange = useCallback(
-    (activeScope: string, completingId: number, completedRunId: string) => {
+    (activeScope: string, completingId: number, currentRunId: string, runConfirmedCompleted: boolean) => {
       if (sessionRef.current?.instanceId !== completingId) return;
       try {
         const latestRaw = localStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
@@ -286,22 +304,24 @@ export function FocusProvider({
         }
         instanceIdRef.current += 1;
         const synced = hydrateStoredFocusSession(latestRaw, activeScope, Date.now(), instanceIdRef.current);
-        // Never resurrect a dismissed/already-completed runId at 00:00 if the completing tab was dismissed mid-save.
+        if (synced.invalidOrMismatched) {
+          // Do not delete FOCUS_SESSION_STORAGE_KEY here: it may belong to a newly logged-in tenant.
+          lastPersistedRawRef.current = null;
+          setSession(null);
+          return;
+        }
+        // Only clear a matching runId when completion is confirmed, so an unsaved run is never silently wiped.
         const latestCompleted = parseCompletedRunsState(
           localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY),
           activeScope,
         ).state;
-        const alreadyDone =
-          synced.session?.runId === completedRunId ||
-          Boolean(
-            synced.expiredOnLoad &&
-              synced.session &&
-              isRunAlreadyCompleted(latestCompleted, activeScope, synced.session.runId),
-          );
-        if (synced.invalidOrMismatched || alreadyDone) {
-          if (alreadyDone) {
-            localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
-          }
+        const alreadyDone = Boolean(
+          synced.session &&
+            ((runConfirmedCompleted && synced.session.runId === currentRunId) ||
+              (synced.expiredOnLoad && isRunAlreadyCompleted(latestCompleted, activeScope, synced.session.runId))),
+        );
+        if (alreadyDone) {
+          localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
           lastPersistedRawRef.current = null;
           setSession(null);
           return;
@@ -352,22 +372,30 @@ export function FocusProvider({
           const activeScope = storageScopeRef.current;
           if (!activeScope) return;
 
-          // If another tab already completed this runId (even across later runs) or replaced/dismissed it, skip POST.
+          // If another tab switched tenants, already completed this runId, or replaced/dismissed it, skip POST.
           let existingCompletedState = null;
           try {
-            const parsedCompleted = parseCompletedRunsState(
-              localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY),
-              activeScope,
-            );
+            const storedCompletedRaw = localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
+            const storedActiveRaw = localStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
+            if (
+              hasDifferentStoredScope(storedCompletedRaw, activeScope) ||
+              hasDifferentStoredScope(storedActiveRaw, activeScope)
+            ) {
+              if (sessionRef.current?.instanceId === completingId) {
+                lastPersistedRawRef.current = null;
+                setSession(null);
+              }
+              return;
+            }
+            const parsedCompleted = parseCompletedRunsState(storedCompletedRaw, activeScope);
             existingCompletedState = parsedCompleted.state;
             if (isRunAlreadyCompleted(existingCompletedState, activeScope, current.runId)) {
               if (existingCompletedState?.latest.runId === current.runId) {
                 applyCompletedRunStats(existingCompletedState.latest);
               }
-              syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId);
+              syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId, true);
               return;
             }
-            const storedActiveRaw = localStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
             if (
               isPersistedRunStale(
                 storedActiveRaw,
@@ -377,7 +405,7 @@ export function FocusProvider({
                 Date.now(),
               )
             ) {
-              syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId);
+              syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId, false);
               return;
             }
           } catch {
@@ -389,6 +417,23 @@ export function FocusProvider({
             postSession,
           );
           if (!storageScopeRef.current) return;
+
+          // Abort storage writes if another tab switched tenants while POST /api/focus was in flight.
+          let switchedTenantInFlight = false;
+          try {
+            switchedTenantInFlight =
+              hasDifferentStoredScope(localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY), activeScope) ||
+              hasDifferentStoredScope(localStorage.getItem(FOCUS_SESSION_STORAGE_KEY), activeScope);
+          } catch {
+            // Non-fatal
+          }
+          if (switchedTenantInFlight) {
+            if (sessionRef.current?.instanceId === completingId) {
+              lastPersistedRawRef.current = null;
+              setSession(null);
+            }
+            return;
+          }
 
           const completedRecord: CompletedFocusRunRecord = {
             scope: activeScope,
@@ -486,9 +531,57 @@ export function FocusProvider({
           }
         });
 
-        // If the fallback lock timed out while another live tab held it, re-sync instead of writing stale 00:00 state.
+        // If the fallback lock timed out while another tab held it, sync only if completed/stale; otherwise preserve
+        // the unsaved session paused and notify the user instead of silently deleting it.
         if (!acquired && storageScopeRef.current) {
-          syncSessionFromStorageAfterExternalChange(storageScopeRef.current, completingId, current.runId);
+          const activeScope = storageScopeRef.current;
+          let handledExternally = false;
+          try {
+            const storedCompletedRaw = localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
+            const storedActiveRaw = localStorage.getItem(FOCUS_SESSION_STORAGE_KEY);
+            if (
+              hasDifferentStoredScope(storedCompletedRaw, activeScope) ||
+              hasDifferentStoredScope(storedActiveRaw, activeScope)
+            ) {
+              if (sessionRef.current?.instanceId === completingId) {
+                lastPersistedRawRef.current = null;
+                setSession(null);
+              }
+              handledExternally = true;
+            } else {
+              const latestCompleted = parseCompletedRunsState(storedCompletedRaw, activeScope).state;
+              if (isRunAlreadyCompleted(latestCompleted, activeScope, current.runId)) {
+                if (latestCompleted?.latest.runId === current.runId) {
+                  applyCompletedRunStats(latestCompleted.latest);
+                }
+                syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId, true);
+                handledExternally = true;
+              } else if (
+                isPersistedRunStale(
+                  storedActiveRaw,
+                  activeScope,
+                  current.runId,
+                  lastPersistedRawRef.current !== null,
+                  Date.now(),
+                )
+              ) {
+                syncSessionFromStorageAfterExternalChange(activeScope, completingId, current.runId, false);
+                handledExternally = true;
+              }
+            }
+          } catch {
+            // Fall through to pause & surface saveError below.
+          }
+          if (!handledExternally) {
+            if (sessionRef.current?.instanceId === completingId) {
+              setSession((prev) =>
+                prev && prev.instanceId === completingId
+                  ? { ...prev, running: false, remainingSeconds: remaining, endsAtMs: null }
+                  : prev,
+              );
+            }
+            notify(tRef.current("focus:notices.saveError"));
+          }
         }
       } catch (cause) {
         if (!storageScopeRef.current) return;
@@ -540,6 +633,10 @@ export function FocusProvider({
         try {
           localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
           localStorage.removeItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
+        } catch {
+          // Non-fatal
+        }
+        try {
           sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
         } catch {
           // Non-fatal
@@ -550,15 +647,21 @@ export function FocusProvider({
 
     try {
       // Remove any completed-run history belonging to a previous tenant immediately on tenant switch.
-      const completedResult = parseCompletedRunsState(
-        localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY),
-        effectiveScope,
-      );
-      if (completedResult.invalidOrMismatched) {
-        localStorage.removeItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
+      let completedState = null;
+      try {
+        const completedResult = parseCompletedRunsState(
+          localStorage.getItem(FOCUS_COMPLETED_RUN_STORAGE_KEY),
+          effectiveScope,
+        );
+        completedState = completedResult.state;
+        if (completedResult.invalidOrMismatched) {
+          localStorage.removeItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
+        }
+      } catch {
+        // Non-fatal if localStorage is blocked while sessionStorage remains accessible.
       }
 
-      const { raw, migratedFromLegacy } = readStoredFocusRaw(localStorage, sessionStorage);
+      const { raw, migratedFromLegacy } = readStoredFocusRaw(safeLocalStorage(), safeSessionStorage());
 
       if (raw && completedExpiredRawRef.current === raw && sessionRef.current) {
         setHydratedScope(effectiveScope);
@@ -568,7 +671,11 @@ export function FocusProvider({
       instanceIdRef.current += 1;
       const hydrated = hydrateStoredFocusSession(raw, effectiveScope, Date.now(), instanceIdRef.current);
       if (hydrated.invalidOrMismatched) {
-        localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+        try {
+          localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+        } catch {
+          // Non-fatal
+        }
         if (migratedFromLegacy) {
           try {
             sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
@@ -584,8 +691,12 @@ export function FocusProvider({
 
       // If this runId was already completed in another tab, skip re-saving on reopen.
       if (hydrated.expiredOnLoad && hydrated.session) {
-        if (isRunAlreadyCompleted(completedResult.state, effectiveScope, hydrated.session.runId)) {
-          localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+        if (isRunAlreadyCompleted(completedState, effectiveScope, hydrated.session.runId)) {
+          try {
+            localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
+          } catch {
+            // Non-fatal
+          }
           if (migratedFromLegacy) {
             try {
               sessionStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
@@ -632,7 +743,8 @@ export function FocusProvider({
     if (!effectiveScope) return;
 
     const onStorage = (event: StorageEvent) => {
-      if (event.storageArea && event.storageArea !== localStorage) return;
+      const storage = safeLocalStorage();
+      if (event.storageArea && storage && event.storageArea !== storage) return;
       if (!storageScopeRef.current || storageScopeRef.current !== effectiveScope) return;
 
       if (event.key === null) {
@@ -656,15 +768,25 @@ export function FocusProvider({
         return;
       }
 
-      instanceIdRef.current += 1;
-      const hydrated = hydrateStoredFocusSession(event.newValue, effectiveScope, Date.now(), instanceIdRef.current);
-      if (hydrated.invalidOrMismatched) {
+      const preview = hydrateStoredFocusSession(event.newValue, effectiveScope, Date.now(), 0);
+      if (preview.invalidOrMismatched) {
         lastPersistedRawRef.current = null;
         setSession(null);
         return;
       }
+      // Ignore same-runId storage echoes while this tab is actively completing that exact run, so completingId stays valid.
+      if (
+        completingInstanceRef.current !== null &&
+        sessionRef.current?.instanceId === completingInstanceRef.current &&
+        preview.session?.runId === sessionRef.current.runId
+      ) {
+        lastPersistedRawRef.current = event.newValue;
+        return;
+      }
+      instanceIdRef.current += 1;
+      const hydrated = preview.session ? { ...preview.session, instanceId: instanceIdRef.current } : null;
       lastPersistedRawRef.current = event.newValue;
-      setSession(hydrated.session);
+      setSession(hydrated);
     };
 
     window.addEventListener("storage", onStorage);
