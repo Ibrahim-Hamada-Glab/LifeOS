@@ -1,6 +1,7 @@
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { greetingForHour } from "@/components/dashboard/ui-utils";
-import { dayEndsAt, todayLocal } from "@/lib/date";
+import { currentHour, dayEndsAt, todayLocal } from "@/lib/date";
+import { withRequestTimeZone } from "@/lib/timezone";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listPages } from "@/services/pages";
@@ -8,62 +9,66 @@ import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
 
 export default async function DashboardPage() {
-  const today = todayLocal();
-  const initialGreeting = greetingForHour(new Date().getHours());
+  return withRequestTimeZone(async () => {
+    const now = new Date();
+    const today = todayLocal();
+    const initialGreeting = greetingForHour(currentHour(now));
 
-  const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes] = await Promise.all([
-    listTasks(),
-    listHabits(),
-    listHabitLogs(),
-    listProjects(),
-    listPages(),
-    getTodayFocusMinutes(today),
-  ]);
+    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes] = await Promise.all([
+      listTasks(),
+      listHabits(),
+      listHabitLogs(),
+      listProjects(),
+      listPages(),
+      getTodayFocusMinutes(today),
+    ]);
 
-  // Project only the columns needed by the Dashboard to minimize SSR serialization payload
-  const tasks = allTasks.map(
-    ({ id, title, status, priority, dueDate, projectId, order, recurrenceRule, recurrenceInterval, totalFocusMinutes }) => ({
+    // Project only the columns needed by the Dashboard to minimize SSR serialization payload
+    const tasks = allTasks.map(
+      ({ id, title, status, priority, dueDate, projectId, order, recurrenceRule, recurrenceInterval, totalFocusMinutes }) => ({
+        id,
+        title,
+        status,
+        priority,
+        dueDate,
+        projectId,
+        order,
+        recurrenceRule,
+        recurrenceInterval,
+        totalFocusMinutes,
+      }),
+    );
+    const habits = allHabits.map(({ id, title, icon, color }) => ({ id, title, icon, color }));
+    const habitLogs = allLogs.map(({ habitId, date, completed }) => ({ habitId, date, completed }));
+    const projects = allProjects.map(({ id, title, color, status, targetDate }) => ({
       id,
       title,
+      color,
       status,
-      priority,
-      dueDate,
-      projectId,
-      order,
-      recurrenceRule,
-      recurrenceInterval,
-      totalFocusMinutes,
-    }),
-  );
-  const habits = allHabits.map(({ id, title, icon, color }) => ({ id, title, icon, color }));
-  const habitLogs = allLogs.map(({ habitId, date, completed }) => ({ habitId, date, completed }));
-  const projects = allProjects.map(({ id, title, color, status, targetDate }) => ({
-    id,
-    title,
-    color,
-    status,
-    targetDate,
-  }));
-  const notes = allPages.map(({ id, title, icon, tags, isFavorite, updatedAt }) => ({
-    id,
-    title,
-    icon,
-    tags,
-    isFavorite,
-    updatedAt,
-  }));
+      targetDate,
+    }));
+    const notes = allPages.map(({ id, title, icon, tags, isFavorite, updatedAt }) => ({
+      id,
+      title,
+      icon,
+      tags,
+      isFavorite,
+      updatedAt,
+    }));
 
-  return (
-    <DashboardClient
-      today={today}
-      todayEndsAt={dayEndsAt(today)}
-      initialGreeting={initialGreeting}
-      initialTasks={tasks}
-      initialHabits={habits}
-      initialHabitLogs={habitLogs}
-      initialProjects={projects}
-      initialNotes={notes}
-      initialTodayFocusMinutes={todayFocusMinutes}
-    />
-  );
+    return (
+      <DashboardClient
+        today={today}
+        todayEndsAt={dayEndsAt(today)}
+        initialNowMs={now.getTime()}
+        initialGreeting={initialGreeting}
+        initialTasks={tasks}
+        initialHabits={habits}
+        initialHabitLogs={habitLogs}
+        initialProjects={projects}
+        initialNotes={notes}
+        initialTodayFocusMinutes={todayFocusMinutes}
+      />
+    );
+  });
 }

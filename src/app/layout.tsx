@@ -6,6 +6,7 @@ import { FocusProvider } from "@/components/focus/focus-context";
 import { resolveFocusStorageScope } from "@/components/focus/focus-state";
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellProvider } from "@/components/shell/shell-context";
+import { TimezoneSync } from "@/components/shell/timezone-sync";
 import { OWNER_TENANT } from "@/db/schema";
 import { directionOf } from "@/i18n/languages";
 import { loadResources } from "@/i18n/load";
@@ -14,6 +15,7 @@ import { getServerSettings, getServerT } from "@/i18n/server";
 import { isAuthEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
 import { findTenantId, runAsTenant } from "@/lib/tenant";
+import { withRequestTimeZone } from "@/lib/timezone";
 import { GuestEndedError } from "@/services/errors";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { countUnprocessedInbox } from "@/services/inbox";
@@ -40,45 +42,48 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const { tenantId, settings } = await getServerSettings();
-  const activeTenantId = await findTenantId();
-  let resolvedTenantId: string | null = activeTenantId;
-  let initialInboxCount = 0;
-  let initialTodayFocusMinutes = 0;
-  if (activeTenantId) {
-    [initialInboxCount, initialTodayFocusMinutes] = await runAsTenant(activeTenantId, () =>
-      Promise.all([countUnprocessedInbox(), getTodayFocusMinutes()]),
-    ).catch((error) => {
-      if (error instanceof GuestEndedError) {
-        resolvedTenantId = null;
-        return [0, 0] as const;
-      }
-      throw error;
-    });
-  }
-  const focusStorageScope = resolveFocusStorageScope(resolvedTenantId, OWNER_TENANT);
-  const resources = await loadResources(settings.language);
-  return (
-    <html
-      lang={settings.language}
-      dir={directionOf(settings.language)}
-      data-theme={settings.theme}
-      className={`${inter.variable} ${plexArabic.variable}`}
-    >
-      <body>
-        <I18nProvider language={settings.language} resources={resources}>
-          <ShellProvider
-            initialSettings={settings}
-            isGuest={tenantId !== OWNER_TENANT}
-            initialInboxCount={initialInboxCount}
-          >
-            <FocusProvider initialTodayFocusMinutes={initialTodayFocusMinutes} storageScope={focusStorageScope}>
-              <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
-            </FocusProvider>
-          </ShellProvider>
-        </I18nProvider>
-        <Analytics />
-      </body>
-    </html>
-  );
+  return withRequestTimeZone(async (timeZone) => {
+    const { tenantId, settings } = await getServerSettings();
+    const activeTenantId = await findTenantId();
+    let resolvedTenantId: string | null = activeTenantId;
+    let initialInboxCount = 0;
+    let initialTodayFocusMinutes = 0;
+    if (activeTenantId) {
+      [initialInboxCount, initialTodayFocusMinutes] = await runAsTenant(activeTenantId, () =>
+        Promise.all([countUnprocessedInbox(), getTodayFocusMinutes()]),
+      ).catch((error) => {
+        if (error instanceof GuestEndedError) {
+          resolvedTenantId = null;
+          return [0, 0] as const;
+        }
+        throw error;
+      });
+    }
+    const focusStorageScope = resolveFocusStorageScope(resolvedTenantId, OWNER_TENANT);
+    const resources = await loadResources(settings.language);
+    return (
+      <html
+        lang={settings.language}
+        dir={directionOf(settings.language)}
+        data-theme={settings.theme}
+        className={`${inter.variable} ${plexArabic.variable}`}
+      >
+        <body>
+          <I18nProvider language={settings.language} resources={resources} timeZone={timeZone}>
+            <TimezoneSync serverTimeZone={timeZone} />
+            <ShellProvider
+              initialSettings={settings}
+              isGuest={tenantId !== OWNER_TENANT}
+              initialInboxCount={initialInboxCount}
+            >
+              <FocusProvider initialTodayFocusMinutes={initialTodayFocusMinutes} storageScope={focusStorageScope}>
+                <AppShell canLogOut={isAuthEnabled()}>{children}</AppShell>
+              </FocusProvider>
+            </ShellProvider>
+          </I18nProvider>
+          <Analytics />
+        </body>
+      </html>
+    );
+  });
 }

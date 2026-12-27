@@ -110,7 +110,7 @@ Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
 | `MCP_API_KEY` | Cloud MCP | Bearer token for `/api/mcp` (generate with `openssl rand -hex 32`). |
 | `BLOB_READ_WRITE_TOKEN` | Optional | Private Vercel Blob store token for note images (locally saved to `public/uploads/`). |
 | `AUTH_SECRET` | Optional | Extra session-cookie signing secret. Changing `APP_PASSWORD` or `AUTH_SECRET` logs out all devices. |
-| `LIFEOS_TIMEZONE` | Optional | IANA timezone (e.g., `Europe/London`, `Africa/Cairo`). Vercel runs in UTC, so set this to align "today". |
+| `LIFEOS_TIMEZONE` | Optional | Fallback IANA timezone (e.g., `Africa/Cairo`, `Europe/London`) for MCP, cron, and first-visit SSR. Browser sessions automatically detect and sync their own local timezone via the `lifeos_tz` cookie (defaults to `Africa/Cairo` on Vercel). |
 | `GUEST_MODE` | Optional | Set to `1` to add **Continue as guest** on `/login` (requires `APP_PASSWORD`). Guests get isolated sample data automatically cleaned up after inactivity; AI chat, uploads, backups, and MCP stay owner-only. |
 | `CRON_SECRET` | Optional | Secret authorizing Vercel's daily guest-cleanup cron job (`/api/cron/guests`). |
 | `LIFEOS_MIGRATE_ON_START` | Optional | Set to `1` to run migrations on serverless cold start (normally handled at build time; leave unset). |

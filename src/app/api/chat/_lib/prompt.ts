@@ -1,6 +1,6 @@
 import { asc, count, desc, eq } from "drizzle-orm";
 import { pages, tasks } from "@/db/schema";
-import { todayLocal } from "@/lib/date";
+import { todayLocal, weekdayOfIsoDate } from "@/lib/date";
 import { NotFoundError } from "@/services/errors";
 import { getPage } from "@/services/pages";
 import { getProject } from "@/services/projects";
@@ -18,9 +18,8 @@ function fenceUntrustedData(label: string, body: string): string {
 }
 
 export async function buildSystemPrompt(context?: ChatContext | null): Promise<string> {
-  const now = new Date();
   const today = todayLocal();
-  const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
+  const weekday = weekdayOfIsoDate(today);
 
   const sections: string[] = [
     "You are the built-in AI assistant for LifeOS, a personal workspace for notes, tasks, focus sessions, quick-capture inbox items, habits, daily journal entries, and projects.",

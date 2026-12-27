@@ -38,6 +38,7 @@ import { Modal } from "@/components/modal";
 import { AiSettingsTab } from "@/components/settings/AiSettingsTab";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
+import { toDateInTimeZone } from "@/lib/date";
 
 type ChatWorkspaceProps = {
   initialSessions: ChatSessionDTO[];
@@ -98,14 +99,10 @@ export function ChatWorkspace({
   function formatThreadTime(iso: string): string {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
-    const now = new Date();
-    const sameDay =
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth() &&
-      date.getDate() === now.getDate();
+    const sameDay = toDateInTimeZone(date, fmt.timeZone) === toDateInTimeZone(new Date(), fmt.timeZone);
     return sameDay
-      ? fmt.date(date, { hour: "2-digit", minute: "2-digit" })
-      : fmt.date(date, { month: "short", day: "numeric" });
+      ? fmt.date(iso, { hour: "2-digit", minute: "2-digit" })
+      : fmt.date(iso, { month: "short", day: "numeric" });
   }
 
   // Keep local state in sync when router.refresh() delivers fresh server props.

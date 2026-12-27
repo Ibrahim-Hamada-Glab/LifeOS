@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { z } from "zod";
+import { runWithTimeZone, timeZoneFromRequest } from "@/lib/timezone";
 import { NotFoundError } from "@/services/errors";
 import { idSchema } from "@/services/validation";
 import { buildSystemPrompt } from "./_lib/prompt";
@@ -161,7 +162,8 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Could not open chat session", code: "chatOpenFailed" }, { status: 500 });
   }
 
-  const systemPrompt = await buildSystemPrompt(parsedBody.context);
+  const timeZone = timeZoneFromRequest(request);
+  const systemPrompt = await runWithTimeZone(timeZone, () => buildSystemPrompt(parsedBody.context));
   const activeSession = session;
   const sessionCreated = created;
   const startedId = await startReply(session.id, parsedBody.message);
@@ -180,7 +182,7 @@ export async function POST(request: Request): Promise<Response> {
   let finished: Promise<void> = Promise.resolve();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      finished = runReply(controller);
+      finished = runWithTimeZone(timeZone, () => runReply(controller));
     },
   });
   // Keeps a serverless function alive until the reply is saved, even without a browser.
