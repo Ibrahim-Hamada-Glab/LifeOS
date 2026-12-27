@@ -579,8 +579,10 @@ export function FocusProvider({
       lastPersistedRawRef.current = null;
       completedExpiredRawRef.current = null;
       seenCompletedRunIdRef.current = null;
-      // Clear stale tenant data when there is no authenticated server session (e.g. expired guest landing on /login).
-      if (shouldClearStoredFocusOnMount(storageScope, loggedOut)) {
+      // Clear stale tenant data only when there is no authenticated server session (e.g. expired guest on /login).
+      // A halted stale tab after another tab switched tenants still has its old non-null storageScope and must not
+      // delete the newly logged-in tenant's localStorage keys.
+      if (shouldClearStoredFocusOnMount(storageScope)) {
         try {
           localStorage.removeItem(FOCUS_SESSION_STORAGE_KEY);
           localStorage.removeItem(FOCUS_COMPLETED_RUN_STORAGE_KEY);
@@ -687,7 +689,7 @@ export function FocusProvider({
       setSession(null);
       setHydratedScope(effectiveScope);
     }
-  }, [effectiveScope, storageScope, loggedOut, completeSession]);
+  }, [effectiveScope, storageScope, completeSession]);
 
   // Keep multiple open tabs synchronized when another tab starts, pauses, resets, completes, or clears the timer.
   useEffect(() => {

@@ -90,11 +90,13 @@ export function effectiveFocusScope(pathname: string, storageScope: string | nul
 }
 
 /**
- * Returns true when browser-stored tenant focus data must be cleared immediately:
- * either there is no active authenticated server session (e.g. expired guest on /login) or logout triggered.
+ * Returns true when browser-stored tenant focus data must be cleared on mount:
+ * only when there is no authenticated server session (`storageScope === null`, e.g. expired guest on `/login`).
+ * Explicit logout clears storage synchronously in `clearStoredFocusSession()`, whereas a stale background tab
+ * halted on cross-tenant detection retains its old non-null `storageScope` and must NOT wipe the new tenant's storage.
  */
-export function shouldClearStoredFocusOnMount(storageScope: string | null, loggedOut: boolean): boolean {
-  return storageScope === null || loggedOut;
+export function shouldClearStoredFocusOnMount(storageScope: string | null): boolean {
+  return storageScope === null;
 }
 
 export function shouldPersistFocusSession(

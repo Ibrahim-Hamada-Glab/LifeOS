@@ -120,11 +120,11 @@ describe("focus state machine & storage scope helpers", () => {
     expect(effectiveFocusScope("/login", "guest:g-123", false)).toBeNull();
     expect(effectiveFocusScope("/tasks", "owner", true)).toBeNull();
 
-    // Unauthenticated mount (e.g. expired guest on /login) or explicit logout clears stored tenant focus keys.
-    expect(shouldClearStoredFocusOnMount(null, false)).toBe(true);
-    expect(shouldClearStoredFocusOnMount("guest:g-123", true)).toBe(true);
-    expect(shouldClearStoredFocusOnMount("guest:g-123", false)).toBe(false);
-    expect(shouldClearStoredFocusOnMount("owner", false)).toBe(false);
+    // Only an unauthenticated mount (storageScope === null, e.g. expired guest on /login) clears storage here;
+    // a halted stale tab with a non-null previous storageScope must never wipe a newly logged-in tenant's storage.
+    expect(shouldClearStoredFocusOnMount(null)).toBe(true);
+    expect(shouldClearStoredFocusOnMount("guest:g-123")).toBe(false);
+    expect(shouldClearStoredFocusOnMount("owner")).toBe(false);
 
     // Persistence must stay off on initial mount commit before hydration commits (Strict Mode safe) and while saving.
     expect(shouldPersistFocusSession("owner", null)).toBe(false);
