@@ -1,18 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import { clearStoredFocusSession, onClearStoredFocusSession } from "@/components/focus/focus-context";
 import {
+  clampTimerPosition,
   computeFocusDurationMinutes,
+  countsTowardTodayFocus,
   detachFocusTask,
   effectiveFocusScope,
+  FOCUS_SESSION_STORAGE_KEY,
   formatClock,
   hydrateStoredFocusSession,
+  isRunAlreadyCompleted,
+  nextTimerCornerPosition,
+  parseCompletedRunRecord,
+  parseStoredTimerPosition,
+  readStoredFocusRaw,
+  resetFocusSession,
+  resolveFocusCompletedAt,
   resolveFocusStorageScope,
   resumeFocusSession,
   saveFocusWithDeletedTaskFallback,
+  serializeCompletedRunRecord,
   serializeFocusSession,
+  serializeTimerPosition,
   shouldPersistFocusSession,
   transitionAfterFocusComplete,
   type ActiveFocusSession,
+  type CompletedFocusRunRecord,
+  type StorageLike,
 } from "@/components/focus/focus-state";
 import { formatFocusDuration } from "@/components/focus/format-duration";
 import {
@@ -73,6 +87,7 @@ describe("formatFocusDuration & formatClock", () => {
 describe("focus state machine & storage scope helpers", () => {
   const baseSession: ActiveFocusSession = {
     instanceId: 1,
+    runId: "run-1",
     taskId: "task-1",
     taskTitle: "Write docs",
     preset: "focus",
@@ -84,7 +99,7 @@ describe("focus state machine & storage scope helpers", () => {
     endsAtMs: 1_700_000_000_000 + 1_200_000,
   };
 
-  it("resolves tenant storage scope, disables on /login or logout, and defers persistence until hydrated", () => {
+  it("resolves tenant storage scope, disables on /login or logout, and defers persistence until hydrated and not saving", () => {
     expect(resolveFocusStorageScope(null, "owner")).toBeNull();
     expect(resolveFocusStorageScope("owner", "owner")).toBe("owner");
     expect(resolveFocusStorageScope("g-123", "owner")).toBe("guest:g-123");
@@ -94,48 +109,87 @@ describe("focus state machine & storage scope helpers", () => {
     expect(effectiveFocusScope("/login", "guest:g-123", false)).toBeNull();
     expect(effectiveFocusScope("/tasks", "owner", true)).toBeNull();
 
-    // Persistence must stay off on initial mount commit before hydration commits (Strict Mode safe).
+    // Persistence must stay off on initial mount commit before hydration commits (Strict Mode safe) and while saving.
     expect(shouldPersistFocusSession("owner", null)).toBe(false);
     expect(shouldPersistFocusSession("owner", "guest:g-123")).toBe(false);
     expect(shouldPersistFocusSession(null, null)).toBe(false);
     expect(shouldPersistFocusSession("owner", "owner")).toBe(true);
+    expect(shouldPersistFocusSession("owner", "owner", true)).toBe(false);
   });
 
-  it("hydrates a valid running session for the matching tenant scope", () => {
-    const raw = serializeFocusSession("owner", baseSession);
-    const result = hydrateStoredFocusSession(raw, "owner", 1_700_000_000_000 + 600_000, 42);
+  it("hydrates a valid running session across tab close/reopen and stabilizes running serialization", () => {
+    // 1s ticks while running produce identical serialized payloads so localStorage is not written every second.
+    const rawTick1 = serializeFocusSession("owner", { ...baseSession, remainingSeconds: 1200 });
+    const rawTick2 = serializeFocusSession("owner", { ...baseSession, remainingSeconds: 1199 });
+    expect(rawTick1).toBe(rawTick2);
+
+    // Paused sessions still serialize their exact remainingSeconds.
+    const pausedRaw = serializeFocusSession("owner", { ...baseSession, running: false, remainingSeconds: 900, endsAtMs: null });
+    expect(hydrateStoredFocusSession(pausedRaw, "owner", 1_700_099_000_000, 12).session).toMatchObject({
+      instanceId: 12,
+      runId: "run-1",
+      running: false,
+      remainingSeconds: 900,
+      startedAt: baseSession.startedAt,
+    });
+
+    const result = hydrateStoredFocusSession(rawTick1, "owner", 1_700_000_000_000 + 600_000, 42);
     expect(result.invalidOrMismatched).toBe(false);
     expect(result.expiredOnLoad).toBe(false);
+    expect(result.expiredAtMs).toBeNull();
     expect(result.session).toMatchObject({
       instanceId: 42,
+      runId: "run-1",
       taskId: "task-1",
       taskTitle: "Write docs",
       running: true,
       remainingSeconds: 600,
     });
+    // Finishing early after 10 elapsed minutes (600s elapsed -> 900s left) logs 10m.
+    expect(computeFocusDurationMinutes(1500, 900, true)).toBe(10);
   });
 
-  it("flags expiredOnLoad when a running timer finished across a page reload", () => {
+  it("flags expiredOnLoad with exact expiredAtMs when a running timer finished while the tab was closed", () => {
     const raw = serializeFocusSession("owner", baseSession);
     const result = hydrateStoredFocusSession(raw, "owner", baseSession.endsAtMs! + 5_000, 7);
     expect(result.invalidOrMismatched).toBe(false);
     expect(result.expiredOnLoad).toBe(true);
+    expect(result.expiredAtMs).toBe(baseSession.endsAtMs);
     expect(result.session).toMatchObject({
       instanceId: 7,
+      runId: "run-1",
       running: false,
       remainingSeconds: 0,
       endsAtMs: null,
     });
+
+    // Legacy snapshot without runId derives a deterministic runId so cross-tab dedup still works.
+    const legacyRaw = JSON.stringify({
+      scope: "owner",
+      session: {
+        taskId: "task-1",
+        taskTitle: "Write docs",
+        preset: "focus",
+        mode: "focus",
+        totalSeconds: 1500,
+        remainingSeconds: 900,
+        running: false,
+        startedAt: "2026-06-15T10:00:00.000Z",
+        endsAtMs: null,
+      },
+    });
+    const legacyHydrated = hydrateStoredFocusSession(legacyRaw, "owner", 1_700_000_000_000, 8);
+    expect(legacyHydrated.session?.runId).toBe("legacy:2026-06-15T10:00:00.000Z:focus:task-1:1500");
   });
 
   it("rejects sessions from another tenant scope and skips hydration when unauthenticated", () => {
     const raw = serializeFocusSession("owner", baseSession);
 
     const guestView = hydrateStoredFocusSession(raw, "guest:abc", 1_700_000_000_000, 2);
-    expect(guestView).toEqual({ session: null, expiredOnLoad: false, invalidOrMismatched: true });
+    expect(guestView).toEqual({ session: null, expiredOnLoad: false, expiredAtMs: null, invalidOrMismatched: true });
 
     const loginView = hydrateStoredFocusSession(raw, null, 1_700_000_000_000, 3);
-    expect(loginView).toEqual({ session: null, expiredOnLoad: false, invalidOrMismatched: false });
+    expect(loginView).toEqual({ session: null, expiredOnLoad: false, expiredAtMs: null, invalidOrMismatched: false });
   });
 
   it("discards corrupt JSON or non-numeric paused remainingSeconds instead of producing NaN", () => {
@@ -146,16 +200,89 @@ describe("focus state machine & storage scope helpers", () => {
       session: { ...baseSession, running: false, endsAtMs: null, remainingSeconds: "not-a-number" },
     });
     const res = hydrateStoredFocusSession(badPaused, "owner", 0, 1);
-    expect(res).toEqual({ session: null, expiredOnLoad: false, invalidOrMismatched: true });
+    expect(res).toEqual({ session: null, expiredOnLoad: false, expiredAtMs: null, invalidOrMismatched: true });
   });
 
-  it("preserves instanceId on pause/resume, allocates a fresh instanceId & startedAt on restart from 0, and detaches deleted tasks", () => {
+  it("reads persistent localStorage first and falls back to legacy sessionStorage for migration", () => {
+    const makeStore = (entries: Record<string, string> = {}): StorageLike => {
+      const map = new Map(Object.entries(entries));
+      return {
+        getItem: (k) => map.get(k) ?? null,
+        setItem: (k, v) => map.set(k, v),
+        removeItem: (k) => {
+          map.delete(k);
+        },
+      };
+    };
+
+    const primary = makeStore({ [FOCUS_SESSION_STORAGE_KEY]: "primary-json" });
+    const legacy = makeStore({ [FOCUS_SESSION_STORAGE_KEY]: "legacy-json" });
+    expect(readStoredFocusRaw(primary, legacy)).toEqual({ raw: "primary-json", migratedFromLegacy: false });
+    expect(readStoredFocusRaw(makeStore(), legacy)).toEqual({ raw: "legacy-json", migratedFromLegacy: true });
+    expect(readStoredFocusRaw(makeStore(), makeStore())).toEqual({ raw: null, migratedFromLegacy: false });
+
+    const throwingStore: StorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+    expect(readStoredFocusRaw(throwingStore, legacy)).toEqual({ raw: "legacy-json", migratedFromLegacy: true });
+  });
+
+  it("computes accurate completedAt timestamps, timezone-aware today counting, and cross-tab completed-run deduplication", () => {
+    const startedAt = "2026-06-15T10:00:00.000Z";
+    const expiredAtMs = Date.parse("2026-06-15T10:25:00.000Z");
+    const reopenNowMs = Date.parse("2026-06-15T12:00:00.000Z");
+
+    // Expired while tab closed -> credits completion to expiredAtMs.
+    expect(resolveFocusCompletedAt(reopenNowMs, startedAt, false, expiredAtMs)).toBe("2026-06-15T10:25:00.000Z");
+    // Early completion -> uses current timestamp.
+    expect(resolveFocusCompletedAt(reopenNowMs, startedAt, true, expiredAtMs)).toBe("2026-06-15T12:00:00.000Z");
+    // Clamps to [startedAt, nowMs] if clock drifted.
+    expect(resolveFocusCompletedAt(reopenNowMs, startedAt, false, Date.parse("2026-06-15T09:50:00.000Z"))).toBe(startedAt);
+    expect(resolveFocusCompletedAt(reopenNowMs, startedAt, false, Date.parse("2026-06-15T13:00:00.000Z"))).toBe(
+      "2026-06-15T12:00:00.000Z",
+    );
+
+    // Same local day in Africa/Cairo (UTC+3 in summer) vs previous local day.
+    expect(countsTowardTodayFocus("focus", "2026-06-15T20:30:00.000Z", Date.parse("2026-06-15T20:45:00.000Z"), "Africa/Cairo")).toBe(true);
+    // 20:30 UTC is 23:30 Cairo (June 15), whereas 21:15 UTC is 00:15 Cairo (June 16) -> different local days!
+    expect(countsTowardTodayFocus("focus", "2026-06-15T20:30:00.000Z", Date.parse("2026-06-15T21:15:00.000Z"), "Africa/Cairo")).toBe(false);
+    // Breaks never count toward today's focus total.
+    expect(countsTowardTodayFocus("break", "2026-06-15T20:30:00.000Z", Date.parse("2026-06-15T20:45:00.000Z"), "Africa/Cairo")).toBe(false);
+
+    const record: CompletedFocusRunRecord = {
+      scope: "owner",
+      runId: "run-99",
+      mode: "focus",
+      taskId: "task-1",
+      addedMinutes: 25,
+      taskTotalFocusMinutes: 50,
+      completedAt: "2026-06-15T10:25:00.000Z",
+      completedAtMs: expiredAtMs,
+    };
+    const serialized = serializeCompletedRunRecord(record);
+    const parsed = parseCompletedRunRecord(serialized, "owner");
+    expect(parsed).toEqual(record);
+    expect(isRunAlreadyCompleted(parsed, "owner", "run-99")).toBe(true);
+    expect(isRunAlreadyCompleted(parsed, "owner", "run-100")).toBe(false);
+    expect(parseCompletedRunRecord(serialized, "guest:xyz")).toBeNull();
+    expect(parseCompletedRunRecord("{invalid", "owner")).toBeNull();
+  });
+
+  it("preserves instanceId and runId on pause/resume, allocates fresh ids on restart/reset, and detaches deleted tasks", () => {
     let id = 10;
     const nextId = () => ++id;
+    let runSeq = 1;
+    const nextRun = () => `run-${++runSeq}`;
+
     const paused: ActiveFocusSession = { ...baseSession, running: false, remainingSeconds: 400, endsAtMs: null };
-    const resumed = resumeFocusSession(paused, 1_700_000_500_000, nextId);
+    const resumed = resumeFocusSession(paused, 1_700_000_500_000, nextId, nextRun);
     expect(resumed).toMatchObject({
       instanceId: 1,
+      runId: "run-1",
       running: true,
       remainingSeconds: 400,
       startedAt: baseSession.startedAt,
@@ -163,14 +290,26 @@ describe("focus state machine & storage scope helpers", () => {
     });
 
     const finished: ActiveFocusSession = { ...baseSession, running: false, remainingSeconds: 0, endsAtMs: null };
-    const restarted = resumeFocusSession(finished, 1_700_001_000_000, nextId);
+    const restarted = resumeFocusSession(finished, 1_700_001_000_000, nextId, nextRun);
     expect(restarted).toMatchObject({
       instanceId: 11,
+      runId: "run-2",
       running: true,
       remainingSeconds: 1500,
       startedAt: new Date(1_700_001_000_000).toISOString(),
       endsAtMs: 1_700_002_500_000,
     });
+
+    const resetState = resetFocusSession(baseSession, nextRun);
+    expect(resetState).toMatchObject({
+      instanceId: 1,
+      runId: "run-3",
+      remainingSeconds: 1500,
+      running: false,
+      startedAt: null,
+      endsAtMs: null,
+    });
+    expect(resetFocusSession(null, nextRun)).toBeNull();
 
     expect(detachFocusTask(baseSession, "other-task")).toBe(baseSession);
     expect(detachFocusTask(baseSession, "task-1")).toMatchObject({ taskId: null, taskTitle: null, remainingSeconds: 1200 });
@@ -182,6 +321,33 @@ describe("focus state machine & storage scope helpers", () => {
     unsubscribe();
     clearStoredFocusSession();
     expect(listener).toHaveBeenCalledOnce();
+  });
+
+  it("clamps, cycles, and persists floating timer coordinates inside viewport bounds", () => {
+    expect(clampTimerPosition(-50, -20, 320, 180, 1280, 720)).toEqual({ x: 16, y: 16 });
+    expect(clampTimerPosition(2000, 1500, 320, 180, 1280, 720)).toEqual({ x: 944, y: 524 });
+    expect(clampTimerPosition(400.4, 250.6, 320, 180, 1280, 720)).toEqual({ x: 400, y: 251 });
+    expect(clampTimerPosition(Number.NaN, Number.POSITIVE_INFINITY, 320, 180, 1280, 720)).toEqual({ x: 16, y: 16 });
+    // Narrow viewport still stays anchored safely at the margin.
+    expect(clampTimerPosition(100, 100, 320, 180, 300, 160)).toEqual({ x: 16, y: 16 });
+
+    // Cycling visits all 4 distinct corners clockwise/counter-clockwise around the viewport.
+    const c1 = nextTimerCornerPosition({ x: 944, y: 524 }, 320, 180, 1280, 720);
+    const c2 = nextTimerCornerPosition(c1, 320, 180, 1280, 720);
+    const c3 = nextTimerCornerPosition(c2, 320, 180, 1280, 720);
+    const c4 = nextTimerCornerPosition(c3, 320, 180, 1280, 720);
+    expect([c1, c2, c3, c4]).toEqual([
+      { x: 944, y: 16 },
+      { x: 16, y: 16 },
+      { x: 16, y: 524 },
+      { x: 944, y: 524 },
+    ]);
+
+    const raw = serializeTimerPosition({ x: 120.7, y: 84.2 });
+    expect(parseStoredTimerPosition(raw)).toEqual({ x: 121, y: 84 });
+    expect(parseStoredTimerPosition(null)).toBeNull();
+    expect(parseStoredTimerPosition("{broken")).toBeNull();
+    expect(parseStoredTimerPosition(JSON.stringify({ x: "10", y: 20 }))).toBeNull();
   });
 
   it("retries unlinked on 400 linkedItemMissing, clears displayTaskTitle, and rethrows other errors", async () => {
