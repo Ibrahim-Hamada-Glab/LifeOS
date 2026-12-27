@@ -157,6 +157,23 @@ export function reconcileDateOnTodayChange(currentDate: string, prevToday: strin
   return currentDate === prevToday ? nextToday : currentDate;
 }
 
+/**
+ * Reconciles a paired calendar cursor + selected date when SSR `today` changes.
+ * Only advances them to `nextToday` when both were still pinned to `prevToday`, preventing
+ * a manually clicked day in the current week/month from being scrolled out of view.
+ */
+export function reconcileCalendarDatesOnTodayChange(
+  cursorDate: string,
+  selectedDate: string,
+  prevToday: string,
+  nextToday: string,
+): { cursorDate: string; selectedDate: string } {
+  if (cursorDate === prevToday && selectedDate === prevToday) {
+    return { cursorDate: nextToday, selectedDate: nextToday };
+  }
+  return { cursorDate, selectedDate };
+}
+
 /** Milliseconds until just past the next wall-clock minute boundary (for minute-aligned clocks). */
 export function msUntilNextMinute(nowMs: number): number {
   const remainder = ((nowMs % 60_000) + 60_000) % 60_000;

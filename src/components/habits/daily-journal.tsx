@@ -100,6 +100,7 @@ export function DailyJournal({
   const [saveState, setSaveState] = useState<KeySaveStatus>("saved");
 
   const activeDateRef = useRef(initialDate);
+  const pendingDateRef = useRef<string | null>(null);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const switchSeqRef = useRef(0);
@@ -182,44 +183,49 @@ export function DailyJournal({
     async (nextDate: string, syncUrl = true) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || nextDate === activeDateRef.current) return;
       const seq = (switchSeqRef.current += 1);
+      pendingDateRef.current = nextDate;
 
-      const flushed = await flushCurrentDate();
-      if (!flushed || seq !== switchSeqRef.current) return;
+      try {
+        const flushed = await flushCurrentDate();
+        if (!flushed || seq !== switchSeqRef.current) return;
 
-      let loaded: JournalEntryItem | null = null;
-      if (journalCacheRef.current.has(nextDate)) {
-        setLoadingDate(false);
-        loaded = journalCacheRef.current.get(nextDate) ?? null;
-      } else {
-        setLoadingDate(true);
-        try {
-          loaded = await fetchJournalEntry(nextDate);
-          journalCacheRef.current.set(nextDate, loaded);
-        } catch (cause) {
-          if (seq === switchSeqRef.current) {
-            notify(errorText(tRef.current, cause, tRef.current("journal.loadError")));
-            setLoadingDate(false);
+        let loaded: JournalEntryItem | null = null;
+        if (journalCacheRef.current.has(nextDate)) {
+          setLoadingDate(false);
+          loaded = journalCacheRef.current.get(nextDate) ?? null;
+        } else {
+          setLoadingDate(true);
+          try {
+            loaded = await fetchJournalEntry(nextDate);
+            journalCacheRef.current.set(nextDate, loaded);
+          } catch (cause) {
+            if (seq === switchSeqRef.current) {
+              notify(errorText(tRef.current, cause, tRef.current("journal.loadError")));
+              setLoadingDate(false);
+            }
+            return;
+          } finally {
+            if (seq === switchSeqRef.current) setLoadingDate(false);
           }
-          return;
-        } finally {
-          if (seq === switchSeqRef.current) setLoadingDate(false);
         }
-      }
 
-      if (seq !== switchSeqRef.current) return;
-      const effective = overlayUnsavedJournal(loaded, queueRef.current?.getUnsaved(nextDate) ?? null);
+        if (seq !== switchSeqRef.current) return;
+        const effective = overlayUnsavedJournal(loaded, queueRef.current?.getUnsaved(nextDate) ?? null);
 
-      activeDateRef.current = nextDate;
-      setSelectedDate(nextDate);
-      setSections(parseGuidedJournal(effective.content));
-      setMood(effective.mood);
-      setSaveState(queueRef.current?.getStatus(nextDate) ?? "saved");
+        activeDateRef.current = nextDate;
+        setSelectedDate(nextDate);
+        setSections(parseGuidedJournal(effective.content));
+        setMood(effective.mood);
+        setSaveState(queueRef.current?.getStatus(nextDate) ?? "saved");
 
-      if (syncUrl && isActiveRef.current && typeof window !== "undefined") {
-        const url = new URL(window.location.href);
-        url.searchParams.set("tab", "journal");
-        url.searchParams.set("date", nextDate);
-        window.history.replaceState(null, "", url.toString());
+        if (syncUrl && isActiveRef.current && typeof window !== "undefined") {
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", "journal");
+          url.searchParams.set("date", nextDate);
+          window.history.replaceState(null, "", url.toString());
+        }
+      } finally {
+        if (seq === switchSeqRef.current) pendingDateRef.current = null;
       }
     },
     [flushCurrentDate, journalCacheRef, notify],
@@ -264,15 +270,16 @@ export function DailyJournal({
   }, [isActive, urlDate, switchDate]);
 
   // Sync default journal date when SSR updates initialDate (e.g. after TimezoneSync refreshes),
-  // unless an explicit ?date= URL param is active or the user already has unsaved edits on the old date.
+  // unless an explicit ?date= URL param is active, a date switch is in flight, or edits are unsaved.
   const prevInitialDateRef = useRef(initialDate);
   useEffect(() => {
     const prevInitial = prevInitialDateRef.current;
     if (prevInitial === initialDate) return;
     prevInitialDateRef.current = initialDate;
     if (urlDate || queueRef.current?.getUnsaved(prevInitial)) return;
-    const nextDate = reconcileDateOnTodayChange(activeDateRef.current, prevInitial, initialDate);
-    if (nextDate === activeDateRef.current) return;
+    const effectiveDate = pendingDateRef.current ?? activeDateRef.current;
+    const nextDate = reconcileDateOnTodayChange(effectiveDate, prevInitial, initialDate);
+    if (nextDate === effectiveDate) return;
     if (!journalCacheRef.current.has(nextDate)) {
       journalCacheRef.current.set(nextDate, serverEntry);
     }

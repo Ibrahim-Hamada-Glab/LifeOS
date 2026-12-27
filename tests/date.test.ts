@@ -16,6 +16,7 @@ import {
   msUntilNextMinute,
   nextRecurrenceDate,
   parseTimeZone,
+  reconcileCalendarDatesOnTodayChange,
   reconcileDateOnTodayChange,
   TIMEZONE_COOKIE,
   toDateInTimeZone,
@@ -215,6 +216,20 @@ describe("IANA timezone handling and DST boundaries", () => {
 
     expect(reconcileDateOnTodayChange("2026-12-27", "2026-12-27", "2026-12-26")).toBe("2026-12-26");
     expect(reconcileDateOnTodayChange("2026-12-10", "2026-12-27", "2026-12-26")).toBe("2026-12-10");
+
+    // Calendar keeps cursorDate + selectedDate coupled: both move only when both were still on prevToday.
+    expect(reconcileCalendarDatesOnTodayChange("2026-12-31", "2026-12-31", "2026-12-31", "2027-01-01")).toEqual({
+      cursorDate: "2027-01-01",
+      selectedDate: "2027-01-01",
+    });
+    expect(reconcileCalendarDatesOnTodayChange("2026-12-31", "2026-12-15", "2026-12-31", "2027-01-01")).toEqual({
+      cursorDate: "2026-12-31",
+      selectedDate: "2026-12-15",
+    });
+    expect(reconcileCalendarDatesOnTodayChange("2026-11-01", "2026-12-31", "2026-12-31", "2027-01-01")).toEqual({
+      cursorDate: "2026-11-01",
+      selectedDate: "2026-12-31",
+    });
 
     vi.useFakeTimers();
     try {
