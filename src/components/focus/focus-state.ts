@@ -13,9 +13,11 @@ export const FOCUS_PRESETS: Record<FocusPreset, { minutes: number; mode: FocusMo
 
 export const FOCUS_SESSION_STORAGE_KEY = "lifeos.focus.active";
 export const FOCUS_COMPLETED_RUN_STORAGE_KEY = "lifeos.focus.lastCompleted";
+export const FOCUS_COMPLETE_LOCK_STORAGE_KEY = "lifeos.focus.complete.lock";
 export const FOCUS_POSITION_STORAGE_KEY = "lifeos.focus.position";
 
 export const TIMER_VIEWPORT_MARGIN = 16;
+export const MAX_COMPLETED_RUN_HISTORY = 50;
 
 export type ActiveFocusSession = {
   instanceId: number;
@@ -49,6 +51,17 @@ export type CompletedFocusRunRecord = {
   completedAtMs: number;
 };
 
+export type CompletedRunsState = {
+  scope: string;
+  latest: CompletedFocusRunRecord;
+  recentRunIds: string[];
+};
+
+export type ParsedCompletedRunsResult = {
+  state: CompletedRunsState | null;
+  invalidOrMismatched: boolean;
+};
+
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export type TimerPosition = {
@@ -74,6 +87,14 @@ export function resolveFocusStorageScope(tenantId: string | null, ownerTenant: s
 export function effectiveFocusScope(pathname: string, storageScope: string | null, loggedOut: boolean): string | null {
   if (loggedOut || pathname === "/login") return null;
   return storageScope;
+}
+
+/**
+ * Returns true when browser-stored tenant focus data must be cleared immediately:
+ * either there is no active authenticated server session (e.g. expired guest on /login) or logout triggered.
+ */
+export function shouldClearStoredFocusOnMount(storageScope: string | null, loggedOut: boolean): boolean {
+  return storageScope === null || loggedOut;
 }
 
 export function shouldPersistFocusSession(
@@ -253,50 +274,256 @@ export function readStoredFocusRaw(
   return { raw: null, migratedFromLegacy: false };
 }
 
-export function serializeCompletedRunRecord(record: CompletedFocusRunRecord): string {
-  return JSON.stringify(record);
+function parseSingleCompletedRecord(
+  candidate: unknown,
+  expectedScope: string,
+): CompletedFocusRunRecord | null {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+  const parsed = candidate as Partial<CompletedFocusRunRecord>;
+  if (parsed.scope !== expectedScope || typeof parsed.runId !== "string" || !parsed.runId) return null;
+  if (parsed.mode !== "focus" && parsed.mode !== "break") return null;
+  if (typeof parsed.addedMinutes !== "number" || !Number.isFinite(parsed.addedMinutes)) return null;
+  if (typeof parsed.completedAtMs !== "number" || !Number.isFinite(parsed.completedAtMs)) return null;
+  const completedAt =
+    typeof parsed.completedAt === "string" && Number.isFinite(Date.parse(parsed.completedAt))
+      ? parsed.completedAt
+      : new Date(parsed.completedAtMs).toISOString();
+  return {
+    scope: parsed.scope,
+    runId: parsed.runId,
+    mode: parsed.mode,
+    taskId: typeof parsed.taskId === "string" ? parsed.taskId : null,
+    addedMinutes: parsed.addedMinutes,
+    taskTotalFocusMinutes:
+      typeof parsed.taskTotalFocusMinutes === "number" && Number.isFinite(parsed.taskTotalFocusMinutes)
+        ? parsed.taskTotalFocusMinutes
+        : null,
+    completedAt,
+    completedAtMs: parsed.completedAtMs,
+  };
 }
 
-export function parseCompletedRunRecord(
-  raw: string | null,
-  expectedScope: string | null,
-): CompletedFocusRunRecord | null {
-  if (!raw || !expectedScope) return null;
+export function recordCompletedRun(
+  prev: CompletedRunsState | null,
+  record: CompletedFocusRunRecord,
+): CompletedRunsState {
+  const existingIds = prev && prev.scope === record.scope ? prev.recentRunIds : [];
+  const recentRunIds = [record.runId, ...existingIds.filter((id) => id !== record.runId)].slice(
+    0,
+    MAX_COMPLETED_RUN_HISTORY,
+  );
+  return {
+    scope: record.scope,
+    latest: record,
+    recentRunIds,
+  };
+}
+
+export function serializeCompletedRunsState(state: CompletedRunsState): string {
+  return JSON.stringify(state);
+}
+
+/**
+ * Parses the tenant-scoped completed-runs history (and transparently reads legacy single-record payloads).
+ * Flags `invalidOrMismatched: true` when corrupt or belonging to another tenant so callers can remove stale data.
+ */
+export function parseCompletedRunsState(raw: string | null, expectedScope: string | null): ParsedCompletedRunsResult {
+  if (!raw || !expectedScope) return { state: null, invalidOrMismatched: false };
   try {
-    const parsed = JSON.parse(raw) as Partial<CompletedFocusRunRecord>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    if (parsed.scope !== expectedScope || typeof parsed.runId !== "string" || !parsed.runId) return null;
-    if (parsed.mode !== "focus" && parsed.mode !== "break") return null;
-    if (typeof parsed.addedMinutes !== "number" || !Number.isFinite(parsed.addedMinutes)) return null;
-    if (typeof parsed.completedAtMs !== "number" || !Number.isFinite(parsed.completedAtMs)) return null;
-    const completedAt =
-      typeof parsed.completedAt === "string" && Number.isFinite(Date.parse(parsed.completedAt))
-        ? parsed.completedAt
-        : new Date(parsed.completedAtMs).toISOString();
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { state: null, invalidOrMismatched: true };
+    }
+    if (parsed.scope !== expectedScope) {
+      return { state: null, invalidOrMismatched: true };
+    }
+    if ("latest" in parsed) {
+      const latest = parseSingleCompletedRecord(parsed.latest, expectedScope);
+      if (!latest) return { state: null, invalidOrMismatched: true };
+      const rawIds = Array.isArray(parsed.recentRunIds) ? parsed.recentRunIds : [];
+      const seen = new Set<string>([latest.runId]);
+      const recentRunIds = [latest.runId];
+      for (const item of rawIds) {
+        if (typeof item === "string" && item && !seen.has(item)) {
+          seen.add(item);
+          recentRunIds.push(item);
+          if (recentRunIds.length >= MAX_COMPLETED_RUN_HISTORY) break;
+        }
+      }
+      return { state: { scope: expectedScope, latest, recentRunIds }, invalidOrMismatched: false };
+    }
+    // Legacy single-record format fallback.
+    const legacy = parseSingleCompletedRecord(parsed, expectedScope);
+    if (!legacy) return { state: null, invalidOrMismatched: true };
     return {
-      scope: parsed.scope,
-      runId: parsed.runId,
-      mode: parsed.mode,
-      taskId: typeof parsed.taskId === "string" ? parsed.taskId : null,
-      addedMinutes: parsed.addedMinutes,
-      taskTotalFocusMinutes:
-        typeof parsed.taskTotalFocusMinutes === "number" && Number.isFinite(parsed.taskTotalFocusMinutes)
-          ? parsed.taskTotalFocusMinutes
-          : null,
-      completedAt,
-      completedAtMs: parsed.completedAtMs,
+      state: { scope: expectedScope, latest: legacy, recentRunIds: [legacy.runId] },
+      invalidOrMismatched: false,
     };
   } catch {
-    return null;
+    return { state: null, invalidOrMismatched: true };
   }
 }
 
 export function isRunAlreadyCompleted(
-  record: CompletedFocusRunRecord | null,
+  state: CompletedRunsState | null,
   expectedScope: string,
   runId: string,
 ): boolean {
-  return Boolean(record && record.scope === expectedScope && record.runId === runId);
+  return Boolean(
+    state &&
+      state.scope === expectedScope &&
+      (state.latest.runId === runId || state.recentRunIds.includes(runId)),
+  );
+}
+
+/**
+ * Checks whether a tab's in-memory `currentRunId` has been superseded or cleared in shared `localStorage`
+ * (for example, while this tab was suspended in the background across other completions or a dismissal).
+ */
+export function isPersistedRunStale(
+  storedRaw: string | null,
+  expectedScope: string,
+  currentRunId: string,
+  hadPersistedSnapshot: boolean,
+  nowMs: number,
+): boolean {
+  if (!storedRaw) return hadPersistedSnapshot;
+  const hydrated = hydrateStoredFocusSession(storedRaw, expectedScope, nowMs, 0);
+  if (hydrated.invalidOrMismatched) return false;
+  return Boolean(hydrated.session && hydrated.session.runId !== currentRunId);
+}
+
+export type StorageLeaseLockOptions = {
+  leaseMs?: number;
+  settleMs?: number;
+  retryMs?: number;
+  jitterMs?: number;
+  timeoutMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  nextOwnerId?: () => string;
+};
+
+type StoredLeaseLock = {
+  owner: string;
+  expiresAt: number;
+};
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Best-effort cross-tab mutex built on `localStorage` leases for browsers/contexts where Web Locks
+ * (`navigator.locks`) are unavailable. Renews the lease while `work` runs and cleans up on completion.
+ * Returns `true` if `work` ran, or `false` if another live tab held the lock past `timeoutMs`.
+ */
+export async function withStorageLeaseLock(
+  storage: StorageLike | null,
+  work: () => Promise<void>,
+  options: StorageLeaseLockOptions = {},
+): Promise<boolean> {
+  if (!storage) {
+    await work();
+    return true;
+  }
+
+  const leaseMs = options.leaseMs ?? 15_000;
+  const settleMs = options.settleMs ?? 25;
+  const retryMs = options.retryMs ?? 45;
+  const jitterMs = options.jitterMs ?? 35;
+  const timeoutMs = options.timeoutMs ?? 35_000;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
+  const owner = (options.nextOwnerId ?? generateFocusRunId)();
+
+  const readLock = (): StoredLeaseLock | null => {
+    const raw = storage.getItem(FOCUS_COMPLETE_LOCK_STORAGE_KEY);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<StoredLeaseLock>;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        typeof parsed.owner === "string" &&
+        parsed.owner.length > 0 &&
+        typeof parsed.expiresAt === "number" &&
+        Number.isFinite(parsed.expiresAt)
+      ) {
+        return { owner: parsed.owner, expiresAt: parsed.expiresAt };
+      }
+    } catch {
+      // Corrupt lease payload can be reclaimed.
+    }
+    return null;
+  };
+
+  const deadline = now() + timeoutMs;
+  while (now() < deadline) {
+    let existing: StoredLeaseLock | null;
+    try {
+      existing = readLock();
+    } catch {
+      await work();
+      return true;
+    }
+
+    if (!existing || existing.expiresAt <= now()) {
+      try {
+        storage.setItem(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner, expiresAt: now() + leaseMs }));
+      } catch {
+        await work();
+        return true;
+      }
+
+      if (settleMs > 0) await sleep(settleMs);
+
+      let confirmed: StoredLeaseLock | null;
+      try {
+        confirmed = readLock();
+      } catch {
+        await work();
+        return true;
+      }
+
+      if (confirmed?.owner === owner) {
+        const renewEvery = Math.max(100, Math.floor(leaseMs / 3));
+        const heartbeat =
+          leaseMs > 0
+            ? setInterval(() => {
+                try {
+                  if (readLock()?.owner === owner) {
+                    storage.setItem(
+                      FOCUS_COMPLETE_LOCK_STORAGE_KEY,
+                      JSON.stringify({ owner, expiresAt: now() + leaseMs }),
+                    );
+                  }
+                } catch {
+                  // Non-fatal
+                }
+              }, renewEvery)
+            : null;
+        try {
+          await work();
+        } finally {
+          if (heartbeat) clearInterval(heartbeat);
+          try {
+            if (readLock()?.owner === owner) {
+              storage.removeItem(FOCUS_COMPLETE_LOCK_STORAGE_KEY);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+        return true;
+      }
+    }
+
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    const waitMs = Math.min(remaining, retryMs + (jitterMs > 0 ? Math.floor(Math.random() * jitterMs) : 0));
+    await sleep(Math.max(1, waitMs));
+  }
+
+  return false;
 }
 
 export type HydratedFocusResult = {
@@ -434,7 +661,7 @@ export function clampTimerPosition(
   return { x: Math.round(clampedX), y: Math.round(clampedY) };
 }
 
-/** Cycles a floating timer to the next viewport corner (accessible single-click non-drag fallback). */
+/** Cycles a floating timer to the next distinct viewport corner (accessible single-click non-drag fallback). */
 export function nextTimerCornerPosition(
   current: TimerPosition,
   panelWidth: number,
@@ -443,17 +670,26 @@ export function nextTimerCornerPosition(
   viewportHeight: number,
   margin: number = TIMER_VIEWPORT_MARGIN,
 ): TimerPosition {
-  const left = margin;
-  const top = margin;
-  const right = Math.max(margin, viewportWidth - panelWidth - margin);
-  const bottom = Math.max(margin, viewportHeight - panelHeight - margin);
-  const corners: TimerPosition[] = [
-    { x: Math.round(right), y: Math.round(bottom) },
-    { x: Math.round(right), y: Math.round(top) },
-    { x: Math.round(left), y: Math.round(top) },
-    { x: Math.round(left), y: Math.round(bottom) },
+  const safeMargin = Math.max(0, margin);
+  const safePanelW = Math.max(0, panelWidth);
+  const safePanelH = Math.max(0, panelHeight);
+  const left = Math.round(safeMargin);
+  const top = Math.round(safeMargin);
+  const right = Math.round(Math.max(safeMargin, viewportWidth - safePanelW - safeMargin));
+  const bottom = Math.round(Math.max(safeMargin, viewportHeight - safePanelH - safeMargin));
+  const candidates: TimerPosition[] = [
+    { x: right, y: bottom },
+    { x: right, y: top },
+    { x: left, y: top },
+    { x: left, y: bottom },
   ];
-  // Find whichever corner is closest to `current`, then move to the next one clockwise/counter-clockwise.
+  // Deduplicate identical corners on narrow or short viewports so cycling never stalls on a repeated coordinate.
+  const corners: TimerPosition[] = [];
+  for (const corner of candidates) {
+    if (!corners.some((existing) => existing.x === corner.x && existing.y === corner.y)) {
+      corners.push(corner);
+    }
+  }
   let nearestIndex = 0;
   let nearestDist = Number.POSITIVE_INFINITY;
   for (let i = 0; i < corners.length; i += 1) {

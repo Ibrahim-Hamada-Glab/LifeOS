@@ -6,24 +6,30 @@ import {
   countsTowardTodayFocus,
   detachFocusTask,
   effectiveFocusScope,
+  FOCUS_COMPLETE_LOCK_STORAGE_KEY,
   FOCUS_SESSION_STORAGE_KEY,
   formatClock,
   hydrateStoredFocusSession,
+  isPersistedRunStale,
   isRunAlreadyCompleted,
+  MAX_COMPLETED_RUN_HISTORY,
   nextTimerCornerPosition,
-  parseCompletedRunRecord,
+  parseCompletedRunsState,
   parseStoredTimerPosition,
   readStoredFocusRaw,
+  recordCompletedRun,
   resetFocusSession,
   resolveFocusCompletedAt,
   resolveFocusStorageScope,
   resumeFocusSession,
   saveFocusWithDeletedTaskFallback,
-  serializeCompletedRunRecord,
+  serializeCompletedRunsState,
   serializeFocusSession,
   serializeTimerPosition,
+  shouldClearStoredFocusOnMount,
   shouldPersistFocusSession,
   transitionAfterFocusComplete,
+  withStorageLeaseLock,
   type ActiveFocusSession,
   type CompletedFocusRunRecord,
   type StorageLike,
@@ -108,6 +114,12 @@ describe("focus state machine & storage scope helpers", () => {
     expect(effectiveFocusScope("/login", "owner", false)).toBeNull();
     expect(effectiveFocusScope("/login", "guest:g-123", false)).toBeNull();
     expect(effectiveFocusScope("/tasks", "owner", true)).toBeNull();
+
+    // Unauthenticated mount (e.g. expired guest on /login) or explicit logout clears stored tenant focus keys.
+    expect(shouldClearStoredFocusOnMount(null, false)).toBe(true);
+    expect(shouldClearStoredFocusOnMount("guest:g-123", true)).toBe(true);
+    expect(shouldClearStoredFocusOnMount("guest:g-123", false)).toBe(false);
+    expect(shouldClearStoredFocusOnMount("owner", false)).toBe(false);
 
     // Persistence must stay off on initial mount commit before hydration commits (Strict Mode safe) and while saving.
     expect(shouldPersistFocusSession("owner", null)).toBe(false);
@@ -253,23 +265,136 @@ describe("focus state machine & storage scope helpers", () => {
     // Breaks never count toward today's focus total.
     expect(countsTowardTodayFocus("break", "2026-06-15T20:30:00.000Z", Date.parse("2026-06-15T20:45:00.000Z"), "Africa/Cairo")).toBe(false);
 
-    const record: CompletedFocusRunRecord = {
+    const makeRecord = (runId: string, ms = expiredAtMs): CompletedFocusRunRecord => ({
       scope: "owner",
-      runId: "run-99",
+      runId,
       mode: "focus",
       taskId: "task-1",
       addedMinutes: 25,
       taskTotalFocusMinutes: 50,
       completedAt: "2026-06-15T10:25:00.000Z",
-      completedAtMs: expiredAtMs,
+      completedAtMs: ms,
+    });
+
+    // Retains bounded history of completed runIds so a suspended tab waking after newer runs still deduplicates.
+    let history = recordCompletedRun(null, makeRecord("run-1"));
+    history = recordCompletedRun(history, makeRecord("run-2"));
+    history = recordCompletedRun(history, makeRecord("run-3"));
+    const serialized = serializeCompletedRunsState(history);
+    const parsed = parseCompletedRunsState(serialized, "owner");
+    expect(parsed.invalidOrMismatched).toBe(false);
+    expect(parsed.state?.latest.runId).toBe("run-3");
+    expect(isRunAlreadyCompleted(parsed.state, "owner", "run-1")).toBe(true);
+    expect(isRunAlreadyCompleted(parsed.state, "owner", "run-2")).toBe(true);
+    expect(isRunAlreadyCompleted(parsed.state, "owner", "run-3")).toBe(true);
+    expect(isRunAlreadyCompleted(parsed.state, "owner", "run-999")).toBe(false);
+
+    // Caps history at MAX_COMPLETED_RUN_HISTORY and rejects mismatched tenant scopes or corrupt JSON.
+    let capped = history;
+    for (let i = 4; i <= MAX_COMPLETED_RUN_HISTORY + 10; i += 1) {
+      capped = recordCompletedRun(capped, makeRecord(`run-${i}`));
+    }
+    expect(capped.recentRunIds).toHaveLength(MAX_COMPLETED_RUN_HISTORY);
+    expect(isRunAlreadyCompleted(capped, "owner", `run-${MAX_COMPLETED_RUN_HISTORY + 10}`)).toBe(true);
+    expect(isRunAlreadyCompleted(capped, "owner", "run-1")).toBe(false);
+
+    // Backward-compatibly parses legacy single-record completed payloads.
+    const legacyParsed = parseCompletedRunsState(JSON.stringify(makeRecord("legacy-run")), "owner");
+    expect(legacyParsed.invalidOrMismatched).toBe(false);
+    expect(isRunAlreadyCompleted(legacyParsed.state, "owner", "legacy-run")).toBe(true);
+
+    // Flags scope mismatch and corrupt JSON so tenant-switch hydration cleans up localStorage.
+    expect(parseCompletedRunsState(serialized, "guest:xyz")).toEqual({ state: null, invalidOrMismatched: true });
+    expect(parseCompletedRunsState("{invalid", "owner")).toEqual({ state: null, invalidOrMismatched: true });
+    expect(parseCompletedRunsState(null, "owner")).toEqual({ state: null, invalidOrMismatched: false });
+
+    // Stale persisted-run detection catches suspended tabs even if another tab dismissed or started a newer run.
+    const rawRun1 = serializeFocusSession("owner", baseSession);
+    const rawRun2 = serializeFocusSession("owner", { ...baseSession, runId: "run-2" });
+    expect(isPersistedRunStale(rawRun1, "owner", "run-1", true, 1_700_000_000_000)).toBe(false);
+    expect(isPersistedRunStale(rawRun2, "owner", "run-1", true, 1_700_000_000_000)).toBe(true);
+    expect(isPersistedRunStale(null, "owner", "run-1", true, 1_700_000_000_000)).toBe(true);
+    expect(isPersistedRunStale(null, "owner", "run-1", false, 1_700_000_000_000)).toBe(false);
+  });
+
+  it("serializes cross-tab completion via localStorage lease fallback when Web Locks are unavailable", async () => {
+    const map = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => map.set(k, v),
+      removeItem: (k) => {
+        map.delete(k);
+      },
     };
-    const serialized = serializeCompletedRunRecord(record);
-    const parsed = parseCompletedRunRecord(serialized, "owner");
-    expect(parsed).toEqual(record);
-    expect(isRunAlreadyCompleted(parsed, "owner", "run-99")).toBe(true);
-    expect(isRunAlreadyCompleted(parsed, "owner", "run-100")).toBe(false);
-    expect(parseCompletedRunRecord(serialized, "guest:xyz")).toBeNull();
-    expect(parseCompletedRunRecord("{invalid", "owner")).toBeNull();
+
+    let activeCount = 0;
+    let maxConcurrent = 0;
+    const order: string[] = [];
+
+    const runWork = (label: string) =>
+      withStorageLeaseLock(
+        storage,
+        async () => {
+          activeCount += 1;
+          maxConcurrent = Math.max(maxConcurrent, activeCount);
+          order.push(`${label}:start`);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          order.push(`${label}:end`);
+          activeCount -= 1;
+        },
+        { leaseMs: 500, settleMs: 10, retryMs: 10, jitterMs: 5, timeoutMs: 1000, nextOwnerId: () => `owner-${label}` },
+      );
+
+    const [okA, okB] = await Promise.all([runWork("A"), runWork("B")]);
+    expect(okA).toBe(true);
+    expect(okB).toBe(true);
+    expect(maxConcurrent).toBe(1);
+    expect(order[0].endsWith(":start")).toBe(true);
+    expect(order[1].endsWith(":end")).toBe(true);
+    expect(order[2].endsWith(":start")).toBe(true);
+    expect(order[3].endsWith(":end")).toBe(true);
+    expect(map.has(FOCUS_COMPLETE_LOCK_STORAGE_KEY)).toBe(false);
+
+    // Reclaims an expired lease left behind by a crashed tab and releases on error.
+    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "crashed-tab", expiresAt: Date.now() - 1000 }));
+    await expect(
+      withStorageLeaseLock(
+        storage,
+        async () => {
+          throw new Error("boom");
+        },
+        { leaseMs: 500, settleMs: 5, retryMs: 5, jitterMs: 0, timeoutMs: 500, nextOwnerId: () => "owner-recover" },
+      ),
+    ).rejects.toThrow("boom");
+    expect(map.has(FOCUS_COMPLETE_LOCK_STORAGE_KEY)).toBe(false);
+
+    // Returns false without running work if another live tab holds an unexpired lease past timeoutMs.
+    map.set(FOCUS_COMPLETE_LOCK_STORAGE_KEY, JSON.stringify({ owner: "live-tab", expiresAt: Date.now() + 60_000 }));
+    const blockedWork = vi.fn(async () => undefined);
+    const acquired = await withStorageLeaseLock(storage, blockedWork, {
+      leaseMs: 500,
+      settleMs: 5,
+      retryMs: 10,
+      jitterMs: 0,
+      timeoutMs: 35,
+      nextOwnerId: () => "owner-blocked",
+    });
+    expect(acquired).toBe(false);
+    expect(blockedWork).not.toHaveBeenCalled();
+
+    // Falls back gracefully when storage throws (e.g. restricted browsing context).
+    const throwingStorage: StorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+      removeItem: () => undefined,
+    };
+    const fallbackWork = vi.fn(async () => undefined);
+    expect(await withStorageLeaseLock(throwingStorage, fallbackWork)).toBe(true);
+    expect(fallbackWork).toHaveBeenCalledOnce();
   });
 
   it("preserves instanceId and runId on pause/resume, allocates fresh ids on restart/reset, and detaches deleted tasks", () => {
@@ -331,7 +456,7 @@ describe("focus state machine & storage scope helpers", () => {
     // Narrow viewport still stays anchored safely at the margin.
     expect(clampTimerPosition(100, 100, 320, 180, 300, 160)).toEqual({ x: 16, y: 16 });
 
-    // Cycling visits all 4 distinct corners clockwise/counter-clockwise around the viewport.
+    // Cycling visits all 4 distinct corners around a spacious viewport.
     const c1 = nextTimerCornerPosition({ x: 944, y: 524 }, 320, 180, 1280, 720);
     const c2 = nextTimerCornerPosition(c1, 320, 180, 1280, 720);
     const c3 = nextTimerCornerPosition(c2, 320, 180, 1280, 720);
@@ -342,6 +467,21 @@ describe("focus state machine & storage scope helpers", () => {
       { x: 16, y: 524 },
       { x: 944, y: 524 },
     ]);
+
+    // Narrow mobile viewport (right === left) alternates cleanly between bottom and top without stalling.
+    const narrowTop = nextTimerCornerPosition({ x: 16, y: 444 }, 320, 180, 352, 640);
+    const narrowBottom = nextTimerCornerPosition(narrowTop, 320, 180, 352, 640);
+    expect(narrowTop).toEqual({ x: 16, y: 16 });
+    expect(narrowBottom).toEqual({ x: 16, y: 444 });
+
+    // Short landscape viewport (bottom === top) alternates cleanly between right and left without stalling.
+    const shortLeft = nextTimerCornerPosition({ x: 944, y: 16 }, 320, 180, 1280, 200);
+    const shortRight = nextTimerCornerPosition(shortLeft, 320, 180, 1280, 200);
+    expect(shortLeft).toEqual({ x: 16, y: 16 });
+    expect(shortRight).toEqual({ x: 944, y: 16 });
+
+    // Tiny viewport where all corners collapse returns the single safe origin cleanly.
+    expect(nextTimerCornerPosition({ x: 16, y: 16 }, 320, 180, 300, 160)).toEqual({ x: 16, y: 16 });
 
     const raw = serializeTimerPosition({ x: 120.7, y: 84.2 });
     expect(parseStoredTimerPosition(raw)).toEqual({ x: 121, y: 84 });

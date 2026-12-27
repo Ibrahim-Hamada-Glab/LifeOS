@@ -65,9 +65,11 @@ export function FloatingMiniTimer() {
     panelWidth: number;
     panelHeight: number;
     moved: boolean;
+    captured: boolean;
     fromHandleButton: boolean;
     lastPosition: TimerPosition | null;
   } | null>(null);
+  const windowDragCleanupRef = useRef<(() => void) | null>(null);
   const positionRef = useRef<TimerPosition | null>(null);
   positionRef.current = position;
   const suppressHandleClickRef = useRef(false);
@@ -77,36 +79,6 @@ export function FloatingMiniTimer() {
     setAnnouncement(message);
     if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
     announceTimerRef.current = setTimeout(() => setAnnouncement(""), 1200);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
-      if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
-    },
-    [],
-  );
-
-  // Hydrate saved floating timer position from localStorage once after mount and keep it synced across tabs.
-  useEffect(() => {
-    setHydrated(true);
-    try {
-      const saved = parseStoredTimerPosition(localStorage.getItem(FOCUS_POSITION_STORAGE_KEY));
-      if (saved) setPosition(saved);
-    } catch {
-      // Non-fatal
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.storageArea && event.storageArea !== localStorage) return;
-      if (event.key === null) {
-        setPosition(null);
-        return;
-      }
-      if (event.key !== FOCUS_POSITION_STORAGE_KEY) return;
-      setPosition(parseStoredTimerPosition(event.newValue));
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const persistPosition = useCallback((next: TimerPosition | null) => {
@@ -126,85 +98,83 @@ export function FloatingMiniTimer() {
     return clampTimerPosition(x, y, width, height, window.innerWidth, window.innerHeight);
   }, []);
 
-  // Re-clamp saved position once the panel mounts, once a saved position hydrates, or when the viewport resizes.
+  const cancelActiveDrag = useCallback(() => {
+    windowDragCleanupRef.current?.();
+    windowDragCleanupRef.current = null;
+    const active = dragRef.current;
+    dragRef.current = null;
+    if (active?.captured) {
+      try {
+        panelRef.current?.releasePointerCapture(active.pointerId);
+      } catch {
+        // Non-fatal when element already unmounted or capture already released
+      }
+    }
+    setDragging(false);
+  }, []);
+
+  useEffect(
+    () => () => {
+      cancelActiveDrag();
+      if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
+      if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+    },
+    [cancelActiveDrag],
+  );
+
+  // Hydrate saved floating timer position from localStorage once after mount and keep it synced across tabs.
+  useEffect(() => {
+    setHydrated(true);
+    try {
+      const saved = parseStoredTimerPosition(localStorage.getItem(FOCUS_POSITION_STORAGE_KEY));
+      if (saved) setPosition(saved);
+    } catch {
+      // Non-fatal
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== localStorage) return;
+      if (event.key === null) {
+        setPosition(null);
+        return;
+      }
+      if (event.key !== FOCUS_POSITION_STORAGE_KEY) return;
+      // Clamp incoming coordinates in-memory for this viewport without overwriting another tab's stored position.
+      const parsed = parseStoredTimerPosition(event.newValue);
+      setPosition(parsed ? clampCurrentPanel(parsed.x, parsed.y) : null);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [clampCurrentPanel]);
+
+  // Clear any in-flight drag when the panel hides, and keep saved positions clamped inside the current viewport.
   const hasSession = Boolean(session);
   const hasPosition = position !== null;
   useEffect(() => {
-    if (!hasSession || !hasPosition) return;
+    if (!hasSession) {
+      cancelActiveDrag();
+      return;
+    }
+    if (!hasPosition) return;
     const reclamp = () => {
       const current = positionRef.current;
       if (!current) return;
       const clamped = clampCurrentPanel(current.x, current.y);
       if (clamped.x !== current.x || clamped.y !== current.y) {
-        persistPosition(clamped);
+        // Re-clamp in-memory on resize/hydration so shrinking one tab does not clobber larger-viewport coordinates.
+        setPosition(clamped);
       }
     };
     reclamp();
     window.addEventListener("resize", reclamp);
     return () => window.removeEventListener("resize", reclamp);
-  }, [hasSession, hasPosition, clampCurrentPanel, persistPosition]);
+  }, [hasSession, hasPosition, clampCurrentPanel, cancelActiveDrag]);
 
-  const handlePointerDown = useCallback((event: PointerEvent<HTMLElement>) => {
-    if (!event.isPrimary || event.button !== 0) return;
-    const target = event.target as HTMLElement | null;
-    const control = target?.closest("button, input, select, textarea, a");
-    const isDragHandleButton = Boolean(control?.hasAttribute("data-drag-handle"));
-    if (control && !isDragHandleButton) return;
-
-    const panel = panelRef.current;
-    if (!panel) return;
-    suppressHandleClickRef.current = false;
-    if (suppressResetTimerRef.current) {
-      clearTimeout(suppressResetTimerRef.current);
-      suppressResetTimerRef.current = null;
-    }
-
-    const rect = panel.getBoundingClientRect();
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-      panelWidth: rect.width,
-      panelHeight: rect.height,
-      moved: false,
-      fromHandleButton: isDragHandleButton,
-      lastPosition: null,
-    };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Non-fatal in synthetic environments
-    }
-  }, []);
-
-  const handlePointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
-    const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    const dx = event.clientX - active.startClientX;
-    const dy = event.clientY - active.startClientY;
-    if (!active.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
-      active.moved = true;
-      setDragging(true);
-    }
-    const clamped = clampTimerPosition(
-      event.clientX - active.offsetX,
-      event.clientY - active.offsetY,
-      active.panelWidth,
-      active.panelHeight,
-      window.innerWidth,
-      window.innerHeight,
-    );
-    active.lastPosition = clamped;
-    setPosition(clamped);
-  }, []);
-
-  const finishPointerDrag = useCallback(
-    (event: PointerEvent<HTMLElement>) => {
+  const completeDragByPointerId = useCallback(
+    (pointerId: number) => {
       const active = dragRef.current;
-      if (!active || active.pointerId !== event.pointerId) return;
+      if (!active || active.pointerId !== pointerId) return;
+      windowDragCleanupRef.current?.();
+      windowDragCleanupRef.current = null;
       dragRef.current = null;
       if (active.moved) {
         if (active.fromHandleButton) {
@@ -221,6 +191,90 @@ export function FloatingMiniTimer() {
       }
     },
     [persistPosition],
+  );
+
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      const control = target?.closest("button, input, select, textarea, a");
+      const isDragHandleButton = Boolean(control?.hasAttribute("data-drag-handle"));
+      if (control && !isDragHandleButton) return;
+
+      const panel = panelRef.current;
+      if (!panel) return;
+      cancelActiveDrag();
+      suppressHandleClickRef.current = false;
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = null;
+      }
+
+      const rect = panel.getBoundingClientRect();
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        offsetX: event.clientX - rect.left,
+        offsetY: event.clientY - rect.top,
+        panelWidth: rect.width,
+        panelHeight: rect.height,
+        moved: false,
+        captured: false,
+        fromHandleButton: isDragHandleButton,
+        lastPosition: null,
+      };
+
+      // Defer setPointerCapture until DRAG_THRESHOLD_PX is crossed so pointer taps on the grip button still fire click.
+      const onWindowPointerMove = (moveEvent: globalThis.PointerEvent) => {
+        const active = dragRef.current;
+        if (!active || active.pointerId !== moveEvent.pointerId) return;
+        const dx = moveEvent.clientX - active.startClientX;
+        const dy = moveEvent.clientY - active.startClientY;
+        if (!active.moved) {
+          if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+          active.moved = true;
+          setDragging(true);
+          try {
+            panelRef.current?.setPointerCapture(moveEvent.pointerId);
+            active.captured = true;
+          } catch {
+            // Non-fatal in synthetic environments
+          }
+        }
+        const clamped = clampTimerPosition(
+          moveEvent.clientX - active.offsetX,
+          moveEvent.clientY - active.offsetY,
+          active.panelWidth,
+          active.panelHeight,
+          window.innerWidth,
+          window.innerHeight,
+        );
+        active.lastPosition = clamped;
+        setPosition(clamped);
+      };
+
+      const onWindowPointerEnd = (endEvent: globalThis.PointerEvent) => {
+        completeDragByPointerId(endEvent.pointerId);
+      };
+
+      window.addEventListener("pointermove", onWindowPointerMove);
+      window.addEventListener("pointerup", onWindowPointerEnd);
+      window.addEventListener("pointercancel", onWindowPointerEnd);
+      windowDragCleanupRef.current = () => {
+        window.removeEventListener("pointermove", onWindowPointerMove);
+        window.removeEventListener("pointerup", onWindowPointerEnd);
+        window.removeEventListener("pointercancel", onWindowPointerEnd);
+      };
+    },
+    [cancelActiveDrag, completeDragByPointerId],
+  );
+
+  const handleLostPointerCapture = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      completeDragByPointerId(event.pointerId);
+    },
+    [completeDragByPointerId],
   );
 
   // Single click on the grip handle (without dragging) cycles cleanly between viewport corners.
@@ -310,10 +364,7 @@ export function FloatingMiniTimer() {
         ref={panelRef}
         aria-label={t("timerLabel")}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishPointerDrag}
-        onPointerCancel={finishPointerDrag}
-        onLostPointerCapture={finishPointerDrag}
+        onLostPointerCapture={handleLostPointerCapture}
         style={{
           ...(position ? { left: `${position.x}px`, top: `${position.y}px` } : {}),
           WebkitUserSelect: "none",
