@@ -43,6 +43,13 @@
       "when": 1798374102381,
       "tag": "0005_task_completed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798489446253,
+      "tag": "0006_next_fenris",
+      "breakpoints": true
     }
   ]
 }

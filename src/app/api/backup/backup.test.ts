@@ -9,6 +9,7 @@ import { chatMessages, chatSessions, settings } from "@/db/schema";
 import { createFocusSession } from "@/services/focus";
 import { listHabits, setHabitLog } from "@/services/habits";
 import { createInboxItem } from "@/services/inbox";
+import { createLesson } from "@/services/lessons";
 import { saveJournalEntry } from "@/services/journal";
 import { createPage, listPages, updatePage } from "@/services/pages";
 import { getSettings, updateSettings } from "@/services/settings";
@@ -43,6 +44,7 @@ beforeAll(async () => {
     completedAt: "2026-01-02T09:25:00.000Z",
   });
   await createInboxItem({ content: "Backup thought", source: "voice" });
+  await createLesson({ slug: "backup-lesson", title: "Backup lesson", html: "<p>Hi</p>" });
   await updateSettings({ theme: "light" });
   const session = await (await getDb()).insert(chatSessions).values({ title: "Chat" }).returning().get();
   await (await getDb())
@@ -112,6 +114,7 @@ it("runs newer migrations on an older backup", async () => {
   backup.schemaVersion = 1;
   delete backup.data.focusSessions;
   delete backup.data.inboxItems;
+  delete backup.data.lessons;
   backup.data.tasks = backup.data.tasks.map(
     ({ recurrenceRule: _r, recurrenceInterval: _i, totalFocusMinutes: _f, completedAt: _c, ...task }) => task,
   );
@@ -126,6 +129,13 @@ it("runs newer migrations on an older backup", async () => {
   expect(upgraded.tasks[0]).toMatchObject({ recurrenceRule: "none", recurrenceInterval: 1, totalFocusMinutes: 0 });
   expect(upgraded.focusSessions).toEqual([]);
   expect(upgraded.inboxItems).toEqual([]);
+  expect(upgraded.lessons).toEqual([]);
+});
+
+it("refuses a lesson whose slug is not safe in a link", async () => {
+  const backup = await exported();
+  backup.data.lessons[0].slug = "../api/pages";
+  expect((await post(backup)).status).toBe(400);
 });
 
 it("loads child rows before their parents after a migration that rebuilt a table", async () => {

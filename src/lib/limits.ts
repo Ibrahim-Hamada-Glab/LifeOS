@@ -7,6 +7,9 @@ export const MAX_SEARCH = 200;
 export const MAX_INBOX_CONTENT = 2000;
 export const MAX_FOCUS_MINUTES = 180;
 export const MAX_RECURRENCE_INTERVAL = 365;
+export const MAX_LESSON_SLUG = 100;
+/** The HTML of one lesson. Keeps lists of lessons and backups at a manageable size. */
+export const MAX_LESSON_CHARS = 500_000;
 
 /** Below the 4.5 MB that Vercel accepts in one request. */
 export const MAX_IMAGE_BYTES = 4_000_000;

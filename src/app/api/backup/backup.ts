@@ -12,7 +12,7 @@ import * as schema from "@/db/schema";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 import { parseSettings } from "@/services/settings";
-import { colorSchema, dateSchema, tagsSchema } from "@/services/validation";
+import { colorSchema, dateSchema, lessonSlugSchema, tagsSchema } from "@/services/validation";
 
 /** Version of the file layout. Changes to the database are covered by schemaVersion. */
 const FORMAT_VERSION = 1;
@@ -58,6 +58,7 @@ export type Backup = z.infer<typeof backupSchema>;
 const FORMATS: Record<string, z.ZodType> = {
   tags: tagsSchema,
   color: colorSchema,
+  slug: lessonSlugSchema,
   date: dateSchema,
   dueDate: dateSchema,
   targetDate: dateSchema,
