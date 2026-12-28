@@ -1,10 +1,12 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { DELETE } from "@/app/api/lessons/[slug]/route";
+import { GET as readRaw } from "@/app/lessons/[slug]/raw/route";
 import { blocksToMarkdown, markdownToBlocks } from "@/components/notes/blocks";
 import { getDb } from "@/db/client";
-import { lessonLink, lessonSlugIn } from "@/lib/lesson";
+import { LESSON_LINK_PATTERN, lessonLink, lessonRawPath, lessonSlugIn } from "@/lib/lesson";
 import { MAX_LESSON_CHARS } from "@/lib/limits";
 import { runAsTenant } from "@/lib/tenant";
 import { GuestNotAllowedError, InvalidInputError, NotFoundError } from "@/services/errors";
@@ -19,10 +21,14 @@ import {
   updateLessonSchema,
 } from "@/services/lessons";
 
+/** Stands in for the cookies of a real request, which only exist inside Next.js. Here nobody is logged in. */
+vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined }) }));
+
 beforeAll(() => {
   // Read when the first service call opens the database.
   process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-lessons-")), "test.db");
 });
+afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => {
   (await getDb()).$client.close();
 });
@@ -31,6 +37,11 @@ describe("lesson links in notes", () => {
   it("reads the slug of a lesson link", () => {
     expect(lessonSlugIn("[[lesson:how-llms-read-text]]")).toBe("how-llms-read-text");
     expect(lessonSlugIn(lessonLink("intro-2"))).toBe("intro-2");
+  });
+
+  it("finds the same links inside a longer text", () => {
+    const text = `See ${lessonLink("intro-2")}, [[lesson:Upper]] and ${lessonLink("a")}.`;
+    expect(text.match(new RegExp(LESSON_LINK_PATTERN, "g"))).toEqual([lessonLink("intro-2"), lessonLink("a")]);
   });
 
   it.each([
@@ -115,5 +126,66 @@ describe("stored lessons", () => {
       () => deleteLesson("a"),
     ];
     for (const work of works) await expect(runAsTenant("guest-1", work)).rejects.toThrow(GuestNotAllowedError);
+  });
+});
+
+describe("the address of a lesson's HTML", () => {
+  const HTML = "<!doctype html><title>\u0645\u0631\u062d\u0628\u0627</title><script>globalThis.lessonRan = true</script>\n";
+  const raw = (slug: string, destination: string | null = "iframe") =>
+    readRaw(
+      new Request(`http://localhost${lessonRawPath(slug)}`, {
+        headers: destination ? { "sec-fetch-dest": destination } : {},
+      }),
+      { params: Promise.resolve({ slug }) },
+    );
+  const remove = (slug: string) =>
+    DELETE(new Request(`http://localhost/api/lessons/${slug}`, { method: "DELETE" }), { params: Promise.resolve({ slug }) });
+
+  beforeAll(() => createLesson({ slug: "raw", title: "Raw", html: HTML }));
+
+  it("returns the HTML unchanged, without running it", async () => {
+    const response = await raw("raw");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(HTML);
+    expect(globalThis).not.toHaveProperty("lessonRan");
+  });
+
+  it("sends a sandbox without the LifeOS origin or a network", async () => {
+    const { headers } = await raw("raw");
+    // Written out in full, so any change to the policy has to be made here as well.
+    expect(headers.get("content-security-policy")).toBe(
+      "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; " +
+        "style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'",
+    );
+    expect(headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("referrer-policy")).toBe("no-referrer");
+    expect(headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it.each(["document", "empty", null])("sends %s requests to the LifeOS page instead", async (destination) => {
+    const response = await raw("raw", destination);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("/lessons/raw");
+    expect(await response.text()).toBe("");
+  });
+
+  it("answers 404 for an unknown lesson", async () => {
+    expect((await raw("nope")).status).toBe(404);
+    expect((await remove("nope")).status).toBe(404);
+  });
+
+  it("refuses guests and visitors who are not logged in, even without the proxy", async () => {
+    expect((await runAsTenant("guest-1", () => raw("raw"))).status).toBe(403);
+    expect((await runAsTenant("guest-1", () => remove("raw"))).status).toBe(403);
+    vi.stubEnv("APP_PASSWORD", "correct horse");
+    expect((await raw("raw")).status).toBe(401);
+    expect((await remove("raw")).status).toBe(401);
+  });
+
+  it("deletes a lesson", async () => {
+    await createLesson({ slug: "gone", title: "Gone", html: "x" });
+    expect((await remove("gone")).status).toBe(204);
+    expect((await raw("gone")).status).toBe(404);
   });
 });

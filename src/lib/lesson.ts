@@ -3,11 +3,12 @@ const SLUG = "[a-z0-9]+(?:-[a-z0-9]+)*";
 /** Lowercase words joined by single hyphens, so a slug is always one safe part of a URL. */
 export const LESSON_SLUG_RE = new RegExp(`^${SLUG}$`);
 
-/** A link to a lesson inside a note: [[lesson:slug]]. For use in larger patterns, so it has no groups to capture. */
-export const LESSON_LINK_PATTERN = `\\[\\[lesson:${SLUG}\\]\\]`;
-
 const LINK_START = "[[lesson:";
 const LINK_END = "]]";
+const escapeBrackets = (text: string) => text.replace(/[[\]]/g, "\\$&");
+
+/** A link to a lesson inside a note: [[lesson:slug]]. For use in larger patterns, so it has no groups to capture. */
+export const LESSON_LINK_PATTERN = `${escapeBrackets(LINK_START)}${SLUG}${escapeBrackets(LINK_END)}`;
 
 export const lessonLink = (slug: string) => `${LINK_START}${slug}${LINK_END}`;
 
@@ -20,12 +21,13 @@ export function lessonSlugIn(text: string): string | null {
 
 export const lessonPath = (slug: string) => `/lessons/${slug}`;
 
-/** The only address that returns a lesson's own HTML. */
+/** The only address that returns a lesson's own HTML, and only to an iframe. */
 export const lessonRawPath = (slug: string) => `${lessonPath(slug)}/raw`;
 
 /**
  * Sent with a lesson's HTML. The sandbox gives it an origin of its own, so its script cannot use the LifeOS
- * login or read LifeOS data, also when it is opened outside the iframe. The rest leaves it without a network.
+ * login or read LifeOS data. The rest stops requests and files from other addresses. It does not stop WebRTC,
+ * or a script that moves its own frame. The frame-src rule in src/app/layout.tsx limits the last one to LifeOS.
  */
 export const LESSON_CSP = [
   "sandbox allow-scripts",

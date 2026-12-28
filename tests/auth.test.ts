@@ -74,6 +74,11 @@ describe("proxy with a password", () => {
     expect(response.headers.get("location")).toContain("/login");
   });
 
+  it.each(["/lessons", "/lessons/a", "/lessons/a/raw"])("hides %s from visitors without a login", (path) => {
+    expect(visit(path).headers.get("location")).toBe(`https://${HOST}/login?next=${encodeURIComponent(path)}`);
+    expect(passes(visit(path, createSession()))).toBe(true);
+  });
+
   it("lets a logged-in visitor through and skips the login page", () => {
     const session = createSession();
     expect(passes(visit("/notes", session))).toBe(true);
@@ -92,7 +97,7 @@ describe("guests", () => {
     expect(passes(visitAsGuest(path))).toBe(true);
   });
 
-  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/uploads", "/uploads/a.png"])("refuses %s", (path) => {
+  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/uploads", "/uploads/a.png", "/lessons", "/lessons/a", "/lessons/a/raw", "/api/lessons/a"])("refuses %s", (path) => {
     expect(visitAsGuest(path).status).toBe(403);
   });
 
