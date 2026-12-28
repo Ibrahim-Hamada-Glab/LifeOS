@@ -35,7 +35,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { LESSON_LINK_PATTERN, lessonPath, lessonSlugIn } from "@/lib/lesson";
 import { IMAGE_TYPES } from "@/lib/limits";
 import {
   computeNumberedIndices,
@@ -138,10 +140,26 @@ function AutoTextarea({
   );
 }
 
-/** Safe React inline Markdown renderer (no innerHTML): supports **bold**, *italic*, `code`, and [link](url). */
-function renderInlineMarkdown(text: string): ReactNode[] {
+/** A [[lesson:slug]] link, shown by the lesson's title. Guests cannot open lessons, so for them every one is missing. */
+function LessonLink({ slug, title }: { slug: string; title: string | undefined }) {
+  const { t } = useTranslation("notes");
+  if (title === undefined) return <span className="text-muted">{t("lesson.missing", { slug })}</span>;
+  return (
+    <Link href={lessonPath(slug)} className="text-accent-fg underline underline-offset-2 hover:text-accent">
+      <bdi>{title}</bdi>
+    </Link>
+  );
+}
+
+const INLINE_MARKDOWN = `(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|\`[^\`]+\`|${LESSON_LINK_PATTERN}|\\[[^\\]]+\\]\\((https?:\\/\\/[^\\s)]+)\\))`;
+
+/** Slugs and titles of the lessons a note can link to. */
+export type LessonTitles = Record<string, string>;
+
+/** Safe React inline Markdown renderer (no innerHTML): **bold**, *italic*, `code`, [link](url) and [[lesson:slug]]. */
+function renderInlineMarkdown(text: string, lessonTitles: LessonTitles): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
+  const pattern = new RegExp(INLINE_MARKDOWN, "g");
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -151,8 +169,13 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       nodes.push(text.slice(lastIndex, match.index));
     }
     const token = match[0];
+    const lessonSlug = lessonSlugIn(token);
     key += 1;
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (lessonSlug) {
+      // Own keys only, because an object also has built-in names such as "constructor"
+      const title = Object.hasOwn(lessonTitles, lessonSlug) ? lessonTitles[lessonSlug] : undefined;
+      nodes.push(<LessonLink key={key} slug={lessonSlug} title={title} />);
+    } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={key} className="font-semibold text-fg">
           {token.slice(2, -2)}
@@ -210,6 +233,7 @@ export function BlockEditor({
   onBlur,
   onAddImages,
   uploading,
+  lessonTitles,
 }: {
   blocks: EditorBlock[];
   onChange: (next: EditorBlock[]) => void;
@@ -217,8 +241,10 @@ export function BlockEditor({
   /** Uploads and inserts images. Resolves to the block to continue writing in, or null. */
   onAddImages: (files: File[], point: InsertPoint) => Promise<string | null>;
   uploading: boolean;
+  lessonTitles: LessonTitles;
 }) {
   const { t } = useTranslation("notes");
+  const renderText = (text: string) => renderInlineMarkdown(text, lessonTitles);
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<string | null>(blocks[0]?.id ?? null);
@@ -775,19 +801,19 @@ export function BlockEditor({
               case "h1":
                 return (
                   <h2 key={block.id} dir="auto" className="text-2xl font-bold tracking-tight">
-                    {renderInlineMarkdown(block.text)}
+                    {renderText(block.text)}
                   </h2>
                 );
               case "h2":
                 return (
                   <h3 key={block.id} dir="auto" className="text-xl font-semibold tracking-tight">
-                    {renderInlineMarkdown(block.text)}
+                    {renderText(block.text)}
                   </h3>
                 );
               case "h3":
                 return (
                   <h4 key={block.id} dir="auto" className="text-lg font-semibold">
-                    {renderInlineMarkdown(block.text)}
+                    {renderText(block.text)}
                   </h4>
                 );
               case "bullet":
@@ -799,7 +825,7 @@ export function BlockEditor({
                   >
                     <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                     <p dir="auto" className="flex-1 whitespace-pre-wrap">
-                      {renderInlineMarkdown(block.text)}
+                      {renderText(block.text)}
                     </p>
                   </div>
                 );
@@ -812,7 +838,7 @@ export function BlockEditor({
                   >
                     <span className="shrink-0 font-medium text-muted">{numberedIndices.get(block.id)}.</span>
                     <p dir="auto" className="flex-1 whitespace-pre-wrap">
-                      {renderInlineMarkdown(block.text)}
+                      {renderText(block.text)}
                     </p>
                   </div>
                 );
@@ -837,7 +863,7 @@ export function BlockEditor({
                       {block.checked && <Check className="size-3.5 stroke-[3]" aria-hidden="true" />}
                     </button>
                     <p dir="auto" className={`flex-1 whitespace-pre-wrap ${block.checked ? "text-muted line-through" : ""}`}>
-                      {renderInlineMarkdown(block.text)}
+                      {renderText(block.text)}
                     </p>
                   </div>
                 );
@@ -848,7 +874,7 @@ export function BlockEditor({
                     dir="auto"
                     className="whitespace-pre-wrap border-s-4 border-accent/60 ps-4 text-sm italic text-muted"
                   >
-                    {renderInlineMarkdown(block.text)}
+                    {renderText(block.text)}
                   </blockquote>
                 );
               case "code":
@@ -872,12 +898,12 @@ export function BlockEditor({
                 );
               case "table":
                 return (
-                  <TablePreview key={block.id} table={block.table ?? createTable()} renderText={renderInlineMarkdown} />
+                  <TablePreview key={block.id} table={block.table ?? createTable()} renderText={renderText} />
                 );
               default:
                 return block.text ? (
                   <p key={block.id} dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed">
-                    {renderInlineMarkdown(block.text)}
+                    {renderText(block.text)}
                   </p>
                 ) : (
                   <div key={block.id} className="h-2" />
