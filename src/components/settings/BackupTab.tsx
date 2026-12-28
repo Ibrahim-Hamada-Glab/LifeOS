@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { DIALOG_CARD, Modal } from "@/components/modal";
 import { errorText } from "@/i18n/error-text";
 import { APP_NAME } from "@/lib/brand";
-import { apiFetch } from "@/lib/client-api";
+import { ApiError, apiErrorFromBody, apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 
 const BUTTON =
@@ -27,6 +27,39 @@ function Row({ title, description, children }: { title: string; description: str
       {children}
     </div>
   );
+}
+
+/** Above this size, gzip-compress the JSON upload so large lesson libraries fit Vercel's 4.5 MB cap atomically. */
+const GZIP_UPLOAD_THRESHOLD_BYTES = 1_000_000;
+
+async function gzipText(text: string): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function uploadBackup(backup: unknown) {
+  const json = JSON.stringify(backup);
+  const rawBytes = new TextEncoder().encode(json).length;
+  const compressed = rawBytes > GZIP_UPLOAD_THRESHOLD_BYTES ? await gzipText(json) : null;
+  if (!compressed || compressed.byteLength >= rawBytes) {
+    await apiFetch("/api/backup", { method: "POST", body: backup });
+    return;
+  }
+  const response = await fetch("/api/backup", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Encoding": "gzip",
+    },
+    body: compressed,
+  });
+  // Vercel refuses a large body before it reaches LifeOS, with an answer of its own.
+  if (response.status === 413) throw new ApiError("The backup upload is too large", 413, "backupTooLarge");
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw apiErrorFromBody(failure, `Request failed (${response.status})`, response.status);
+  }
 }
 
 function downloadJson(value: unknown, fileName: string) {
@@ -78,9 +111,11 @@ export function BackupTab() {
   function confirm(action: Pending) {
     setPending(null);
     void run(async () => {
-      const init =
-        action.kind === "import" ? { method: "POST", body: action.backup } : { method: "DELETE" };
-      await apiFetch("/api/backup", init);
+      if (action.kind === "import") {
+        await uploadBackup(action.backup);
+      } else {
+        await apiFetch("/api/backup", { method: "DELETE" });
+      }
       window.location.reload(); // Every loaded view is now out of date.
     });
   }

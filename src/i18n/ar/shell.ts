@@ -3,6 +3,7 @@ export default {
     dashboard: "لوحة المعلومات",
     inbox: "صندوق الوارد",
     notes: "الملاحظات",
+    lessons: "الدروس",
     tasks: "المهام",
     calendar: "التقويم",
     habits: "العادات واليوميات",

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { DEFAULT_LIST_LIMIT, MAX_ICON, MAX_LIST_LIMIT, MAX_TAG, MAX_TITLE } from "@/lib/limits";
+import { LESSON_SLUG_RE } from "@/lib/lesson";
+import { DEFAULT_LIST_LIMIT, MAX_ICON, MAX_LESSON_SLUG, MAX_LIST_LIMIT, MAX_TAG, MAX_TITLE } from "@/lib/limits";
 
 export const titleSchema = z.string().trim().min(1).max(MAX_TITLE);
 export const tagNameSchema = z.string().trim().min(1).max(MAX_TAG);
@@ -8,6 +9,7 @@ export const dateSchema = z.iso.date();
 export const colorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, "Use a hex color such as #6366F1");
 export const iconSchema = z.string().max(MAX_ICON).nullable();
 export const idSchema = z.string().min(1);
+export const lessonSlugSchema = z.string().max(MAX_LESSON_SLUG).regex(LESSON_SLUG_RE, "Use lowercase letters, digits and single hyphens, such as how-llms-read-text");
 
 /** Paging for API requests, which get a default limit. */
 export const pagingSchema = z.object({

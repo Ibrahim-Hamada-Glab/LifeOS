@@ -39,6 +39,7 @@ describe("tools", () => {
         "list_habits", "log_habit",
         "get_journal", "upsert_journal",
         "add_inbox_item", "list_inbox", "get_focus_stats",
+        "list_lessons", "get_lesson", "create_lesson", "update_lesson",
       ].sort(),
     );
     const updateTask = tools.find((tool) => tool.name === "update_task");
@@ -52,6 +53,20 @@ describe("tools", () => {
     expect(await call("get_note", { id: note.id })).toMatchObject({ title: "Zebra plan", content: "two" });
     expect(await call("search_all", { query: "zebra" })).toMatchObject([{ type: "page", id: note.id }]);
     expect((await call("list_notes")).items.map((n: { id: string }) => n.id)).toContain(note.id);
+  });
+
+  it("creates, updates and lists a lesson, and returns the HTML only on request", async () => {
+    const lesson = { slug: "tokens", title: "Tokens", html: "<script>1</script>" };
+    expect(await call("create_lesson", lesson)).not.toHaveProperty("html");
+    expect(await call("update_lesson", { slug: "tokens", title: "Tokens 2" })).not.toHaveProperty("html");
+    expect(await call("get_lesson", { slug: "tokens" })).toMatchObject({ ...lesson, title: "Tokens 2" });
+    const { items } = await call("list_lessons");
+    expect(items).toMatchObject([{ slug: "tokens", title: "Tokens 2" }]);
+    expect(items[0]).not.toHaveProperty("html");
+
+    expect(await callRaw("create_lesson", lesson)).toMatchObject({ isError: true, text: expect.stringContaining("already exists") });
+    expect((await callRaw("create_lesson", { ...lesson, slug: "../tokens" })).isError).toBe(true);
+    expect((await callRaw("update_lesson", { slug: "tokens" })).isError).toBe(true);
   });
 
   it("lists tasks one page at a time", async () => {

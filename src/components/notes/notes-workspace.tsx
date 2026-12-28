@@ -25,7 +25,7 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { apiFetch } from "@/lib/client-api";
 import { AutosaveQueue, type KeySaveStatus } from "./autosave-queue";
-import { BlockEditor } from "./block-editor";
+import { BlockEditor, type LessonTitles } from "./block-editor";
 import { blocksToMarkdown, markdownToBlocks, type EditorBlock, type InsertPoint } from "./blocks";
 import { uploadImages } from "./image-upload";
 import { LEFT_NOTE_ERROR, NoteImageInserter } from "./note-image-inserter";
@@ -87,12 +87,14 @@ export function NotesWorkspace({
   initialProjects,
   initialTags,
   initialTagFilter,
+  lessonTitles,
 }: {
   initialPages: NoteSummary[];
   initialSelected: FullNote | null;
   initialProjects: NoteProjectOption[];
   initialTags: NoteTagOption[];
   initialTagFilter: string | null;
+  lessonTitles: LessonTitles;
 }) {
   const { t } = useTranslation(["notes", "common"]);
   const tRef = useRef(t);
@@ -970,6 +972,7 @@ export function NotesWorkspace({
               onChange={handleBlocksChange}
               onAddImages={handleAddImages}
               uploading={uploadingNoteIds.includes(selectedId)}
+              lessonTitles={lessonTitles}
               onBlur={() => void flushCurrentNote()}
             />
           </div>

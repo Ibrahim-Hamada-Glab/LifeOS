@@ -22,5 +22,6 @@ export default {
   backupOutdatedApp: "LifeOS was updated. Restart it, then try again",
   backupNewer: "This backup was made by a newer version of LifeOS. Update LifeOS, then import it again",
   backupInvalid: "The backup file is not valid.",
+  backupTooLarge: "The backup file is too large to import here. Your current data was not changed.",
   inboxAlreadyProcessed: "This inbox item has already been processed",
 } as const;

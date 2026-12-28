@@ -136,6 +136,9 @@ export default {
     resizeAria: "Resize image with the left and right arrow keys",
     resizeTitle: "Drag to resize",
   },
+  lesson: {
+    missing: "Missing lesson: {{slug}}",
+  },
   table: {
     toolbarAria: "Table",
     row: "Row",

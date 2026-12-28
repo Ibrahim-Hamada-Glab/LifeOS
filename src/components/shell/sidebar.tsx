@@ -8,7 +8,7 @@ import { clearStoredFocusSession } from "@/components/focus/focus-context";
 import { LifeOSLogo } from "@/components/logo";
 import { APP_NAME } from "@/lib/brand";
 import { ApiError, apiFetch } from "@/lib/client-api";
-import { NAV_ITEMS } from "@/lib/nav";
+import { navItemsFor } from "@/lib/nav";
 import { useShell } from "./shell-context";
 
 async function logOut(onError: (message: string) => void, errorMessage: string) {
@@ -53,7 +53,7 @@ export function SidebarContent({
         <span className={`text-lg font-semibold tracking-tight ${labelClass}`}>{APP_NAME}</span>
       </Link>
       <nav aria-label={t("mainNav")} className="flex-1 space-y-1 overflow-y-auto p-3">
-        {NAV_ITEMS.map(({ href, labelKey, icon: Icon }) => {
+        {navItemsFor(isGuest).map(({ href, labelKey, icon: Icon }) => {
           const label = t(labelKey);
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           const showBadge = href === "/inbox" && inboxCount > 0;

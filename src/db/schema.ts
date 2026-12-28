@@ -234,3 +234,16 @@ export const inboxItems = sqliteTable(
   },
   (t) => [index("inboxItems_tenantId_processed_createdAt_idx").on(t.tenantId, t.processed, t.createdAt)],
 );
+
+/**
+ * Interactive HTML lessons. The HTML is only stored and returned, never run or rendered on the server.
+ * They have no tenant, because only the owner can use them.
+ */
+export const lessons = sqliteTable("lessons", {
+  slug: text().primaryKey(),
+  title: text().notNull(),
+  createdAt: timestamp(),
+  updatedAt: timestamp(),
+  // Last, because SQLite reads through a long value to reach the columns after it.
+  html: text().notNull(),
+});

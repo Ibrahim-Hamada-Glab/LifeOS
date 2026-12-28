@@ -134,6 +134,9 @@ export default {
     resizeAria: "تغيير حجم الصورة بمفتاحي السهم الأيسر والأيمن",
     resizeTitle: "اسحب لتغيير الحجم",
   },
+  lesson: {
+    missing: "درس غير موجود: {{slug}}",
+  },
   table: {
     toolbarAria: "جدول",
     row: "صف",

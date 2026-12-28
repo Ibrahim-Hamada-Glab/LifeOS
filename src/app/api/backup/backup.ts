@@ -12,12 +12,14 @@ import * as schema from "@/db/schema";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 import { parseSettings } from "@/services/settings";
-import { colorSchema, dateSchema, tagsSchema } from "@/services/validation";
+import { colorSchema, dateSchema, lessonSlugSchema, tagsSchema } from "@/services/validation";
 
 /** Version of the file layout. Changes to the database are covered by schemaVersion. */
 const FORMAT_VERSION = 1;
 /** Keeps each insert well below SQLite's limit on bound values. */
 const INSERT_CHUNK = 500;
+/** Keeps large HTML rows from turning one INSERT into a multi-megabyte SQL statement. */
+const INSERT_CHUNK_BYTES = 1_000_000;
 /** Marker written by src/db/seed.ts. Without it, starter data is added again on the next start. */
 const SEEDED_KEY = "seededAt";
 /**
@@ -58,6 +60,7 @@ export type Backup = z.infer<typeof backupSchema>;
 const FORMATS: Record<string, z.ZodType> = {
   tags: tagsSchema,
   color: colorSchema,
+  slug: lessonSlugSchema,
   date: dateSchema,
   dueDate: dateSchema,
   targetDate: dateSchema,
@@ -201,6 +204,25 @@ async function replaceContent(db: Db, statements: BatchItem<"sqlite">[]) {
   ]);
 }
 
+export function chunkRowsForInsert<T>(rows: readonly T[], maxBytes = INSERT_CHUNK_BYTES): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    const rowBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+    if (current.length > 0 && (current.length >= INSERT_CHUNK || bytes + rowBytes > maxBytes)) {
+      chunks.push(current);
+      current = [row];
+      bytes = rowBytes;
+    } else {
+      current.push(row);
+      bytes += rowBytes;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
 /** Replaces everything except AI settings with the backup. On any error the current data stays as it was. */
 export async function importBackup(backup: Backup) {
   const db = await getOwnerDb();
@@ -211,14 +233,9 @@ export async function importBackup(backup: Backup) {
   parseSettings(data[SETTINGS] as (typeof schema.settings.$inferSelect)[]);
 
   const { key, tenantId } = schema.settings;
-  const inserts = TABLES.flatMap(({ name, table }) => {
-    const rows = data[name];
-    const chunks: BatchItem<"sqlite">[] = [];
-    for (let start = 0; start < rows.length; start += INSERT_CHUNK) {
-      chunks.push(db.insert(table).values(rows.slice(start, start + INSERT_CHUNK)));
-    }
-    return chunks;
-  });
+  const inserts = TABLES.flatMap(({ name, table }) =>
+    chunkRowsForInsert(data[name]).map((chunk) => db.insert(table).values(chunk)),
+  );
   await replaceContent(db, [
     db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY), notLike(key, `${AI_PREFIX}%`))),
     ...inserts,
