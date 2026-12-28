@@ -157,7 +157,7 @@ const INLINE_MARKDOWN = `(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|\`[^\`]+\`|${LESSON_LINK
 export type LessonTitles = Record<string, string>;
 
 /** Safe React inline Markdown renderer (no innerHTML): **bold**, *italic*, `code`, [link](url) and [[lesson:slug]]. */
-function renderInlineMarkdown(text: string, lessonTitles: LessonTitles): ReactNode[] {
+export function renderInlineMarkdown(text: string, lessonTitles: LessonTitles): ReactNode[] {
   const nodes: ReactNode[] = [];
   const pattern = new RegExp(INLINE_MARKDOWN, "g");
   let lastIndex = 0;

@@ -242,7 +242,8 @@ export const inboxItems = sqliteTable(
 export const lessons = sqliteTable("lessons", {
   slug: text().primaryKey(),
   title: text().notNull(),
-  html: text().notNull(),
   createdAt: timestamp(),
   updatedAt: timestamp(),
+  // Last, because SQLite reads through a long value to reach the columns after it.
+  html: text().notNull(),
 });

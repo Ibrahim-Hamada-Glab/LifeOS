@@ -179,6 +179,7 @@ describe("the address of a lesson's HTML", () => {
 
   it("answers 404 for an unknown lesson", async () => {
     expect((await raw("nope")).status).toBe(404);
+    expect((await raw("nope", "document")).status).toBe(404);
     expect((await remove("nope")).status).toBe(404);
   });
 

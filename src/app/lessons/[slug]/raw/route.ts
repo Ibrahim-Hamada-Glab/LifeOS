@@ -1,6 +1,7 @@
 import { handle } from "@/lib/api";
 import { LESSON_CSP, lessonPath } from "@/lib/lesson";
-import { getLesson } from "@/services/lessons";
+import { NotFoundError } from "@/services/errors";
+import { findLessonSummary, getLesson } from "@/services/lessons";
 
 /** Browsers set this header themselves, and a page's script cannot change it. */
 const isIframe = (request: Request) => request.headers.get("sec-fetch-dest") === "iframe";
@@ -10,8 +11,11 @@ const isIframe = (request: Request) => request.headers.get("sec-fetch-dest") ===
  * a lesson could send that tab to another website, so everything but an iframe goes to the lesson page.
  */
 export const GET = handle<{ slug: string }>(async (request, { slug }) => {
+  if (!isIframe(request)) {
+    if (!(await findLessonSummary(slug))) throw new NotFoundError("Lesson");
+    return new Response(null, { status: 307, headers: { Location: lessonPath(slug) } });
+  }
   const { html } = await getLesson(slug);
-  if (!isIframe(request)) return new Response(null, { status: 307, headers: { Location: lessonPath(slug) } });
   return new Response(html, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
