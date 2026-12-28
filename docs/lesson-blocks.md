@@ -15,19 +15,21 @@ Interactive HTML lessons live in the database, open in a sandbox at `/lessons`, 
 
 **A lesson never runs on the server.** Its HTML is stored as text and returned unchanged. It is not parsed, rendered or put into a LifeOS page.
 
-**The sandbox is applied twice.** The iframe has `sandbox="allow-scripts"`, never with `allow-same-origin`, so the lesson gets an origin of its own and cannot read LifeOS data or cookies. The raw address sends the same rule as a header.
+**The sandbox is applied twice.** The iframe has `sandbox="allow-scripts allow-forms"`, never with `allow-same-origin`, so the lesson gets an origin of its own and cannot read LifeOS data or cookies. The raw address sends the same rule as a header. `allow-forms` lets client-side quiz `submit` handlers run while `form-action 'none'` still blocks network or navigation form submissions.
 
-**The raw address only answers an iframe.** Opened in a tab, a lesson could send that tab to another website, such as a fake login page. The route checks `Sec-Fetch-Dest`, which scripts cannot change, and redirects anything else to `/lessons/<slug>`. That page is already a full page, so there is no separate "open full page" link.
+**The raw address only answers a same-origin iframe.** Opened in a tab, a lesson could send that tab to another website, such as a fake login page. The route checks `Sec-Fetch-Dest` (which scripts cannot change) and redirects non-iframe requests to `/lessons/<slug>` with `Cache-Control: private, no-store` and `Vary: Sec-Fetch-Dest, Sec-Fetch-Site`. Cross-site iframe requests (`Sec-Fetch-Site` other than `same-origin`) receive `403`. That page is already a full page, so there is no separate "open full page" link.
 
-**Lessons cannot make requests or load files.** The header also sends `default-src 'none'` and allows only inline scripts and styles, and `data:` images and fonts. Without a password the local API answers any request from this computer, so a lesson must not be able to call it. WebRTC is not covered, because browsers have no dependable rule for it. A lesson could use it to send out what it contains or what is typed into it, but not LifeOS data.
+**Lessons cannot make requests or load files.** The header also sends `default-src 'none'`, `X-DNS-Prefetch-Control: off`, and a restrictive `Permissions-Policy`, allowing only inline scripts and styles, and `data:` images and fonts. Without a password the local API answers any request from this computer, so a lesson must not be able to call it. WebRTC is not covered, because browsers have no dependable rule for it. A lesson could use it to send out what it contains or what is typed into it, but not LifeOS data.
 
-**A lesson cannot replace itself with another website inside LifeOS.** A sandboxed page may still navigate its own frame. LifeOS pages therefore only allow frames from LifeOS itself.
+**A lesson cannot replace itself with another website or frame LifeOS inside itself.** A sandboxed page may still navigate its own frame. `src/proxy.ts` sends `Content-Security-Policy: frame-ancestors 'none'; frame-src 'self'` and `X-Frame-Options: DENY` on every LifeOS page (except `/lessons/<slug>/raw`), keeping frame navigation off external origins even after client-side navigation and preventing any page—including a sandboxed lesson—from framing LifeOS itself.
 
 **Only the owner can open lessons.** `src/proxy.ts` refuses guests, and the service checks again, so an unusual URL that passes the first check still fails the second. The table has no tenant, like the AI chat tables.
 
 **A slug never changes.** Links in notes depend on it. The title can change.
 
-**The owner deletes lessons, agents cannot.** No MCP tool deletes anything in LifeOS.
+**The owner deletes lessons, agents cannot.** No MCP tool deletes anything in LifeOS. Lessons can be deleted from `/lessons` as well as `/lessons/<slug>`, so a broken or hanging lesson can always be removed without opening its iframe.
+
+**Backups stay within Vercel's 4.5 MB payload limit.** `GET /api/backup` streams its JSON response, and when large lessons push a restore file over 3.5 MB, Settings validates all lesson chunks with `POST /api/backup/lessons?dryRun=1`, restores the core tables, and then uploads lesson batches.
 
 ## Rejected
 

@@ -4,8 +4,14 @@ import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { DIALOG_CARD, Modal } from "@/components/modal";
 import { errorText } from "@/i18n/error-text";
+import {
+  MAX_BACKUP_REQUEST_BYTES,
+  chunkBackupLessons,
+  findDuplicateLessonSlug,
+  utf8ByteLength,
+} from "@/lib/backup-chunks";
 import { APP_NAME } from "@/lib/brand";
-import { apiFetch } from "@/lib/client-api";
+import { ApiError, apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 
 const BUTTON =
@@ -27,6 +33,42 @@ function Row({ title, description, children }: { title: string; description: str
       {children}
     </div>
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Keeps normal backups on a single atomic POST /api/backup request.
+ * When large lessons push the JSON above Vercel's 4.5 MB cap, validates every lesson chunk first
+ * (dry run), restores core tables with an empty lessons array, then uploads lesson chunks.
+ */
+async function uploadBackup(backup: unknown) {
+  const rawBytes = utf8ByteLength(JSON.stringify(backup));
+  const data = isRecord(backup) && isRecord(backup.data) ? backup.data : null;
+  const lessons = data && Array.isArray(data.lessons) ? data.lessons : null;
+
+  if (rawBytes <= MAX_BACKUP_REQUEST_BYTES || !lessons || lessons.length === 0) {
+    await apiFetch("/api/backup", { method: "POST", body: backup });
+    return;
+  }
+
+  if (findDuplicateLessonSlug(lessons) !== null) {
+    throw new ApiError("The backup has duplicate lesson slugs", 400, "backupInvalid");
+  }
+
+  const chunks = chunkBackupLessons(lessons);
+  for (const chunk of chunks) {
+    await apiFetch("/api/backup/lessons?dryRun=1", { method: "POST", body: { lessons: chunk } });
+  }
+  await apiFetch("/api/backup", {
+    method: "POST",
+    body: { ...(backup as Record<string, unknown>), data: { ...data, lessons: [] } },
+  });
+  for (const chunk of chunks) {
+    await apiFetch("/api/backup/lessons", { method: "POST", body: { lessons: chunk } });
+  }
 }
 
 function downloadJson(value: unknown, fileName: string) {
@@ -78,9 +120,11 @@ export function BackupTab() {
   function confirm(action: Pending) {
     setPending(null);
     void run(async () => {
-      const init =
-        action.kind === "import" ? { method: "POST", body: action.backup } : { method: "DELETE" };
-      await apiFetch("/api/backup", init);
+      if (action.kind === "import") {
+        await uploadBackup(action.backup);
+      } else {
+        await apiFetch("/api/backup", { method: "DELETE" });
+      }
       window.location.reload(); // Every loaded view is now out of date.
     });
   }

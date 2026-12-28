@@ -4,13 +4,11 @@ import { ArrowLeft, Link2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
-import { Modal } from "@/components/modal";
+import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
-import { errorText } from "@/i18n/error-text";
-import { apiFetch } from "@/lib/client-api";
-import { lessonLink, lessonRawPath } from "@/lib/lesson";
+import { LESSON_SANDBOX, lessonLink, lessonRawPath } from "@/lib/lesson";
 import type { LessonSummary } from "@/services/lessons";
+import { DeleteLessonModal } from "./delete-lesson-modal";
 
 const LESSONS_PATH = "/lessons";
 const BUTTON =
@@ -38,27 +36,18 @@ export function LessonMissing() {
 
 export function LessonView({ lesson }: { lesson: LessonSummary }) {
   const { slug, title, updatedAt } = lesson;
-  const { t } = useTranslation(["lessons", "common"]);
+  const { t } = useTranslation("lessons");
   const router = useRouter();
   const { notify } = useShell();
   const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
-  const copyLink = () =>
-    navigator.clipboard.writeText(lessonLink(slug)).then(
-      () => notify(t("linkCopied")),
-      () => notify(t("copyFailed")),
-    );
-
-  async function deleteThisLesson() {
-    setDeleting(true);
+  async function copyLink() {
     try {
-      await apiFetch(`/api/lessons/${slug}`, { method: "DELETE" });
-      router.push(LESSONS_PATH);
-    } catch (cause) {
-      notify(errorText(t, cause, t("deleteFailed")));
-      setDeleting(false);
-      setConfirming(false);
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(lessonLink(slug));
+      notify(t("linkCopied"));
+    } catch {
+      notify(t("copyFailed"));
     }
   }
 
@@ -70,7 +59,7 @@ export function LessonView({ lesson }: { lesson: LessonSummary }) {
           {title}
         </h1>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={copyLink} className={BUTTON}>
+          <button type="button" onClick={() => void copyLink()} className={BUTTON}>
             <Link2 className="size-4" aria-hidden="true" />
             {t("copyLink")}
           </button>
@@ -87,37 +76,16 @@ export function LessonView({ lesson }: { lesson: LessonSummary }) {
         key={updatedAt}
         src={lessonRawPath(slug)}
         title={t("frameTitle", { title })}
-        sandbox="allow-scripts"
-        className="min-h-[32rem] w-full flex-1 rounded-xl border border-line bg-surface"
+        sandbox={LESSON_SANDBOX}
+        className="min-h-[18rem] w-full flex-1 rounded-xl border border-line bg-surface"
       />
 
       {confirming && (
-        <Modal label={t("deleteLesson")} onClose={() => setConfirming(false)}>
-          <div className="space-y-4 p-5">
-            <h2 className="text-lg font-semibold">{t("deleteHeading")}</h2>
-            <p className="text-sm text-muted">
-              <Trans
-                i18nKey="deleteConfirm"
-                ns="lessons"
-                values={{ title }}
-                components={{ title: <strong className="text-fg" dir="auto" /> }}
-              />
-            </p>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setConfirming(false)} className={BUTTON}>
-                {t("common:actions.cancel")}
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void deleteThisLesson()}
-                className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
-              >
-                {deleting ? t("common:actions.deleting") : t("deleteLesson")}
-              </button>
-            </div>
-          </div>
-        </Modal>
+        <DeleteLessonModal
+          lesson={lesson}
+          onClose={() => setConfirming(false)}
+          onDeleted={() => router.push(LESSONS_PATH)}
+        />
       )}
     </div>
   );

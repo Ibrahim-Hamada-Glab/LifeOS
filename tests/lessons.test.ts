@@ -138,10 +138,13 @@ describe("stored lessons", () => {
 
 describe("the address of a lesson's HTML", () => {
   const HTML = "<!doctype html><title>\u0645\u0631\u062d\u0628\u0627</title><script>globalThis.lessonRan = true</script>\n";
-  const raw = (slug: string, destination: string | null = "iframe") =>
+  const raw = (slug: string, destination: string | null = "iframe", site: string | null = null) =>
     readRaw(
       new Request(`http://localhost${lessonRawPath(slug)}`, {
-        headers: destination ? { "sec-fetch-dest": destination } : {},
+        headers: {
+          ...(destination ? { "sec-fetch-dest": destination } : {}),
+          ...(site ? { "sec-fetch-site": site } : {}),
+        },
       }),
       { params: Promise.resolve({ slug }) },
     );
@@ -151,7 +154,7 @@ describe("the address of a lesson's HTML", () => {
   beforeAll(() => createLesson({ slug: "raw", title: "Raw", html: HTML }));
 
   it("returns the HTML unchanged, without running it", async () => {
-    const response = await raw("raw");
+    const response = await raw("raw", "iframe", "same-origin");
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(HTML);
     expect(globalThis).not.toHaveProperty("lessonRan");
@@ -161,19 +164,36 @@ describe("the address of a lesson's HTML", () => {
     const { headers } = await raw("raw");
     // Written out in full, so any change to the policy has to be made here as well.
     expect(headers.get("content-security-policy")).toBe(
-      "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; " +
+      "sandbox allow-scripts allow-forms; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; " +
         "style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'",
     );
     expect(headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("x-dns-prefetch-control")).toBe("off");
+    expect(headers.get("permissions-policy")).toBe(
+      "camera=(), microphone=(), geolocation=(), display-capture=(), payment=(), usb=(), interest-cohort=()",
+    );
     expect(headers.get("referrer-policy")).toBe("no-referrer");
     expect(headers.get("cache-control")).toBe("private, no-store");
+    expect(headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Site");
+  });
+
+  it("refuses cross-site iframe requests", async () => {
+    const response = await raw("raw", "iframe", "cross-site");
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Site");
+    expect(await response.text()).toBe("");
+    // Rejects before probing whether the slug exists.
+    expect((await raw("nope", "iframe", "cross-site")).status).toBe(403);
   });
 
   it.each(["document", "empty", null])("sends %s requests to the LifeOS page instead", async (destination) => {
     const response = await raw("raw", destination);
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("/lessons/raw");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Site");
     expect(await response.text()).toBe("");
   });
 

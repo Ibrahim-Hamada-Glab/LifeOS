@@ -11,6 +11,7 @@ export default {
   frameTitle: "Lesson: {{title}}",
   notFound: "This lesson does not exist. It may have been deleted.",
   deleteLesson: "Delete lesson",
+  deleteLessonAria: "Delete {{title}}",
   deleteHeading: "Delete lesson?",
   deleteConfirm:
     "Are you sure you want to delete <title>{{title}}</title>? Links to it in your notes will stop working.",

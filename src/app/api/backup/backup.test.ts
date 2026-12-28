@@ -3,29 +3,47 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions, settings } from "@/db/schema";
+import { chunkBackupLessons, findDuplicateLessonSlug, utf8ByteLength } from "@/lib/backup-chunks";
+import { runAsTenant } from "@/lib/tenant";
 import { createFocusSession } from "@/services/focus";
 import { listHabits, setHabitLog } from "@/services/habits";
 import { createInboxItem } from "@/services/inbox";
-import { createLesson } from "@/services/lessons";
+import { createLesson, getLesson, listLessons } from "@/services/lessons";
 import { saveJournalEntry } from "@/services/journal";
 import { createPage, listPages, updatePage } from "@/services/pages";
 import { getSettings, updateSettings } from "@/services/settings";
 import { createTag } from "@/services/tags";
 import { createTask, listTasks } from "@/services/tasks";
 import { backupSchema, clearAllData, exportBackup, importBackup, upgradeBackup, type Backup } from "./backup";
+import { POST as postLessonsRoute } from "./lessons/route";
 import { DELETE, GET, POST } from "./route";
+
+/** Stands in for the cookies of a real request, which only exist inside Next.js. Here nobody is logged in. */
+vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 const context = { params: Promise.resolve({}) };
 const URL_ = "http://localhost/api/backup";
+const LESSONS_URL = "http://localhost/api/backup/lessons";
 const post = (body: unknown) =>
   POST(
     new Request(URL_, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     context,
   );
+const postLessons = (body: unknown, dryRun = false) =>
+  postLessonsRoute(
+    new Request(dryRun ? `${LESSONS_URL}?dryRun=1` : LESSONS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    context,
+  );
 const exported = async () => backupSchema.parse(JSON.parse(JSON.stringify(await exportBackup())));
+
+afterEach(() => vi.unstubAllEnvs());
 
 beforeAll(async () => {
   process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-backup-")), "test.db");
@@ -64,7 +82,10 @@ const aiSettings = async () =>
     .map((row) => JSON.parse(row.value));
 
 it("restores an identical copy after a clear, over HTTP", async () => {
-  const before = await (await GET(new Request(URL_), context)).json();
+  const response = await GET(new Request(URL_), context);
+  expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  const before = await response.json();
   expect((await DELETE(new Request(URL_, { method: "DELETE" }), context)).status).toBe(200);
   expect(await listPages()).toEqual([]);
   expect((await post(before)).status).toBe(200);
@@ -196,4 +217,64 @@ it("keeps the current data when an import is rejected", async () => {
   legacyDirection.data.settings.push({ key: "direction", value: '"sideways"' });
   expect((await post(legacyDirection)).status).toBe(200);
   expect(await getSettings()).toMatchObject({ language: "en" });
+});
+
+it("chunks large lesson batches by UTF-8 byte budget and detects duplicate slugs", () => {
+  expect(chunkBackupLessons([], 100)).toEqual([]);
+  const rows = [
+    { slug: "one", html: "a".repeat(60) },
+    { slug: "two", html: "b".repeat(60) },
+    { slug: "three", html: "c".repeat(200) },
+  ];
+  const chunks = chunkBackupLessons(rows, 150);
+  expect(chunks.map((chunk) => chunk.map((r) => r.slug))).toEqual([["one"], ["two"], ["three"]]);
+  expect(utf8ByteLength(JSON.stringify({ lessons: chunks[0] }))).toBeLessThanOrEqual(150);
+  expect(chunks[2]).toHaveLength(1);
+
+  expect(findDuplicateLessonSlug(rows)).toBeNull();
+  expect(findDuplicateLessonSlug([...rows, { slug: "two", html: "dup" }])).toBe("two");
+});
+
+it("restores large backups via dry-run validation and chunked lesson batches, and enforces owner auth", async () => {
+  const original = await exported();
+  const baseLesson = original.data.lessons[0];
+  const extraLessons = [
+    { ...baseLesson, slug: "chunk-a", title: "Chunk A", html: "a".repeat(400_000) },
+    { ...baseLesson, slug: "chunk-b", title: "Chunk B", html: "b".repeat(400_000) },
+    { ...baseLesson, slug: "chunk-c", title: "Chunk C", html: "c".repeat(400_000) },
+  ];
+
+  // Dry-run catches invalid slugs and duplicate slugs without mutating existing lessons.
+  expect((await postLessons({ lessons: [{ ...baseLesson, slug: "../bad" }] }, true)).status).toBe(400);
+  expect((await postLessons({ lessons: [baseLesson, baseLesson] }, true)).status).toBe(400);
+  expect((await postLessons({ lessons: extraLessons.slice(0, 2) }, true)).status).toBe(200);
+  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["backup-lesson"]);
+
+  // Auth is enforced for guests and logged-out visitors even without the proxy.
+  expect((await runAsTenant("guest-1", () => postLessons({ lessons: [baseLesson] }, true))).status).toBe(403);
+  vi.stubEnv("APP_PASSWORD", "correct horse");
+  expect((await postLessons({ lessons: [baseLesson] }, true)).status).toBe(401);
+  vi.unstubAllEnvs();
+
+  // Chunked restore: core backup with empty lessons, followed by batched lesson uploads.
+  const coreOnly = structuredClone(original);
+  coreOnly.data.lessons = [];
+  expect((await post(coreOnly)).status).toBe(200);
+  expect(await listLessons()).toEqual([]);
+
+  const chunks = chunkBackupLessons(extraLessons, 500_000);
+  expect(chunks.length).toBeGreaterThan(1);
+  for (const chunk of chunks) {
+    expect((await postLessons({ lessons: chunk })).status).toBe(200);
+  }
+  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["chunk-a", "chunk-b", "chunk-c"]);
+  expect((await getLesson("chunk-c")).html).toHaveLength(400_000);
+
+  // Direct importBackup also chunks multi-megabyte lesson inserts cleanly, and streaming GET exports it.
+  const streamed = await (await GET(new Request(URL_), context)).json();
+  expect(streamed.data.lessons).toHaveLength(3);
+  await importBackup(streamed);
+  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["chunk-a", "chunk-b", "chunk-c"]);
+
+  await importBackup(original);
 });

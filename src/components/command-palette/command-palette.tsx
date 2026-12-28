@@ -304,6 +304,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     pending,
     normalizedQuery,
     isTagPrefix,
+    isGuest,
     results,
     tags,
     settings,

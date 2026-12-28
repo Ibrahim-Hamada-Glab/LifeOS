@@ -11,6 +11,7 @@ export default {
   frameTitle: "درس: {{title}}",
   notFound: "هذا الدرس غير موجود. ربما تم حذفه.",
   deleteLesson: "حذف الدرس",
+  deleteLessonAria: "حذف {{title}}",
   deleteHeading: "حذف الدرس؟",
   deleteConfirm: "هل تريد بالتأكيد حذف <title>{{title}}</title>؟ ستتوقف روابطه في ملاحظاتك عن العمل.",
   deleteFailed: "تعذّر حذف الدرس. حاول مرة أخرى.",

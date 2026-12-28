@@ -60,7 +60,7 @@ describe("proxy with a password", () => {
     expect(visit("/notes?id=1").headers.get("location")).toBe(`https://${HOST}/login?next=%2Fnotes%3Fid%3D1`);
   });
 
-  it.each(["/api/tasks", "/api/uploads", "/api/backup", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
+  it.each(["/api/tasks", "/api/uploads", "/api/backup", "/api/backup/lessons", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
     expect(visit(path).status).toBe(401);
   });
 
@@ -85,6 +85,26 @@ describe("proxy with a password", () => {
     expect(passes(visit("/api/tasks", session))).toBe(true);
     expect(visit("/login", session).headers.get("location")).toBe(`https://${HOST}/`);
   });
+
+  it("sends framing headers on app pages, and leaves raw lessons and static assets alone", () => {
+    const session = createSession();
+    for (const [path, cookie] of [
+      ["/", session],
+      ["/login", undefined],
+      ["/notes", session],
+      ["/lessons", session],
+      ["/lessons/a", session],
+    ] as const) {
+      const response = visit(path, cookie);
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'none'; frame-src 'self'");
+      expect(response.headers.get("x-frame-options")).toBe("DENY");
+    }
+    for (const path of ["/lessons/a/raw", "/_next/static/a.js", "/api/tasks"]) {
+      const response = visit(path, session);
+      expect(response.headers.get("content-security-policy")).toBeNull();
+      expect(response.headers.get("x-frame-options")).toBeNull();
+    }
+  });
 });
 
 describe("guests", () => {
@@ -97,7 +117,7 @@ describe("guests", () => {
     expect(passes(visitAsGuest(path))).toBe(true);
   });
 
-  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/uploads", "/uploads/a.png", "/lessons", "/lessons/a", "/lessons/a/raw", "/api/lessons/a"])("refuses %s", (path) => {
+  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/backup/lessons", "/api/uploads", "/uploads/a.png", "/lessons", "/lessons/a", "/lessons/a/raw", "/api/lessons/a"])("refuses %s", (path) => {
     expect(visitAsGuest(path).status).toBe(403);
   });
 
@@ -130,7 +150,11 @@ describe("proxy without a password", () => {
   beforeEach(() => vi.stubEnv("APP_PASSWORD", ""));
 
   it("needs no login on this computer", () => {
-    expect(passes(visit("/notes", undefined, "localhost:3000"))).toBe(true);
+    const notes = visit("/notes", undefined, "localhost:3000");
+    expect(passes(notes)).toBe(true);
+    expect(notes.headers.get("content-security-policy")).toBe("frame-ancestors 'none'; frame-src 'self'");
+    expect(notes.headers.get("x-frame-options")).toBe("DENY");
+    expect(visit("/lessons/a/raw", undefined, "localhost:3000").headers.get("x-frame-options")).toBeNull();
     expect(visit("/login", undefined, "localhost:3000").headers.get("location")).toBe("https://localhost:3000/");
   });
 
