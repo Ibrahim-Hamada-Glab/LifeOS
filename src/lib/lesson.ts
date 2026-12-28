@@ -5,10 +5,10 @@ export const LESSON_SLUG_RE = new RegExp(`^${SLUG}$`);
 
 const LINK_START = "[[lesson:";
 const LINK_END = "]]";
-const escapeBrackets = (text: string) => text.replace(/[[\]]/g, "\\$&");
+const escapeForRegExp = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
 
 /** A link to a lesson inside a note: [[lesson:slug]]. For use in larger patterns, so it has no groups to capture. */
-export const LESSON_LINK_PATTERN = `${escapeBrackets(LINK_START)}${SLUG}${escapeBrackets(LINK_END)}`;
+export const LESSON_LINK_PATTERN = `${escapeForRegExp(LINK_START)}${SLUG}${escapeForRegExp(LINK_END)}`;
 
 export const lessonLink = (slug: string) => `${LINK_START}${slug}${LINK_END}`;
 
