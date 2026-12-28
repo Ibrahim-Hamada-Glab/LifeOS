@@ -121,7 +121,7 @@ Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
 
 > **Notes on Guest Mode & Large Backups:**
 > - LifeOS allows up to 50 concurrent guests (and 3 per IP on Vercel; behind another proxy, rate-limit at the proxy).
-> - To migrate data from local to Vercel, export a JSON backup in **Settings** and import it on your deployment. Because Vercel caps request bodies at 4.5 MB, import larger backups by running LifeOS locally with your `TURSO_*` variables set.
+> - To migrate data from local to Vercel, export a JSON backup in **Settings** and import it on your deployment. Backups over 1 MB are compressed before upload. Vercel accepts up to 4.5 MB after compression, so import larger ones by running LifeOS locally with your `TURSO_*` variables set. That accepts up to 10 MB compressed, or 50 MB uncompressed.
 > - All variables also work locally in `.env.local` (see [`.env.example`](./.env.example)); leave them unset for offline, no-login mode.
 
 ## Connect AI Agents (MCP)

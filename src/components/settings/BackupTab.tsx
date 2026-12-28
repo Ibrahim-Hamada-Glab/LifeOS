@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { DIALOG_CARD, Modal } from "@/components/modal";
 import { errorText } from "@/i18n/error-text";
 import { APP_NAME } from "@/lib/brand";
-import { apiErrorFromBody, apiFetch } from "@/lib/client-api";
+import { ApiError, apiErrorFromBody, apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 
 const BUTTON =
@@ -54,6 +54,8 @@ async function uploadBackup(backup: unknown) {
     },
     body: compressed,
   });
+  // Vercel refuses a large body before it reaches LifeOS, with an answer of its own.
+  if (response.status === 413) throw new ApiError("The backup upload is too large", 413, "backupTooLarge");
   if (!response.ok) {
     const failure = await response.json().catch(() => null);
     throw apiErrorFromBody(failure, `Request failed (${response.status})`, response.status);

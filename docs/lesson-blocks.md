@@ -29,7 +29,7 @@ Interactive HTML lessons live in the database, open in a sandbox at `/lessons`, 
 
 **The owner deletes lessons, agents cannot.** No MCP tool deletes anything in LifeOS. Lessons can be deleted from `/lessons` as well as `/lessons/<slug>`, so a broken or hanging lesson can always be removed without opening its iframe.
 
-**Backups stay atomic and within Vercel's 4.5 MB payload limit.** `GET /api/backup` streams its JSON response, and when a backup file exceeds 1 MB, Settings gzip-compresses the upload (`Content-Encoding: gzip`) so large HTML lesson libraries still restore in one atomic `POST /api/backup` transaction with full schema-version migration support.
+**Backups stay atomic, and are compressed to fit upload limits.** `GET /api/backup` streams its JSON response, and when a backup file exceeds 1 MB, Settings gzip-compresses the upload (`Content-Encoding: gzip`) so large HTML lesson libraries still restore in one atomic `POST /api/backup` transaction with full schema-version migration support. A compressed upload can still be too large: Vercel accepts 4.5 MB, and Next.js 10 MB when LifeOS runs locally. Uncompressed, the limit is 50 MB. Text compresses well, but embedded images hardly do. LifeOS then says that the file is too large, and changes nothing.
 
 ## Rejected
 
@@ -43,6 +43,6 @@ Never type a password or private information into a lesson. Its code was not rev
 ## Writing a lesson
 
 - One HTML file of up to 500,000 characters, with its scripts and styles inline.
-- No CDN files, web fonts, `fetch`, `localStorage`, cookies, forms that submit, or popups.
-- No page reloads. A sandboxed page reloads without the login cookie and would show the login page.
+- No CDN files, web fonts, `fetch`, `localStorage`, cookies, or popups. A form needs a submit handler that calls `preventDefault()`.
+- No page reloads. The raw address refuses a reload that the lesson starts itself, which leaves the frame blank.
 - Bring its own dark colors with `prefers-color-scheme`, a layout that works at 320px, and `dir="rtl"` for Arabic.

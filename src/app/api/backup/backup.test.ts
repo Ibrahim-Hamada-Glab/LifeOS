@@ -248,9 +248,18 @@ it("restores large gzipped backups atomically, migrates versions, and enforces a
   vi.unstubAllEnvs();
   expect((await postGzip(payload, { "Content-Type": "text/plain" })).status).toBe(415);
   expect((await postGzip(payload, { "Content-Encoding": "br" })).status).toBe(400);
-  expect((await postGzip(new Uint8Array([1, 2, 3]))).status).toBe(400);
+  const notGzip = await postGzip(new Uint8Array([1, 2, 3]));
+  expect(notGzip.status).toBe(400);
+  expect((await notGzip.json()).code).toBe("backupInvalid");
   const bomb = gzipSync(Buffer.alloc(51 * 1024 * 1024));
-  expect((await postGzip(bomb)).status).toBe(400);
+  const bombResponse = await postGzip(bomb);
+  expect(bombResponse.status).toBe(400);
+  expect((await bombResponse.json()).code).toBe("backupTooLarge");
+
+  // Next.js cuts off a body above its limit.
+  const cutOff = await postGzip(payload.subarray(0, 1000));
+  expect(cutOff.status).toBe(400);
+  expect((await cutOff.json()).code).toBe("backupTooLarge");
 
   // Newer schemaVersion on a gzipped backup still returns backupNewer and keeps existing data intact.
   const newer = { ...largeBackup, schemaVersion: 99 };

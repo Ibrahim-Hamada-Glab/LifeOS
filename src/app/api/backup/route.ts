@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 const STREAM_CHUNK_BYTES = 64 * 1024;
 /** Guards against gzip bombs while allowing large lesson libraries to restore atomically. */
 const MAX_DECOMPRESSED_BACKUP_BYTES = 50 * 1024 * 1024;
+/** Node's code for compressed data that stops before its end. */
+const GZIP_ENDED_EARLY = "Z_BUF_ERROR";
 
 function gunzipWithLimit(compressed: Uint8Array, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -25,7 +27,7 @@ function gunzipWithLimit(compressed: Uint8Array, maxBytes: number): Promise<stri
     gunzip.on("data", (chunk: Buffer) => {
       total += chunk.length;
       if (total > maxBytes) {
-        fail(new InvalidInputError("The backup file is too large", "backupInvalid"));
+        fail(new InvalidInputError("The backup file is too large", "backupTooLarge"));
         return;
       }
       chunks.push(chunk);
@@ -35,7 +37,11 @@ function gunzipWithLimit(compressed: Uint8Array, maxBytes: number): Promise<stri
       settled = true;
       resolve(Buffer.concat(chunks, total).toString("utf8"));
     });
-    gunzip.on("error", () => fail(new InvalidInputError("The backup file is not valid gzip", "backupInvalid")));
+    gunzip.on("error", (error: NodeJS.ErrnoException) => {
+      // Next.js cuts bodies off at 10 MB when the app has a proxy, so a larger upload ends too early.
+      if (error.code === GZIP_ENDED_EARLY) fail(new InvalidInputError("The backup upload is too large", "backupTooLarge"));
+      else fail(new InvalidInputError("The backup file is not valid gzip", "backupInvalid"));
+    });
     gunzip.end(compressed);
   });
 }
