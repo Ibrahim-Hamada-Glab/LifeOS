@@ -68,6 +68,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         data-theme={settings.theme}
         className={`${inter.variable} ${plexArabic.variable}`}
       >
+        <head>
+          {/* A sandboxed lesson can still move its own frame. This keeps it from showing another website in LifeOS. */}
+          <meta httpEquiv="Content-Security-Policy" content="frame-src 'self'" />
+        </head>
         <body>
           <I18nProvider language={settings.language} resources={resources} timeZone={timeZone}>
             <TimezoneSync serverTimeZone={timeZone} />

@@ -28,7 +28,7 @@ import { APP_NAME } from "@/lib/brand";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 import { MAX_SEARCH } from "@/lib/limits";
-import { NAV_ITEMS } from "@/lib/nav";
+import { navItemsFor } from "@/lib/nav";
 import type { SearchResult } from "@/services/search";
 
 const SEARCH_DELAY_MS = 120;
@@ -88,7 +88,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const tRef = useRef(t);
   tRef.current = t;
   const router = useRouter();
-  const { settings, saveSettings, openOverlay, toggleChat } = useShell();
+  const { isGuest, settings, saveSettings, openOverlay, toggleChat } = useShell();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [resultsQuery, setResultsQuery] = useState("");
@@ -206,7 +206,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           onClose();
         },
       },
-      ...NAV_ITEMS.map(({ href, labelKey, icon }) => ({
+      ...navItemsFor(isGuest).map(({ href, labelKey, icon }) => ({
         id: `nav-${href}`,
         section: t("palette.sections.navigation"),
         title: t("palette.goTo", { page: t(labelKey) }),

@@ -8,6 +8,7 @@ import { blocksToMarkdown, markdownToBlocks } from "@/components/notes/blocks";
 import { getDb } from "@/db/client";
 import { LESSON_LINK_PATTERN, lessonLink, lessonRawPath, lessonSlugIn } from "@/lib/lesson";
 import { MAX_LESSON_CHARS } from "@/lib/limits";
+import { navItemsFor } from "@/lib/nav";
 import { runAsTenant } from "@/lib/tenant";
 import { GuestNotAllowedError, InvalidInputError, NotFoundError } from "@/services/errors";
 import {
@@ -69,6 +70,12 @@ describe("lesson links in notes", () => {
     const md = "# Tokens\n\n[[lesson:how-llms-read-text]]\n\n- see [[lesson:intro-2]] first\n\n| A |\n| --- |\n| [[lesson:intro-2]] |";
     expect(blocksToMarkdown(markdownToBlocks(md))).toBe(md);
   });
+});
+
+it("shows the lessons section to the owner only", () => {
+  const sections = (isGuest: boolean) => navItemsFor(isGuest).map((item) => item.href);
+  expect(sections(false)).toContain("/lessons");
+  expect(sections(true)).toEqual(sections(false).filter((href) => href !== "/lessons"));
 });
 
 describe("stored lessons", () => {

@@ -3,6 +3,7 @@ export default {
     dashboard: "Dashboard",
     inbox: "Inbox",
     notes: "Notes",
+    lessons: "Lessons",
     tasks: "Tasks",
     calendar: "Calendar",
     habits: "Habits & Journal",
