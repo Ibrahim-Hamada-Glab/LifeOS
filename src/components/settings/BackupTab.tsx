@@ -4,14 +4,8 @@ import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { DIALOG_CARD, Modal } from "@/components/modal";
 import { errorText } from "@/i18n/error-text";
-import {
-  MAX_BACKUP_REQUEST_BYTES,
-  chunkBackupLessons,
-  findDuplicateLessonSlug,
-  utf8ByteLength,
-} from "@/lib/backup-chunks";
 import { APP_NAME } from "@/lib/brand";
-import { ApiError, apiFetch } from "@/lib/client-api";
+import { apiErrorFromBody, apiFetch } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
 
 const BUTTON =
@@ -35,39 +29,34 @@ function Row({ title, description, children }: { title: string; description: str
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+/** Above this size, gzip-compress the JSON upload so large lesson libraries fit Vercel's 4.5 MB cap atomically. */
+const GZIP_UPLOAD_THRESHOLD_BYTES = 1_000_000;
+
+async function gzipText(text: string): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/**
- * Keeps normal backups on a single atomic POST /api/backup request.
- * When large lessons push the JSON above Vercel's 4.5 MB cap, validates every lesson chunk first
- * (dry run), restores core tables with an empty lessons array, then uploads lesson chunks.
- */
 async function uploadBackup(backup: unknown) {
-  const rawBytes = utf8ByteLength(JSON.stringify(backup));
-  const data = isRecord(backup) && isRecord(backup.data) ? backup.data : null;
-  const lessons = data && Array.isArray(data.lessons) ? data.lessons : null;
-
-  if (rawBytes <= MAX_BACKUP_REQUEST_BYTES || !lessons || lessons.length === 0) {
+  const json = JSON.stringify(backup);
+  const rawBytes = new TextEncoder().encode(json).length;
+  const compressed = rawBytes > GZIP_UPLOAD_THRESHOLD_BYTES ? await gzipText(json) : null;
+  if (!compressed || compressed.byteLength >= rawBytes) {
     await apiFetch("/api/backup", { method: "POST", body: backup });
     return;
   }
-
-  if (findDuplicateLessonSlug(lessons) !== null) {
-    throw new ApiError("The backup has duplicate lesson slugs", 400, "backupInvalid");
-  }
-
-  const chunks = chunkBackupLessons(lessons);
-  for (const chunk of chunks) {
-    await apiFetch("/api/backup/lessons?dryRun=1", { method: "POST", body: { lessons: chunk } });
-  }
-  await apiFetch("/api/backup", {
+  const response = await fetch("/api/backup", {
     method: "POST",
-    body: { ...(backup as Record<string, unknown>), data: { ...data, lessons: [] } },
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Encoding": "gzip",
+    },
+    body: compressed,
   });
-  for (const chunk of chunks) {
-    await apiFetch("/api/backup/lessons", { method: "POST", body: { lessons: chunk } });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw apiErrorFromBody(failure, `Request failed (${response.status})`, response.status);
   }
 }
 

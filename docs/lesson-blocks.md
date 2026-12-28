@@ -29,7 +29,7 @@ Interactive HTML lessons live in the database, open in a sandbox at `/lessons`, 
 
 **The owner deletes lessons, agents cannot.** No MCP tool deletes anything in LifeOS. Lessons can be deleted from `/lessons` as well as `/lessons/<slug>`, so a broken or hanging lesson can always be removed without opening its iframe.
 
-**Backups stay within Vercel's 4.5 MB payload limit.** `GET /api/backup` streams its JSON response, and when large lessons push a restore file over 3.5 MB, Settings validates all lesson chunks with `POST /api/backup/lessons?dryRun=1`, restores the core tables, and then uploads lesson batches.
+**Backups stay atomic and within Vercel's 4.5 MB payload limit.** `GET /api/backup` streams its JSON response, and when a backup file exceeds 1 MB, Settings gzip-compresses the upload (`Content-Encoding: gzip`) so large HTML lesson libraries still restore in one atomic `POST /api/backup` transaction with full schema-version migration support.
 
 ## Rejected
 

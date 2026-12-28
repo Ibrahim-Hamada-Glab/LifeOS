@@ -8,10 +8,7 @@ const VARY = "Sec-Fetch-Dest, Sec-Fetch-Site";
 
 /** Browsers set these headers themselves, and a page's script cannot change them. */
 const isIframe = (request: Request) => request.headers.get("sec-fetch-dest") === "iframe";
-const isCrossSite = (request: Request) => {
-  const site = request.headers.get("sec-fetch-site");
-  return Boolean(site) && site !== "same-origin";
-};
+const isSameOrigin = (request: Request) => request.headers.get("sec-fetch-site") === "same-origin";
 
 /**
  * Returns a lesson's own HTML, as it was stored, for the iframe on the lesson page. Opened in a tab,
@@ -25,7 +22,7 @@ export const GET = handle<{ slug: string }>(async (request, { slug }) => {
       headers: { Location: lessonPath(slug), "Cache-Control": NO_STORE, Vary: VARY },
     });
   }
-  if (isCrossSite(request)) {
+  if (!isSameOrigin(request)) {
     return new Response(null, { status: 403, headers: { "Cache-Control": NO_STORE, Vary: VARY } });
   }
   const { html } = await getLesson(slug);

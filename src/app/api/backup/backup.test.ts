@@ -1,12 +1,12 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { chatMessages, chatSessions, settings } from "@/db/schema";
-import { chunkBackupLessons, findDuplicateLessonSlug, utf8ByteLength } from "@/lib/backup-chunks";
 import { runAsTenant } from "@/lib/tenant";
 import { createFocusSession } from "@/services/focus";
 import { listHabits, setHabitLog } from "@/services/habits";
@@ -17,8 +17,7 @@ import { createPage, listPages, updatePage } from "@/services/pages";
 import { getSettings, updateSettings } from "@/services/settings";
 import { createTag } from "@/services/tags";
 import { createTask, listTasks } from "@/services/tasks";
-import { backupSchema, clearAllData, exportBackup, importBackup, upgradeBackup, type Backup } from "./backup";
-import { POST as postLessonsRoute } from "./lessons/route";
+import { backupSchema, chunkRowsForInsert, clearAllData, exportBackup, importBackup, upgradeBackup, type Backup } from "./backup";
 import { DELETE, GET, POST } from "./route";
 
 /** Stands in for the cookies of a real request, which only exist inside Next.js. Here nobody is logged in. */
@@ -26,18 +25,17 @@ vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined
 
 const context = { params: Promise.resolve({}) };
 const URL_ = "http://localhost/api/backup";
-const LESSONS_URL = "http://localhost/api/backup/lessons";
 const post = (body: unknown) =>
   POST(
     new Request(URL_, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     context,
   );
-const postLessons = (body: unknown, dryRun = false) =>
-  postLessonsRoute(
-    new Request(dryRun ? `${LESSONS_URL}?dryRun=1` : LESSONS_URL, {
+const postGzip = (body: Uint8Array, headers: Record<string, string> = {}) =>
+  POST(
+    new Request(URL_, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", ...headers },
+      body: new Blob([body as BlobPart]),
     }),
     context,
   );
@@ -219,62 +217,55 @@ it("keeps the current data when an import is rejected", async () => {
   expect(await getSettings()).toMatchObject({ language: "en" });
 });
 
-it("chunks large lesson batches by UTF-8 byte budget and detects duplicate slugs", () => {
-  expect(chunkBackupLessons([], 100)).toEqual([]);
+it("chunks SQL inserts by UTF-8 byte length, not UTF-16 code units", () => {
+  // Each Arabic letter is 1 UTF-16 code unit but 2 UTF-8 bytes (~120 bytes per row).
   const rows = [
-    { slug: "one", html: "a".repeat(60) },
-    { slug: "two", html: "b".repeat(60) },
-    { slug: "three", html: "c".repeat(200) },
+    { slug: "ar-1", html: "م".repeat(50) },
+    { slug: "ar-2", html: "م".repeat(50) },
   ];
-  const chunks = chunkBackupLessons(rows, 150);
-  expect(chunks.map((chunk) => chunk.map((r) => r.slug))).toEqual([["one"], ["two"], ["three"]]);
-  expect(utf8ByteLength(JSON.stringify({ lessons: chunks[0] }))).toBeLessThanOrEqual(150);
-  expect(chunks[2]).toHaveLength(1);
-
-  expect(findDuplicateLessonSlug(rows)).toBeNull();
-  expect(findDuplicateLessonSlug([...rows, { slug: "two", html: "dup" }])).toBe("two");
+  const chunks = chunkRowsForInsert(rows, 150);
+  expect(chunks).toHaveLength(2);
+  expect(chunks.map((chunk) => chunk.map((row) => row.slug))).toEqual([["ar-1"], ["ar-2"]]);
 });
 
-it("restores large backups via dry-run validation and chunked lesson batches, and enforces owner auth", async () => {
+it("restores large gzipped backups atomically, migrates versions, and enforces auth and validation", async () => {
   const original = await exported();
   const baseLesson = original.data.lessons[0];
-  const extraLessons = [
-    { ...baseLesson, slug: "chunk-a", title: "Chunk A", html: "a".repeat(400_000) },
-    { ...baseLesson, slug: "chunk-b", title: "Chunk B", html: "b".repeat(400_000) },
-    { ...baseLesson, slug: "chunk-c", title: "Chunk C", html: "c".repeat(400_000) },
+  const largeBackup = structuredClone(original);
+  largeBackup.data.lessons = [
+    { ...baseLesson, slug: "gzip-a", title: "Gzip A", html: `<p>${"مرحبا ".repeat(70_000)}</p>` },
+    { ...baseLesson, slug: "gzip-b", title: "Gzip B", html: `<p>${"lesson ".repeat(65_000)}</p>` },
+    { ...baseLesson, slug: "gzip-c", title: "Gzip C", html: `<p>${"interactive ".repeat(40_000)}</p>` },
   ];
 
-  // Dry-run catches invalid slugs and duplicate slugs without mutating existing lessons.
-  expect((await postLessons({ lessons: [{ ...baseLesson, slug: "../bad" }] }, true)).status).toBe(400);
-  expect((await postLessons({ lessons: [baseLesson, baseLesson] }, true)).status).toBe(400);
-  expect((await postLessons({ lessons: extraLessons.slice(0, 2) }, true)).status).toBe(200);
+  const payload = gzipSync(Buffer.from(JSON.stringify(largeBackup), "utf8"));
+  expect(payload.byteLength).toBeLessThan(100_000);
+
+  // Auth, content-type, and encoding checks run before mutating anything.
+  expect((await runAsTenant("guest-1", () => postGzip(payload))).status).toBe(403);
+  vi.stubEnv("APP_PASSWORD", "correct horse");
+  expect((await postGzip(payload)).status).toBe(401);
+  vi.unstubAllEnvs();
+  expect((await postGzip(payload, { "Content-Type": "text/plain" })).status).toBe(415);
+  expect((await postGzip(payload, { "Content-Encoding": "br" })).status).toBe(400);
+  expect((await postGzip(new Uint8Array([1, 2, 3]))).status).toBe(400);
+  const bomb = gzipSync(Buffer.alloc(51 * 1024 * 1024));
+  expect((await postGzip(bomb)).status).toBe(400);
+
+  // Newer schemaVersion on a gzipped backup still returns backupNewer and keeps existing data intact.
+  const newer = { ...largeBackup, schemaVersion: 99 };
+  const newerResponse = await postGzip(gzipSync(Buffer.from(JSON.stringify(newer), "utf8")));
+  expect(newerResponse.status).toBe(400);
+  expect((await newerResponse.json()).code).toBe("backupNewer");
   expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["backup-lesson"]);
 
-  // Auth is enforced for guests and logged-out visitors even without the proxy.
-  expect((await runAsTenant("guest-1", () => postLessons({ lessons: [baseLesson] }, true))).status).toBe(403);
-  vi.stubEnv("APP_PASSWORD", "correct horse");
-  expect((await postLessons({ lessons: [baseLesson] }, true)).status).toBe(401);
-  vi.unstubAllEnvs();
+  // Valid gzipped backup restores atomically and streams back cleanly via GET.
+  expect((await postGzip(payload)).status).toBe(200);
+  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["gzip-a", "gzip-b", "gzip-c"]);
+  expect((await getLesson("gzip-a")).html).toBe(largeBackup.data.lessons[0].html);
 
-  // Chunked restore: core backup with empty lessons, followed by batched lesson uploads.
-  const coreOnly = structuredClone(original);
-  coreOnly.data.lessons = [];
-  expect((await post(coreOnly)).status).toBe(200);
-  expect(await listLessons()).toEqual([]);
-
-  const chunks = chunkBackupLessons(extraLessons, 500_000);
-  expect(chunks.length).toBeGreaterThan(1);
-  for (const chunk of chunks) {
-    expect((await postLessons({ lessons: chunk })).status).toBe(200);
-  }
-  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["chunk-a", "chunk-b", "chunk-c"]);
-  expect((await getLesson("chunk-c")).html).toHaveLength(400_000);
-
-  // Direct importBackup also chunks multi-megabyte lesson inserts cleanly, and streaming GET exports it.
   const streamed = await (await GET(new Request(URL_), context)).json();
   expect(streamed.data.lessons).toHaveLength(3);
-  await importBackup(streamed);
-  expect((await listLessons()).map((lesson) => lesson.slug)).toEqual(["chunk-a", "chunk-b", "chunk-c"]);
 
   await importBackup(original);
 });

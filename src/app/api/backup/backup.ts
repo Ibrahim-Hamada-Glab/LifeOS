@@ -56,11 +56,6 @@ export const backupSchema = z.strictObject({
 });
 export type Backup = z.infer<typeof backupSchema>;
 
-export const lessonBackupBatchSchema = z.strictObject({
-  lessons: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()]))),
-});
-export type LessonBackupBatch = z.infer<typeof lessonBackupBatchSchema>;
-
 /** Fields with a format the column type alone does not describe. */
 const FORMATS: Record<string, z.ZodType> = {
   tags: tagsSchema,
@@ -209,13 +204,13 @@ async function replaceContent(db: Db, statements: BatchItem<"sqlite">[]) {
   ]);
 }
 
-function chunkRowsForInsert<T>(rows: readonly T[]): T[][] {
+export function chunkRowsForInsert<T>(rows: readonly T[], maxBytes = INSERT_CHUNK_BYTES): T[][] {
   const chunks: T[][] = [];
   let current: T[] = [];
   let bytes = 0;
   for (const row of rows) {
-    const rowBytes = JSON.stringify(row).length;
-    if (current.length > 0 && (current.length >= INSERT_CHUNK || bytes + rowBytes > INSERT_CHUNK_BYTES)) {
+    const rowBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+    if (current.length > 0 && (current.length >= INSERT_CHUNK || bytes + rowBytes > maxBytes)) {
       chunks.push(current);
       current = [row];
       bytes = rowBytes;
@@ -226,42 +221,6 @@ function chunkRowsForInsert<T>(rows: readonly T[]): T[][] {
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
-}
-
-const lessonRowsSchema = rowsSchema(schema.lessons);
-
-/** Validates a batch of lesson rows against the live schema without mutating the database. */
-export async function validateBackupLessons(
-  rows: LessonBackupBatch["lessons"],
-): Promise<(typeof schema.lessons.$inferInsert)[]> {
-  const db = await getOwnerDb();
-  assertCurrentSchema(await db.all(COLUMNS_QUERY));
-  const parsed = lessonRowsSchema.parse(rows) as (typeof schema.lessons.$inferInsert)[];
-  const seen = new Set<string>();
-  for (const row of parsed) {
-    if (seen.has(row.slug)) {
-      throw new InvalidInputError(`The backup has duplicate lesson slug: ${row.slug}`, "backupInvalid");
-    }
-    seen.add(row.slug);
-  }
-  return parsed;
-}
-
-/** Inserts a validated batch of lessons from a large backup, chunked to stay within statement size limits. */
-export async function restoreBackupLessons(rows: LessonBackupBatch["lessons"]): Promise<void> {
-  const parsed = await validateBackupLessons(rows);
-  if (parsed.length === 0) return;
-  const db = await getOwnerDb();
-  const statements = chunkRowsForInsert(parsed).map((chunk) => db.insert(schema.lessons).values(chunk));
-  try {
-    const [first, ...rest] = statements;
-    await db.batch([first, ...rest]);
-  } catch (error) {
-    if (brokenConstraint(error)) {
-      throw new InvalidInputError(`The backup has invalid rows: ${(error as Error).message}`, "backupInvalid");
-    }
-    throw error;
-  }
 }
 
 /** Replaces everything except AI settings with the backup. On any error the current data stays as it was. */

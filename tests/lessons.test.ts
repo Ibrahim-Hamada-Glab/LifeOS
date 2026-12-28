@@ -138,7 +138,7 @@ describe("stored lessons", () => {
 
 describe("the address of a lesson's HTML", () => {
   const HTML = "<!doctype html><title>\u0645\u0631\u062d\u0628\u0627</title><script>globalThis.lessonRan = true</script>\n";
-  const raw = (slug: string, destination: string | null = "iframe", site: string | null = null) =>
+  const raw = (slug: string, destination: string | null = "iframe", site: string | null = "same-origin") =>
     readRaw(
       new Request(`http://localhost${lessonRawPath(slug)}`, {
         headers: {
@@ -178,14 +178,14 @@ describe("the address of a lesson's HTML", () => {
     expect(headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Site");
   });
 
-  it("refuses cross-site iframe requests", async () => {
-    const response = await raw("raw", "iframe", "cross-site");
+  it.each(["cross-site", "same-site", "none", null])("refuses iframe requests with sec-fetch-site %s", async (site) => {
+    const response = await raw("raw", "iframe", site);
     expect(response.status).toBe(403);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Site");
     expect(await response.text()).toBe("");
     // Rejects before probing whether the slug exists.
-    expect((await raw("nope", "iframe", "cross-site")).status).toBe(403);
+    expect((await raw("nope", "iframe", site)).status).toBe(403);
   });
 
   it.each(["document", "empty", null])("sends %s requests to the LifeOS page instead", async (destination) => {
