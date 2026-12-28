@@ -3,12 +3,20 @@ import { z } from "zod";
 import { INBOX_SOURCES, PROJECT_STATUSES } from "@/db/schema";
 import { brokenConstraint } from "@/db/errors";
 import { todayLocal } from "@/lib/date";
-import { MAX_LIST_LIMIT } from "@/lib/limits";
+import { MAX_LESSON_CHARS, MAX_LIST_LIMIT } from "@/lib/limits";
 import { NotFoundError } from "@/services/errors";
 import { getFocusStats } from "@/services/focus";
 import { setHabitLog } from "@/services/habits";
 import { createInboxItem, inboxContentSchema, listInboxItems } from "@/services/inbox";
 import { saveJournalEntry, saveJournalSchema } from "@/services/journal";
+import {
+  createLesson,
+  createLessonSchema,
+  getLesson,
+  listLessons,
+  updateLesson,
+  updateLessonSchema,
+} from "@/services/lessons";
 import { createPage, createPageSchema, getPage, listPages, updatePage, updatePageSchema } from "@/services/pages";
 import { createProject, createProjectSchema } from "@/services/projects";
 import { search, searchQuerySchema } from "@/services/search";
@@ -20,7 +28,7 @@ import {
   updateTask,
   updateTaskSchema,
 } from "@/services/tasks";
-import { dateSchema, idSchema } from "@/services/validation";
+import { dateSchema, idSchema, lessonSlugSchema } from "@/services/validation";
 import pkg from "../package.json";
 import {
   findJournalEntry,
@@ -37,6 +45,9 @@ const UPDATE = { readOnlyHint: false, destructiveHint: true, idempotentHint: tru
 
 const JSON_TYPE = "application/json";
 const MARKDOWN_TYPE = "text/markdown";
+
+/** What an agent has to know to write a lesson that works in the sandbox. */
+const LESSON_RULES = `html is one complete HTML file of up to ${MAX_LESSON_CHARS} characters. It runs in a sandbox: scripts and styles must be inline, images and fonts must be data: URLs, and network requests, CDN files, localStorage, cookies, form submits and page reloads do not work.`;
 
 const noInput = z.strictObject({});
 const dateInput = dateSchema.optional().describe("YYYY-MM-DD. Defaults to today.");
@@ -127,6 +138,43 @@ function registerTools(server: McpServer) {
       annotations: UPDATE,
     },
     ({ id, ...patch }) => reply(() => updatePage(id, updatePageSchema.parse(patch))),
+  );
+
+  server.registerTool(
+    "list_lessons",
+    {
+      description: "List interactive lessons without their HTML, one page at a time. Use get_lesson to read one.",
+      inputSchema: z.strictObject(pagingInput),
+      annotations: READ,
+    },
+    (paging) => reply(() => readPage(paging, listLessons)),
+  );
+  server.registerTool(
+    "get_lesson",
+    {
+      description: "Get one lesson with its full HTML.",
+      inputSchema: z.strictObject({ slug: lessonSlugSchema }),
+      annotations: READ,
+    },
+    ({ slug }) => reply(() => getLesson(slug)),
+  );
+  server.registerTool(
+    "create_lesson",
+    {
+      description: `Create an interactive lesson. Link to it from a note with [[lesson:slug]]. The slug cannot change later. ${LESSON_RULES}`,
+      inputSchema: createLessonSchema,
+      annotations: CREATE,
+    },
+    (input) => reply(() => createLesson(input)),
+  );
+  server.registerTool(
+    "update_lesson",
+    {
+      description: `Update a lesson's title or HTML. Omitted fields keep their value. html replaces the whole file, so read it first to change a part. ${LESSON_RULES}`,
+      inputSchema: createLessonSchema.partial().required({ slug: true }),
+      annotations: UPDATE,
+    },
+    ({ slug, ...patch }) => reply(() => updateLesson(slug, updateLessonSchema.parse(patch))),
   );
 
   server.registerTool(

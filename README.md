@@ -45,11 +45,12 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 | **Quick Capture Inbox (`/inbox`)** | Capture thoughts anywhere via `Alt + I`, top-bar, or Dashboard—with optional browser **Web Speech API voice-to-text** (Arabic & English)—then convert items into tasks or notes in one click. |
 | **Tasks & Focus Timer (`/tasks`)** | List and Kanban views, priorities, tags, **recurring tasks** (`daily`, `weekly`, `monthly` with custom intervals), and a persistent **Pomodoro Focus Timer** (`25m` / `5m` / `15m` / `1m`) floating across pages with logged task time, chime, and desktop notifications. |
 | **Notes (`/notes`)** | Nested Markdown pages, favorites, project links, interactive **tables**, and **image uploads** (local `public/uploads/` or private Vercel Blob). |
+| **Lessons (`/lessons`)** | Interactive HTML lessons that AI agents add through MCP. They run in a sandbox without access to your data, and notes link to them with `[[lesson:slug]]`. See [docs/lesson-blocks.md](docs/lesson-blocks.md). |
 | **Insights (`/insights`)** | Focus time and completed tasks for the last 7 days compared with the 7 before, time per day and project, projects that got no time, and manual time entry. |
 | **Calendar, Habits & Journal** | Month/day schedule view (`/calendar`), daily habit tracker with streaks (`/habits`), and a daily Markdown journal. |
 | **Projects (`/projects`)** | Group related tasks and notes with target dates, custom colors, and live completion progress. |
 | **Built-in AI Chat (`/chat`)** | Full-page chat and slide-over assistant with workspace tool calling and background streaming replies that survive navigation. Supports **Anthropic Claude**, **Google Gemini**, and **OpenAI-compatible / local Ollama**. |
-| **MCP Server (`mcp/`)** | Local stdio and remote HTTP (`/api/mcp`) Model Context Protocol server exposing 20 workspace tools and 3 resources to Claude Code, Claude Desktop, and Antigravity (`agy`). |
+| **MCP Server (`mcp/`)** | Local stdio and remote HTTP (`/api/mcp`) Model Context Protocol server exposing 24 workspace tools and 3 resources to Claude Code, Claude Desktop, and Antigravity (`agy`). |
 | **Bilingual & Calm UI** | Full **English** and **Arabic (`العربية`)** localization with LTR/RTL layout mirroring, `dir="auto"` content, Light/Dark themes, and command palette (`Ctrl/Cmd + K`). |
 
 ## Tech Stack
@@ -112,7 +113,7 @@ Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
 | `BLOB_READ_WRITE_TOKEN` | Optional | Private Vercel Blob store token for note images (locally saved to `public/uploads/`). |
 | `AUTH_SECRET` | Optional | Extra session-cookie signing secret. Changing `APP_PASSWORD` or `AUTH_SECRET` logs out all devices. |
 | `LIFEOS_TIMEZONE` | Optional | Fallback IANA timezone (e.g., `Africa/Cairo`, `Europe/London`) for MCP, cron, and first-visit SSR. Browser sessions automatically detect and sync their own local timezone via the `lifeos_tz` cookie (defaults to `Africa/Cairo` on Vercel). |
-| `GUEST_MODE` | Optional | Set to `1` to add **Continue as guest** on `/login` (requires `APP_PASSWORD`). Guests get isolated sample data automatically cleaned up after inactivity; AI chat, uploads, backups, and MCP stay owner-only. |
+| `GUEST_MODE` | Optional | Set to `1` to add **Continue as guest** on `/login` (requires `APP_PASSWORD`). Guests get isolated sample data automatically cleaned up after inactivity; AI chat, uploads, lessons, backups, and MCP stay owner-only. |
 | `CRON_SECRET` | Optional | Secret authorizing Vercel's daily guest-cleanup cron job (`/api/cron/guests`). |
 | `LIFEOS_MIGRATE_ON_START` | Optional | Set to `1` to run migrations on serverless cold start (normally handled at build time; leave unset). |
 
@@ -188,6 +189,7 @@ npm run build:mcp
 | **Inbox** | `add_inbox_item`, `list_inbox` |
 | **Focus** | `get_focus_stats` |
 | **Notes** | `list_notes`, `get_note`, `create_note`, `update_note` |
+| **Lessons** | `list_lessons`, `get_lesson`, `create_lesson`, `update_lesson` |
 | **Tasks** | `list_tasks`, `create_task`, `update_task`, `complete_task` |
 | **Projects** | `list_projects`, `create_project`, `get_project_progress` |
 | **Habits** | `list_habits`, `log_habit` |
