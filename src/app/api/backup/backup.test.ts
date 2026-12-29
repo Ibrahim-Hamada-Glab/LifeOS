@@ -134,6 +134,7 @@ it("runs newer migrations on an older backup", async () => {
   delete backup.data.focusSessions;
   delete backup.data.inboxItems;
   delete backup.data.lessons;
+  delete backup.data.externalLinks;
   backup.data.tasks = backup.data.tasks.map(
     ({ recurrenceRule: _r, recurrenceInterval: _i, totalFocusMinutes: _f, completedAt: _c, ...task }) => task,
   );

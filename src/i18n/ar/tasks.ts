@@ -18,6 +18,9 @@ export default {
     repeatLabel: "التكرار",
     submit: "إضافة مهمة",
   },
+  externalLink: {
+    azureDevOps: "عنصر العمل {{number}} في Azure DevOps: {{state}}",
+  },
   recurrence: {
     label: "التكرار",
     intervalLabel: "كل",

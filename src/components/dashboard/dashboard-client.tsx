@@ -19,7 +19,7 @@ import { useFocusTimer } from "@/components/focus/focus-context";
 import { formatFocusDuration } from "@/components/focus/format-duration";
 import { computeAllHabitStreaks, type HabitLogLike } from "@/components/habits/streak";
 import { useShell } from "@/components/shell/shell-context";
-import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "@/components/tasks/task-badges";
+import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "@/components/tasks/task-badges";
 import { RECURRENCE_RULES, type TaskRecurrenceRule } from "@/components/tasks/types";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
@@ -581,6 +581,7 @@ export function DashboardClient({
                           )}
                           <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} compact />
                           <FocusTimeBadge minutes={task.totalFocusMinutes} compact />
+                          <ExternalLinkBadge taskId={task.id} compact />
                           {overdue && task.dueDate && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 font-medium text-rose-800 dark:text-rose-300">
                               <AlertCircle className="size-3" aria-hidden="true" />

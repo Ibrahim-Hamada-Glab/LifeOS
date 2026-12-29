@@ -57,6 +57,13 @@
       "when": 1798582233263,
       "tag": "0007_calendar_events",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798583531169,
+      "tag": "0008_external_links",
+      "breakpoints": true
     }
   ]
 }

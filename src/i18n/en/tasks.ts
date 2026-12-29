@@ -18,6 +18,9 @@ export default {
     repeatLabel: "Repeat",
     submit: "Add task",
   },
+  externalLink: {
+    azureDevOps: "Azure DevOps work item {{number}}: {{state}}",
+  },
   recurrence: {
     label: "Repeat",
     intervalLabel: "Every",

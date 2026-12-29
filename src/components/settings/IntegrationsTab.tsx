@@ -1,29 +1,30 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, fetchAll } from "@/lib/client-api";
 import type { PublicIntegrationSettings } from "@/services/integrations/config";
+import type { SyncProvider } from "@/services/integrations/sync";
 
 const BUTTON =
   "shrink-0 rounded-lg border border-line px-3 py-1.5 text-sm font-medium hover:bg-bg disabled:cursor-not-allowed disabled:opacity-60";
+const FIELD = "w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-1.5 text-sm";
+const SETTINGS_PATH = "/api/integrations/settings";
 
-/** Connects a published Outlook calendar and syncs it on demand. */
-export function IntegrationsTab() {
-  const { t } = useTranslation(["settings", "errors"]);
-  const fmt = useFormat();
-  const router = useRouter();
-  const inputId = useId();
-  const [outlook, setOutlook] = useState<PublicIntegrationSettings["outlook"] | null>(null);
-  const [url, setUrl] = useState("");
+type SectionProps = {
+  settings: PublicIntegrationSettings | null;
+  onSettings: (settings: PublicIntegrationSettings) => void;
+};
+
+/** Busy, status and error state of one section's requests. */
+function useAction() {
+  const { t } = useTranslation("errors");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-
-  const load = async () => setOutlook((await apiFetch<PublicIntegrationSettings>("/api/integrations/settings")).outlook);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -32,93 +33,18 @@ export function IntegrationsTab() {
     try {
       await action();
     } catch (cause) {
-      setError(errorText(t, cause, t("errors:unexpected")));
+      setError(errorText(t, cause, t("unexpected")));
     } finally {
       setBusy(false);
     }
   }
 
-  useEffect(() => {
-    void run(load);
-  }, []);
+  return { busy, error, status, setStatus, run };
+}
 
-  async function sync() {
-    const { events } = await apiFetch<{ events: number }>("/api/integrations/sync", { method: "POST", body: {} });
-    await load();
-    setStatus(t("integrations.synced", { count: events }));
-    router.refresh();
-  }
-
-  const save = (event: FormEvent) => {
-    event.preventDefault();
-    void run(async () => {
-      const result = await apiFetch<PublicIntegrationSettings & { events: number }>("/api/integrations/settings", {
-        method: "PATCH",
-        body: { icsUrl: url },
-      });
-      setOutlook(result.outlook);
-      setUrl("");
-      setStatus(t("integrations.synced", { count: result.events }));
-      router.refresh();
-    });
-  };
-
-  const disconnect = () =>
-    run(async () => {
-      await apiFetch("/api/integrations/settings", { method: "PATCH", body: { icsUrl: null } });
-      await load();
-      router.refresh();
-    });
-
+function Feedback({ status, error }: { status: string | null; error: string | null }) {
   return (
-    <div className="space-y-3 px-1">
-      <p className="text-sm text-muted">{t("integrations.description")}</p>
-      {outlook?.configured && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 text-sm">
-            <p className="break-all" dir="ltr">
-              {outlook.hint}
-            </p>
-            <p className="mt-0.5 text-muted">
-              {outlook.lastSyncedAt
-                ? t("integrations.lastSynced", {
-                    time: fmt.date(outlook.lastSyncedAt, { dateStyle: "medium", timeStyle: "short" }),
-                  })
-                : t("integrations.neverSynced")}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => void run(sync)}>
-              {t("integrations.sync")}
-            </button>
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => void disconnect()}>
-              {t("integrations.disconnect")}
-            </button>
-          </div>
-        </div>
-      )}
-      <form onSubmit={save} className="space-y-1.5">
-        <label htmlFor={inputId} className="block text-sm font-medium">
-          {t("integrations.urlLabel")}
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <input
-            id={inputId}
-            type="password"
-            autoComplete="off"
-            dir="ltr"
-            required
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics"
-            className="min-w-0 flex-1 basis-64 rounded-lg border border-line bg-bg px-3 py-1.5 text-sm"
-          />
-          <button type="submit" className={BUTTON} disabled={busy}>
-            {t("integrations.save")}
-          </button>
-        </div>
-        <p className="text-xs text-muted">{t("integrations.urlHelp")}</p>
-      </form>
+    <>
       {status && (
         <p role="status" className="text-sm">
           {status}
@@ -129,6 +55,266 @@ export function IntegrationsTab() {
           <bdi>{error}</bdi>
         </p>
       )}
+    </>
+  );
+}
+
+function Connection({
+  details,
+  lastSyncedAt,
+  busy,
+  onSync,
+  onDisconnect,
+}: {
+  details: string;
+  lastSyncedAt: string | null;
+  busy: boolean;
+  onSync: () => void;
+  onDisconnect: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  const fmt = useFormat();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 text-sm">
+        <p className="break-all" dir="ltr">
+          {details}
+        </p>
+        <p className="mt-0.5 text-muted">
+          {lastSyncedAt
+            ? t("integrations.lastSynced", {
+                time: fmt.date(lastSyncedAt, { dateStyle: "medium", timeStyle: "short" }),
+              })
+            : t("integrations.neverSynced")}
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className={BUTTON} disabled={busy} onClick={onSync}>
+          {t("integrations.sync")}
+        </button>
+        <button type="button" className={BUTTON} disabled={busy} onClick={onDisconnect}>
+          {t("integrations.disconnect")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, ...input }: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
+  const id = useId();
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-sm font-medium">
+        {label}
+      </label>
+      <input id={id} className={FIELD} {...input} />
+    </div>
+  );
+}
+
+/** Syncs and disconnects one provider. */
+function useConnection(provider: SyncProvider, disconnectBody: object, { onSettings }: SectionProps) {
+  const router = useRouter();
+  const action = useAction();
+
+  const sync = (describe: (result: { events?: number; items?: number }) => string) =>
+    void action.run(async () => {
+      const result = await apiFetch<{ outlook?: { events: number }; azureDevOps?: { items: number } }>(
+        "/api/integrations/sync",
+        { method: "POST", body: { provider } },
+      );
+      onSettings(await apiFetch<PublicIntegrationSettings>(SETTINGS_PATH));
+      action.setStatus(describe({ ...result.outlook, ...result.azureDevOps }));
+      router.refresh();
+    });
+
+  const disconnect = () =>
+    void action.run(async () => {
+      onSettings(await apiFetch<PublicIntegrationSettings>(SETTINGS_PATH, { method: "PATCH", body: disconnectBody }));
+      router.refresh();
+    });
+
+  const save = (body: object, describe: (result: { events?: number; items?: number }) => string, done: () => void) =>
+    void action.run(async () => {
+      const result = await apiFetch<PublicIntegrationSettings & { events?: number; items?: number }>(SETTINGS_PATH, {
+        method: "PATCH",
+        body,
+      });
+      onSettings(result);
+      done();
+      action.setStatus(describe(result));
+      router.refresh();
+    });
+
+  return { ...action, sync, disconnect, save };
+}
+
+function OutlookSection(props: SectionProps) {
+  const { t } = useTranslation("settings");
+  const { busy, error, status, sync, disconnect, save } = useConnection("outlook", { icsUrl: null }, props);
+  const [url, setUrl] = useState("");
+  const outlook = props.settings?.outlook;
+  const synced = ({ events = 0 }: { events?: number }) => t("integrations.synced", { count: events });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    save({ icsUrl: url }, synced, () => setUrl(""));
+  };
+
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold">{t("integrations.outlookTitle")}</h3>
+      <p className="text-sm text-muted">{t("integrations.description")}</p>
+      {outlook?.configured && (
+        <Connection
+          details={outlook.hint ?? ""}
+          lastSyncedAt={outlook.lastSyncedAt}
+          busy={busy}
+          onSync={() => sync(synced)}
+          onDisconnect={disconnect}
+        />
+      )}
+      <form onSubmit={submit} className="space-y-2">
+        <Field
+          label={t("integrations.urlLabel")}
+          type="password"
+          autoComplete="off"
+          dir="ltr"
+          required
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics"
+        />
+        <p className="text-xs text-muted">{t("integrations.urlHelp")}</p>
+        <button type="submit" className={BUTTON} disabled={busy}>
+          {t("integrations.save")}
+        </button>
+      </form>
+      <Feedback status={status} error={error} />
+    </section>
+  );
+}
+
+type ProjectOption = { id: string; title: string };
+
+function AzureDevOpsSection(props: SectionProps) {
+  const { t } = useTranslation("settings");
+  const { busy, error, status, run, sync, disconnect, save } = useConnection(
+    "azure_devops",
+    { azureDevOps: null },
+    props,
+  );
+  const targetId = useId();
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [form, setForm] = useState({ orgUrl: "", project: "", pat: "", targetProjectId: "" });
+  const connection = props.settings?.azureDevOps;
+  const synced = ({ items = 0 }: { items?: number }) => t("integrations.azureDevOps.synced", { count: items });
+
+  useEffect(() => {
+    void run(async () => setProjects(await fetchAll<ProjectOption>("/api/projects")));
+  }, []);
+
+  useEffect(() => {
+    if (!connection) return;
+    setForm(
+      connection.configured
+        ? {
+            orgUrl: connection.orgUrl ?? "",
+            project: connection.project ?? "",
+            pat: "",
+            targetProjectId: connection.targetProjectId ?? "",
+          }
+        : { orgUrl: "", project: "", pat: "", targetProjectId: "" },
+    );
+  }, [connection?.configured, connection?.orgUrl, connection?.project, connection?.targetProjectId]);
+
+  const set = (field: keyof typeof form) => (event: { target: { value: string } }) =>
+    setForm((current) => ({ ...current, [field]: event.target.value }));
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    // A target project that no longer exists is not in the list, so it is not sent.
+    const targetProjectId = projects.some(({ id }) => id === form.targetProjectId) ? form.targetProjectId : null;
+    save({ azureDevOps: { ...form, targetProjectId } }, synced, () => setForm((current) => ({ ...current, pat: "" })));
+  };
+
+  return (
+    <section className="space-y-3 border-t border-line pt-4">
+      <h3 className="text-sm font-semibold">{t("integrations.azureDevOps.title")}</h3>
+      <p className="text-sm text-muted">{t("integrations.azureDevOps.description")}</p>
+      {connection?.configured && (
+        <Connection
+          details={`${connection.orgUrl}/${connection.project} · ${connection.hint}`}
+          lastSyncedAt={connection.lastSyncedAt}
+          busy={busy}
+          onSync={() => sync(synced)}
+          onDisconnect={disconnect}
+        />
+      )}
+      <form onSubmit={submit} className="space-y-2">
+        <Field
+          label={t("integrations.azureDevOps.orgUrlLabel")}
+          type="url"
+          dir="ltr"
+          required
+          value={form.orgUrl}
+          onChange={set("orgUrl")}
+          placeholder="https://dev.azure.com/organization"
+        />
+        <Field
+          label={t("integrations.azureDevOps.projectLabel")}
+          dir="auto"
+          required
+          value={form.project}
+          onChange={set("project")}
+        />
+        <Field
+          label={t("integrations.azureDevOps.patLabel")}
+          type="password"
+          autoComplete="off"
+          dir="ltr"
+          required
+          value={form.pat}
+          onChange={set("pat")}
+        />
+        <p className="text-xs text-muted">{t("integrations.azureDevOps.patHelp")}</p>
+        <div className="space-y-1">
+          <label htmlFor={targetId} className="block text-sm font-medium">
+            {t("integrations.azureDevOps.targetLabel")}
+          </label>
+          <select id={targetId} className={FIELD} value={form.targetProjectId} onChange={set("targetProjectId")}>
+            <option value="">{t("integrations.azureDevOps.noTarget")}</option>
+            {projects.map(({ id, title }) => (
+              <option key={id} value={id} dir="auto">
+                {title}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="submit" className={BUTTON} disabled={busy}>
+          {t("integrations.save")}
+        </button>
+      </form>
+      <Feedback status={status} error={error} />
+    </section>
+  );
+}
+
+/** Connects Outlook and Azure DevOps, and syncs them on demand. */
+export function IntegrationsTab() {
+  const [settings, setSettings] = useState<PublicIntegrationSettings | null>(null);
+  const { error, run } = useAction();
+
+  useEffect(() => {
+    void run(async () => setSettings(await apiFetch<PublicIntegrationSettings>(SETTINGS_PATH)));
+  }, []);
+
+  const props = { settings, onSettings: setSettings };
+  return (
+    <div className="space-y-4 px-1">
+      <Feedback status={null} error={error} />
+      <OutlookSection {...props} />
+      <AzureDevOpsSection {...props} />
     </div>
   );
 }

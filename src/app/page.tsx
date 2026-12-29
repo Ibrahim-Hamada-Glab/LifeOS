@@ -1,11 +1,13 @@
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { greetingForHour } from "@/components/dashboard/ui-utils";
+import { TaskLinksProvider } from "@/components/tasks/task-badges";
 import { currentHour, dayEndsAt, todayLocal } from "@/lib/date";
 import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listConnectedEvents } from "@/services/integrations/calendar-events";
+import { listTaskLinks } from "@/services/integrations/work-items";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
@@ -16,7 +18,7 @@ export default async function DashboardPage() {
     const today = todayLocal();
     const initialGreeting = greetingForHour(currentHour(now));
 
-    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes, todayEvents] = await Promise.all([
+    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes, todayEvents, links] = await Promise.all([
       listTasks(),
       listHabits(),
       listHabitLogs(),
@@ -24,6 +26,7 @@ export default async function DashboardPage() {
       listPages(),
       getTodayFocusMinutes(today),
       isGuest().then((guest) => (guest ? null : listConnectedEvents(today, today))),
+      isGuest().then((guest) => (guest ? null : listTaskLinks())),
     ]);
 
     // Project only the columns needed by the Dashboard to minimize SSR serialization payload
@@ -60,19 +63,21 @@ export default async function DashboardPage() {
     }));
 
     return (
-      <DashboardClient
-        today={today}
-        todayEndsAt={dayEndsAt(today)}
-        initialNowMs={now.getTime()}
-        initialGreeting={initialGreeting}
-        initialTasks={tasks}
-        initialHabits={habits}
-        initialHabitLogs={habitLogs}
-        initialProjects={projects}
-        initialNotes={notes}
-        todayEvents={todayEvents}
-        initialTodayFocusMinutes={todayFocusMinutes}
-      />
+      <TaskLinksProvider links={links}>
+        <DashboardClient
+          today={today}
+          todayEndsAt={dayEndsAt(today)}
+          initialNowMs={now.getTime()}
+          initialGreeting={initialGreeting}
+          initialTasks={tasks}
+          initialHabits={habits}
+          initialHabitLogs={habitLogs}
+          initialProjects={projects}
+          initialNotes={notes}
+          todayEvents={todayEvents}
+          initialTodayFocusMinutes={todayFocusMinutes}
+        />
+      </TaskLinksProvider>
     );
   });
 }

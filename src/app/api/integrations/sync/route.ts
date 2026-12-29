@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { handle, readBody } from "@/lib/api";
-import { syncCalendar } from "@/services/integrations/calendar-events";
+import { SYNC_PROVIDERS, syncIntegrations } from "@/services/integrations/sync";
+
+const syncSchema = z.strictObject({ provider: z.enum(SYNC_PROVIDERS).optional() });
 
 export const POST = handle(async (request) => {
-  // The empty JSON body keeps other websites from triggering a sync with a plain form.
-  await readBody(request, z.strictObject({}));
-  return syncCalendar();
+  // Requiring a JSON body keeps other websites from triggering a sync with a plain form.
+  const { provider } = await readBody(request, syncSchema);
+  return syncIntegrations(provider);
 });

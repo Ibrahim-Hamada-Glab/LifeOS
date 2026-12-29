@@ -1,3 +1,4 @@
+import type { SyncedSnapshot } from "@/services/validation";
 import { index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
@@ -277,5 +278,37 @@ export const calendarEvents = sqliteTable(
     unique("calendarEvents_provider_externalId_unq").on(t.provider, t.externalId),
     index("calendarEvents_startsAt_idx").on(t.startsAt),
     index("calendarEvents_linkedPageId_idx").on(t.linkedPageId),
+  ],
+);
+
+export const LINK_PROVIDERS = ["azure_devops"] as const;
+export const LINK_EXTERNAL_TYPES = ["work_item"] as const;
+export const LINK_ENTITY_TYPES = ["task"] as const;
+
+/**
+ * Ties a task to the outside record it was synced from, so a new sync updates it instead of adding a copy.
+ * No tenant, because only the owner can connect an integration.
+ */
+export const externalLinks = sqliteTable(
+  "externalLinks",
+  {
+    id: id(),
+    provider: text({ enum: LINK_PROVIDERS }).notNull(),
+    externalType: text({ enum: LINK_EXTERNAL_TYPES }).notNull(),
+    /** For Azure DevOps, the organization and the work item number, such as "contoso/42". */
+    externalId: text().notNull(),
+    externalUrl: text().notNull(),
+    externalState: text().notNull(),
+    entityType: text({ enum: LINK_ENTITY_TYPES }).notNull(),
+    entityId: text()
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** What the last sync saw. A task field that still equals it was not edited here, so a sync may change it. */
+    syncedSnapshot: text({ mode: "json" }).$type<SyncedSnapshot>().notNull(),
+    lastSyncedAt: text().notNull(),
+  },
+  (t) => [
+    unique("externalLinks_provider_externalType_externalId_unq").on(t.provider, t.externalType, t.externalId),
+    index("externalLinks_entityId_idx").on(t.entityId),
   ],
 );
