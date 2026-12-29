@@ -1,6 +1,6 @@
 import { and, count, desc, eq, getTableColumns, lt, or } from "drizzle-orm";
 import { z } from "zod";
-import { INBOX_SOURCES, TASK_PRIORITIES, TASK_RECURRENCE_RULES, externalLinks, inboxItems } from "@/db/schema";
+import { INBOX_SOURCES, OWNER_TENANT, TASK_PRIORITIES, TASK_RECURRENCE_RULES, externalLinks, inboxItems } from "@/db/schema";
 import { MAX_INBOX_CONTENT, MAX_RECURRENCE_INTERVAL, MAX_TITLE } from "@/lib/limits";
 import { found, InvalidInputError } from "./errors";
 import { createPage } from "./pages";
@@ -187,7 +187,8 @@ async function releaseClaim(inboxId: string): Promise<void> {
  * The link stays one per source, so a repeated delivery still adds nothing.
  */
 async function moveSourceLink(inboxId: string, target: { taskId: string } | { pageId: string }) {
-  const { db } = await getScope();
+  const { db, tenantId } = await getScope();
+  if (tenantId !== OWNER_TENANT) return;
   await db
     .update(externalLinks)
     .set({ ...target, inboxItemId: null })

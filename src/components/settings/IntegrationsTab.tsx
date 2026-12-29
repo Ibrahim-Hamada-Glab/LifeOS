@@ -324,7 +324,11 @@ function Copyable({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [value]);
 
-  const copy = () => void navigator.clipboard?.writeText(value).then(() => setCopied(true));
+  const copy = () =>
+    void navigator.clipboard
+      ?.writeText(value)
+      .then(() => setCopied(true))
+      .catch(() => {});
 
   return (
     <div className="space-y-1">
@@ -425,10 +429,7 @@ function BriefingSection({ settings, onSettings }: SectionProps) {
       setStatus(t("integrations.briefing.sent"));
     });
 
-  const disconnect = () => {
-    setDaily(false);
-    patch({ teams: null });
-  };
+  const disconnect = () => patch({ teams: null });
 
   return (
     <section className="space-y-3 border-t border-line pt-4">

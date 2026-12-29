@@ -106,11 +106,10 @@ afterAll(async () => {
 });
 
 describe("the inbound webhook", () => {
-  it("refuses a missing or wrong token, and reports when no secret exists", async () => {
+  it("refuses a missing, wrong, or unconfigured token with 401 without revealing configuration state", async () => {
     expect((await deliver(EMAIL)).status).toBe(401);
     const unconfigured = await deliver(EMAIL, "Bearer anything");
-    expect(unconfigured.status).toBe(400);
-    expect(await unconfigured.json()).toMatchObject({ code: "webhookNotConfigured" });
+    expect(unconfigured.status).toBe(401);
 
     const old = await rotateWebhookSecret();
     await rotateWebhookSecret();
@@ -121,7 +120,7 @@ describe("the inbound webhook", () => {
 
     const current = (await getWebhookSecret())!;
     await revokeWebhookSecret();
-    expect((await deliver(EMAIL, `Bearer ${current}`)).status).toBe(400);
+    expect((await deliver(EMAIL, `Bearer ${current}`)).status).toBe(401);
   });
 
   it("captures emails and messages into the inbox with their source links", async () => {
@@ -337,13 +336,16 @@ describe("the Teams briefing", () => {
   const briefing = {
     date: "2026-03-02",
     tasks: Array.from({ length: 18 }, (_, i) => ({ title: `[Task](https://evil.example) ${i}`, overdue: i === 0 })),
-    meetings: [{ title: "Standup", startsAt: "2026-03-02T09:00:00.000Z", isAllDay: false }],
+    meetings: [
+      { title: "Standup", startsAt: "2026-03-02T09:00:00.000Z", isAllDay: false },
+      { title: "", startsAt: "2026-03-02", isAllDay: true },
+    ],
     habits: { done: 1, total: 3 },
   };
 
   it.each([
-    ["en", false, ["Today's tasks", "Overdue", "and 3 more", "Today's meetings", "1 of 3 done"]],
-    ["ar", true, ["مهام اليوم", "متأخرة", "و3 عناصر أخرى", "اجتماعات اليوم", "تم إنجاز 1 من 3"]],
+    ["en", false, ["Today's tasks", "Overdue", "and 3 more", "Today's meetings", "Untitled meeting", "1 of 3 done"]],
+    ["ar", true, ["مهام اليوم", "متأخرة", "و3 عناصر أخرى", "اجتماعات اليوم", "اجتماع بلا عنوان", "تم إنجاز 1 من 3"]],
   ] as const)("builds the card in %s", async (language, rtl, texts) => {
     const message = await buildBriefingMessage(briefing, language);
     const card = message.attachments[0].content;

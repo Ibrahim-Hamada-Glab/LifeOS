@@ -58,6 +58,7 @@ const line = (text: string) => ({
 export async function buildBriefingMessage(briefing: Briefing, language: Language) {
   const i18n = createI18n(language, await loadResources(language));
   const t = i18n.getFixedT(language, "dashboard");
+  const tCalendar = i18n.getFixedT(language, "calendar");
 
   const section = (title: string, lines: string[], empty: string) => [
     heading(title),
@@ -73,7 +74,7 @@ export async function buildBriefingMessage(briefing: Briefing, language: Languag
     const time = meeting.isAllDay
       ? t("teamsBriefing.allDay")
       : formatDate(language, meeting.startsAt, { timeStyle: "short", timeZone });
-    return `• ${time} · ${meeting.title}`;
+    return `• ${time} · ${meeting.title || tCalendar("events.untitled")}`;
   });
 
   return {

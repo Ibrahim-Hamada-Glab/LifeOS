@@ -3,7 +3,7 @@ import { z } from "zod";
 import { externalLinks, inboxItems, OWNER_TENANT } from "@/db/schema";
 import { hasBearer } from "@/lib/auth";
 import { MAX_INBOX_CONTENT } from "@/lib/limits";
-import { InvalidInputError, NotLoggedInError } from "@/services/errors";
+import { NotLoggedInError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 import { getWebhookSecret } from "./config";
 
@@ -57,12 +57,11 @@ export const webhookPayloadSchema = z.discriminatedUnion("type", [
 ]);
 export type WebhookPayload = z.infer<typeof webhookPayloadSchema>;
 
-/** Refuses a request that does not carry the current webhook secret. */
+/** Refuses a request that does not carry the current webhook secret, without revealing whether one is configured. */
 export async function assertWebhookToken(authorization: string | null) {
   if (!authorization?.match(/^Bearer\s+\S/i)) throw new NotLoggedInError();
   const secret = await getWebhookSecret();
-  if (!secret) throw new InvalidInputError("No webhook secret has been generated yet", "webhookNotConfigured");
-  if (!hasBearer(authorization, secret)) throw new NotLoggedInError();
+  if (!secret || !hasBearer(authorization, secret)) throw new NotLoggedInError();
 }
 
 /** The first line becomes the title when the item is turned into a task or note. */
