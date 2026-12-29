@@ -32,7 +32,7 @@ describe("tools", () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
-        "get_today_summary", "search_all",
+        "get_today_summary", "search_all", "list_calendar_events", "sync_integrations",
         "list_notes", "get_note", "create_note", "update_note",
         "list_tasks", "create_task", "update_task", "complete_task",
         "list_projects", "create_project", "get_project_progress",

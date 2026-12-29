@@ -1,9 +1,11 @@
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { greetingForHour } from "@/components/dashboard/ui-utils";
 import { currentHour, dayEndsAt, todayLocal } from "@/lib/date";
+import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
+import { listConnectedEvents } from "@/services/integrations/calendar-events";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
@@ -14,13 +16,14 @@ export default async function DashboardPage() {
     const today = todayLocal();
     const initialGreeting = greetingForHour(currentHour(now));
 
-    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes] = await Promise.all([
+    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes, todayEvents] = await Promise.all([
       listTasks(),
       listHabits(),
       listHabitLogs(),
       listProjects(),
       listPages(),
       getTodayFocusMinutes(today),
+      isGuest().then((guest) => (guest ? null : listConnectedEvents(today, today))),
     ]);
 
     // Project only the columns needed by the Dashboard to minimize SSR serialization payload
@@ -67,6 +70,7 @@ export default async function DashboardPage() {
         initialHabitLogs={habitLogs}
         initialProjects={projects}
         initialNotes={notes}
+        todayEvents={todayEvents}
         initialTodayFocusMinutes={todayFocusMinutes}
       />
     );

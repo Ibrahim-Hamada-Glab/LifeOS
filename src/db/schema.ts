@@ -247,3 +247,35 @@ export const lessons = sqliteTable("lessons", {
   // Last, because SQLite reads through a long value to reach the columns after it.
   html: text().notNull(),
 });
+
+export const CALENDAR_PROVIDERS = ["outlook_ics"] as const;
+
+/**
+ * A local copy of meetings from a connected calendar, rebuilt by every sync, so backups leave it out.
+ * No tenant, because only the owner can connect a calendar.
+ */
+export const calendarEvents = sqliteTable(
+  "calendarEvents",
+  {
+    id: id(),
+    provider: text({ enum: CALENDAR_PROVIDERS }).notNull(),
+    /** The feed's UID, plus the occurrence for a repeating meeting. */
+    externalId: text().notNull(),
+    title: text().notNull(),
+    /** UTC instant, or YYYY-MM-DD for an all-day event. */
+    startsAt: text().notNull(),
+    /** Like startsAt. For an all-day event it is the first day after it. */
+    endsAt: text().notNull(),
+    isAllDay: integer({ mode: "boolean" }).notNull().default(false),
+    location: text(),
+    joinUrl: text(),
+    organizer: text(),
+    linkedPageId: text().references(() => pages.id, { onDelete: "set null" }),
+    syncedAt: text().notNull(),
+  },
+  (t) => [
+    unique("calendarEvents_provider_externalId_unq").on(t.provider, t.externalId),
+    index("calendarEvents_startsAt_idx").on(t.startsAt),
+    index("calendarEvents_linkedPageId_idx").on(t.linkedPageId),
+  ],
+);

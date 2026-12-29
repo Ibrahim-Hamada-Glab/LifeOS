@@ -24,4 +24,9 @@ export default {
   backupInvalid: "The backup file is not valid.",
   backupTooLarge: "The backup file is too large to import here. Your current data was not changed.",
   inboxAlreadyProcessed: "This inbox item has already been processed",
+  calendarUrlInvalid: "Use the ICS link of a calendar published from Outlook",
+  calendarNotConfigured: "No calendar is connected yet",
+  calendarFetchFailed: "Could not download the calendar. Check that it is still published.",
+  calendarFeedInvalid: "The link did not return a calendar",
+  calendarTooLarge: "The calendar is too large",
 } as const;

@@ -8,7 +8,7 @@ const LOGIN_PATH = "/login";
 const MCP_PATH = "/api/mcp";
 const PUBLIC_PATHS = new Set([MCP_PATH, "/api/auth/login", "/api/auth/guest", "/api/cron/guests", "/favicon.svg"]);
 /** Refused for guests. The routes check this again themselves. */
-const OWNER_PREFIXES = ["/api/chat", "/api/backup", "/api/uploads", "/uploads", "/api/lessons", "/lessons"];
+const OWNER_PREFIXES = ["/api/chat", "/api/backup", "/api/uploads", "/uploads", "/api/lessons", "/lessons", "/api/integrations"];
 /** Scripts, styles and fonts, which hold no data. The dev server also needs its own /_next/ paths. */
 const ASSET_PREFIX = process.env.NODE_ENV === "development" ? "/_next/" : "/_next/static/";
 /**
