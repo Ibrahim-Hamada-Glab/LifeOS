@@ -99,7 +99,7 @@ describe("the organization address", () => {
     expect(() => assertAzureOrgUrl(url)).toThrow(InvalidInputError);
   });
 
-  it.each(["https://evil.example/", "https://other.visualstudio.com/"])(
+  it.each(["https://evil.example/", "https://other.visualstudio.com/", "https://dev.azure.com/OtherOrg/"])(
     "does not send the token to a redirect target (%s)",
     async (location) => {
       const fetched = vi.fn(async () => new Response(null, { status: 302, headers: { location } }));
@@ -207,6 +207,17 @@ describe("work item sync", () => {
     expect(await stateOf(disappears.id)).toBe("Removed");
     expect(await taskTitled("Edited")).toMatchObject({ status: "todo", completedAt: null });
     expect(await stateOf(edited.id)).toBe("Closed");
+
+    // Once closed/removed, subsequent syncs stop re-fetching them; re-opening via WIQL still updates in place.
+    const nextFetch = serve([], {});
+    await syncAzureDevOps();
+    expect(nextFetch).toHaveBeenCalledTimes(1); // WIQL only, no batch call for terminal items
+
+    serve([1], { 1: item("Closes", { "System.State": "Active" }) });
+    await syncAzureDevOps();
+    expect(await listTasks()).toHaveLength(3);
+    expect(await taskTitled("Closes")).toMatchObject({ id: closes.id, status: "in_progress", completedAt: null });
+    expect(await stateOf(closes.id)).toBe("Active");
   });
 
   it("removes the link with its task", async () => {

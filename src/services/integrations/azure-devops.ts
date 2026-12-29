@@ -32,11 +32,12 @@ const notFound = () => new InvalidInputError("The organization or project was no
 const tooLarge = () => new InvalidInputError("The Azure DevOps answer is too large", "adoTooLarge");
 
 /**
- * Posts JSON with the token. A redirect is only followed within the same origin, so the token never
- * reaches another host or organization address. Errors never carry the token.
+ * Posts JSON with the token. A redirect is only followed within the same organization prefix, so
+ * the token never reaches another host or organization address. Errors never carry the token.
  */
-async function post(address: string, pat: string, body: unknown): Promise<unknown> {
+async function post(address: string, pat: string, body: unknown, orgUrl: string): Promise<unknown> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const allowedPrefix = `${orgUrl.toLowerCase()}/`;
   let url = new URL(address);
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -55,7 +56,14 @@ async function post(address: string, pat: string, body: unknown): Promise<unknow
       const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
       if (location) {
         const next = new URL(location, url);
-        if (next.origin !== url.origin || next.username || next.password) throw fetchFailed();
+        if (
+          next.origin !== url.origin ||
+          !next.href.toLowerCase().startsWith(allowedPrefix) ||
+          next.username ||
+          next.password
+        ) {
+          throw fetchFailed();
+        }
         url = next;
         continue;
       }
@@ -87,6 +95,8 @@ export type WorkItem = { id: number; project: string; state: string; snapshot: S
 const TODO_STATES = new Set(["new", "to do", "proposed", "approved", "open", "ready", "backlog"]);
 const DONE_STATES = new Set(["closed", "done", "completed", "removed"]);
 const PRIORITIES: Record<number, SyncedSnapshot["priority"]> = { 1: "high", 2: "medium", 3: "low", 4: "low" };
+
+export const isDoneState = (state: string) => DONE_STATES.has(state.toLowerCase());
 
 /** Projects can add their own states. One that is neither new nor finished counts as being worked on. */
 function statusOf(state: string): SyncedSnapshot["status"] {
@@ -123,6 +133,7 @@ export async function fetchWorkItems({ orgUrl, project, pat }: AzureDevOpsConfig
     `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${MAX_OPEN_ITEMS}&api-version=${API_VERSION}`,
     pat,
     { query: OPEN_ITEMS_QUERY },
+    orgUrl,
   );
   const openIds = parse(querySchema, query)
     .workItems.slice(0, MAX_OPEN_ITEMS)
@@ -131,11 +142,16 @@ export async function fetchWorkItems({ orgUrl, project, pat }: AzureDevOpsConfig
 
   const items: WorkItem[] = [];
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {
-    const batch = await post(`${orgUrl}/_apis/wit/workitemsbatch?api-version=${API_VERSION}`, pat, {
-      ids: ids.slice(start, start + BATCH_SIZE),
-      fields: FIELDS,
-      errorPolicy: "omit",
-    });
+    const batch = await post(
+      `${orgUrl}/_apis/wit/workitemsbatch?api-version=${API_VERSION}`,
+      pat,
+      {
+        ids: ids.slice(start, start + BATCH_SIZE),
+        fields: FIELDS,
+        errorPolicy: "omit",
+      },
+      orgUrl,
+    );
     for (const item of parse(batchSchema, batch).value) if (item) items.push(toWorkItem(item, project));
   }
   return items;

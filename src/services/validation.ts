@@ -34,6 +34,6 @@ export const syncedSnapshotSchema = z.strictObject({
   title: z.string(),
   status: z.enum(["todo", "in_progress", "done"]),
   priority: z.enum(["low", "medium", "high"]),
-  dueDate: z.string().nullable(),
+  dueDate: dateSchema.nullable(),
 });
 export type SyncedSnapshot = z.infer<typeof syncedSnapshotSchema>;

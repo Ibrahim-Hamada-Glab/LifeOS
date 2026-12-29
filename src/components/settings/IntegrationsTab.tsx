@@ -215,13 +215,17 @@ function AzureDevOpsSection(props: SectionProps) {
   }, []);
 
   useEffect(() => {
-    if (!connection?.configured) return;
-    setForm({
-      orgUrl: connection.orgUrl ?? "",
-      project: connection.project ?? "",
-      pat: "",
-      targetProjectId: connection.targetProjectId ?? "",
-    });
+    if (!connection) return;
+    setForm(
+      connection.configured
+        ? {
+            orgUrl: connection.orgUrl ?? "",
+            project: connection.project ?? "",
+            pat: "",
+            targetProjectId: connection.targetProjectId ?? "",
+          }
+        : { orgUrl: "", project: "", pat: "", targetProjectId: "" },
+    );
   }, [connection?.configured, connection?.orgUrl, connection?.project, connection?.targetProjectId]);
 
   const set = (field: keyof typeof form) => (event: { target: { value: string } }) =>

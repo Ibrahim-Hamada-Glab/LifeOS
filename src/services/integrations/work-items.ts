@@ -4,7 +4,7 @@ import { externalLinks, OWNER_TENANT, projects, settings, tasks } from "@/db/sch
 import { InvalidInputError } from "@/services/errors";
 import { assertLinked, getOwnerDb, getScope } from "@/services/scope";
 import type { SyncedSnapshot } from "@/services/validation";
-import { fetchWorkItems, type WorkItem } from "./azure-devops";
+import { fetchWorkItems, isDoneState, type WorkItem } from "./azure-devops";
 import { ADO_KEYS, assertAzureOrgUrl, getAzureDevOpsConfig, nextSyncedAt, type AzureDevOpsConfig } from "./config";
 
 const PROVIDER = "azure_devops";
@@ -107,9 +107,11 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null) 
   const linked = new Map(
     links.filter((link) => link.externalId.startsWith(prefix)).map((link) => [link.externalId, link]),
   );
+  // Skip re-fetching already-terminal items on every sync; if one is re-opened and assigned to @Me, WIQL returns it.
+  const activeLinked = new Map([...linked.entries()].filter(([, link]) => !isDoneState(link.externalState)));
   const items = await fetchWorkItems(
     { ...config, orgUrl },
-    [...linked.keys()].map((externalId) => Number(externalId.slice(prefix.length))),
+    [...activeLinked.keys()].map((externalId) => Number(externalId.slice(prefix.length))),
   );
 
   const syncedAt = nextSyncedAt(previousSyncedAt);
@@ -122,7 +124,7 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null) 
       .where(eq(externalLinks.id, link.id)),
   ];
 
-  const missing = new Map(linked);
+  const missing = new Map(activeLinked);
   const writes = items.flatMap((item) => {
     const externalId = `${prefix}${item.id}`;
     const url = `${orgUrl}/${encodeURIComponent(item.project)}/_workitems/edit/${item.id}`;
