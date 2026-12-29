@@ -4,6 +4,8 @@ export default {
   empty: "No lessons yet. Ask an AI agent connected through MCP to create one.",
   updated: "Updated {{date}}",
   allLessons: "All lessons",
+  fullView: "Full view",
+  exitFullView: "Exit full view",
   copyLink: "Copy note link",
   linkCopied: "Link copied. Paste it into a note.",
   copyFailed: "Could not copy the link. Try again.",
