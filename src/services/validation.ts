@@ -37,3 +37,16 @@ export const syncedSnapshotSchema = z.strictObject({
   dueDate: dateSchema.nullable(),
 });
 export type SyncedSnapshot = z.infer<typeof syncedSnapshotSchema>;
+
+/** Optional work item details saved alongside a synced link. */
+export const externalMetadataSchema = z.strictObject({
+  workItemType: z.string().max(128).optional(),
+  iterationPath: z.string().max(512).optional(),
+  areaPath: z.string().max(512).optional(),
+  tags: z.array(z.string().max(128)).max(100).optional(),
+  stateColor: colorSchema.optional(),
+  stateCategory: z.string().max(64).optional(),
+  rev: z.number().int().min(0).optional(),
+  finishedAt: z.iso.datetime().optional(),
+});
+export type ExternalMetadata = z.infer<typeof externalMetadataSchema>;

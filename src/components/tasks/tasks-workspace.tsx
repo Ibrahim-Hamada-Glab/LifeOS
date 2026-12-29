@@ -20,9 +20,10 @@ import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
+import { compareAdoStates, sprintNameOf } from "@/services/integrations/ado-states";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
-import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
+import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge, useTaskLinks } from "./task-badges";
 import { TaskEditModal } from "./task-modal";
 import {
   PRIORITY_META,
@@ -78,10 +79,13 @@ export function TasksWorkspace({
   const [view, setView] = useState<ViewMode>(initialView);
   const [dateScope, setDateScope] = useState<DateScope>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [adoStateFilter, setAdoStateFilter] = useState<string>("");
+  const [groupByAdoState, setGroupByAdoState] = useState<boolean>(false);
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [projectFilter, setProjectFilter] = useState<string>(initialProjectFilter);
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
   const [searchQuery, setSearchQuery] = useState("");
+  const taskLinks = useTaskLinks();
 
   // Quick-add bar state
   const [newTitle, setNewTitle] = useState("");
@@ -134,6 +138,24 @@ export function TasksWorkspace({
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [allTags, tasks]);
 
+  const adoStates = useMemo(() => {
+    const byKey = new Map<string, { state: string; category?: string; color?: string }>();
+    for (const task of tasks) {
+      const link = taskLinks[task.id];
+      if (link?.provider !== "azure_devops" || !link.state) continue;
+      const key = link.state.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          state: link.state,
+          category: link.metadata?.stateCategory,
+          color: link.metadata?.stateColor,
+        });
+      }
+    }
+    return [...byKey.values()].sort(compareAdoStates);
+  }, [tasks, taskLinks]);
+  const hasAdoTasks = adoStates.length > 0;
+
   const counts = useMemo(() => {
     let todayCount = 0;
     let upcomingCount = 0;
@@ -157,8 +179,14 @@ export function TasksWorkspace({
       if (dateScope === "overdue" && !(task.dueDate !== null && task.dueDate < today && task.status !== "done")) {
         return false;
       }
-      // Only apply statusFilter in List view so hidden filters never hide Kanban columns
+      // Only apply status and ADO state filters in List view so hidden filters never hide Kanban columns
       if (view === "list" && statusFilter !== "all" && task.status !== statusFilter) return false;
+      if (view === "list" && adoStateFilter) {
+        const link = taskLinks[task.id];
+        if (link?.provider !== "azure_devops" || link.state.toLowerCase() !== adoStateFilter.toLowerCase()) {
+          return false;
+        }
+      }
       if (priorityFilter !== "all" && task.priority !== priorityFilter) return false;
       if (projectFilter && task.projectId !== projectFilter) return false;
       if (tagFilter && !task.tags.includes(tagFilter)) return false;
@@ -172,7 +200,34 @@ export function TasksWorkspace({
       }
       return true;
     });
-  }, [tasks, dateScope, today, view, statusFilter, priorityFilter, projectFilter, tagFilter, searchQuery]);
+  }, [tasks, dateScope, today, view, statusFilter, adoStateFilter, taskLinks, priorityFilter, projectFilter, tagFilter, searchQuery]);
+
+  const groupedListTasks = useMemo(() => {
+    if (view !== "list" || !hasAdoTasks || !groupByAdoState) return null;
+    const byKey = new Map<string, { state: string; category?: string; color?: string; items: TaskItem[] }>();
+    const other: TaskItem[] = [];
+    for (const task of filteredTasks) {
+      const link = taskLinks[task.id];
+      if (link?.provider === "azure_devops" && link.state) {
+        const key = link.state.toLowerCase();
+        const existing = byKey.get(key);
+        if (existing) {
+          existing.items.push(task);
+        } else {
+          byKey.set(key, {
+            state: link.state,
+            category: link.metadata?.stateCategory,
+            color: link.metadata?.stateColor,
+            items: [task],
+          });
+        }
+      } else {
+        other.push(task);
+      }
+    }
+    const ordered = [...byKey.values()].sort(compareAdoStates);
+    return { groups: ordered, other };
+  }, [view, hasAdoTasks, groupByAdoState, filteredTasks, taskLinks]);
 
   const editingTask = useMemo(
     () => (editingTaskId ? tasks.find((task) => task.id === editingTaskId) ?? null : null),
@@ -372,6 +427,7 @@ export function TasksWorkspace({
   const hasActiveFilters =
     dateScope !== "all" ||
     (view === "list" && statusFilter !== "all") ||
+    (view === "list" && Boolean(adoStateFilter)) ||
     priorityFilter !== "all" ||
     Boolean(projectFilter) ||
     Boolean(tagFilter) ||
@@ -380,6 +436,7 @@ export function TasksWorkspace({
   function resetFilters() {
     setDateScope("all");
     setStatusFilter("all");
+    setAdoStateFilter("");
     setPriorityFilter("all");
     setProjectFilter("");
     setTagFilter("");
@@ -591,6 +648,37 @@ export function TasksWorkspace({
             </select>
           )}
 
+          {view === "list" && hasAdoTasks && (
+            <>
+              <select
+                aria-label={t("filters.byAdoState")}
+                value={adoStateFilter}
+                onChange={(event) => setAdoStateFilter(event.target.value)}
+                className="h-9 max-w-[170px] rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
+              >
+                <option value="">{t("filters.allAdoStates")}</option>
+                {adoStates.map((item) => (
+                  <option key={item.state} value={item.state}>
+                    {item.state}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setGroupByAdoState((current) => !current)}
+                aria-pressed={groupByAdoState}
+                className={`h-9 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  groupByAdoState
+                    ? "border-accent bg-accent/15 text-accent-fg"
+                    : "border-line bg-bg text-muted hover:text-fg"
+                }`}
+              >
+                {t("filters.groupByAdoState")}
+              </button>
+            </>
+          )}
+
           <select
             aria-label={t("filters.byPriority")}
             value={priorityFilter}
@@ -651,147 +739,206 @@ export function TasksWorkspace({
                 {tasks.length === 0 ? t("list.emptyNone") : t("list.emptyFiltered")}
               </p>
             </div>
-          ) : (
-            <ul className="divide-y divide-line">
-              {filteredTasks.map((task) => {
-                const done = task.status === "done";
-                const overdue = !done && task.dueDate !== null && task.dueDate < today;
-                const priority = PRIORITY_META[task.priority];
-                const project = task.projectId ? projectMap.get(task.projectId) : undefined;
+          ) : (() => {
+            const renderTaskRow = (task: TaskItem) => {
+              const done = task.status === "done";
+              const overdue = !done && task.dueDate !== null && task.dueDate < today;
+              const priority = PRIORITY_META[task.priority];
+              const project = task.projectId ? projectMap.get(task.projectId) : undefined;
+              const link = taskLinks[task.id];
+              const adoMeta = link?.provider === "azure_devops" ? link.metadata : undefined;
+              const sprintName = sprintNameOf(adoMeta?.iterationPath);
+              const adoTags = adoMeta?.tags;
 
-                return (
-                  <li
-                    key={task.id}
-                    className={`flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-bg/60 ${
-                      overdue ? "bg-rose-500/[0.04]" : ""
-                    }`}
+              return (
+                <li
+                  key={task.id}
+                  className={`flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-bg/60 ${
+                    overdue ? "bg-rose-500/[0.04]" : ""
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleDone(task)}
+                    aria-label={
+                      done
+                        ? t("list.markIncomplete", { title: task.title })
+                        : t("list.markComplete", { title: task.title })
+                    }
+                    aria-pressed={done}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
                   >
+                    <TaskCheck done={done} className="size-5" />
+                  </button>
+
+                  <div className="min-w-0 flex-1">
                     <button
                       type="button"
-                      onClick={() => toggleDone(task)}
-                      aria-label={
-                        done
-                          ? t("list.markIncomplete", { title: task.title })
-                          : t("list.markComplete", { title: task.title })
-                      }
-                      aria-pressed={done}
-                      className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
+                      onClick={() => setEditingTaskId(task.id)}
+                      data-done={done || undefined}
+                      className={`strike block max-w-full truncate text-start text-sm font-medium hover:text-accent-fg ${
+                        done ? "text-muted" : "text-fg"
+                      }`}
+                      dir="auto"
                     >
-                      <TaskCheck done={done} className="size-5" />
+                      {task.title}
                     </button>
+                    {task.description && (
+                      <p dir="auto" className="mt-0.5 truncate text-xs text-muted">
+                        {task.description}
+                      </p>
+                    )}
+                    {adoMeta && (adoMeta.workItemType || sprintName || (adoTags && adoTags.length > 0)) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                        {adoMeta.workItemType && (
+                          <span dir="auto" className="rounded border border-line/70 bg-bg px-1.5 py-0.5 font-medium">
+                            {adoMeta.workItemType}
+                          </span>
+                        )}
+                        {sprintName && (
+                          <span dir="auto" className="rounded border border-line/70 bg-bg px-1.5 py-0.5">
+                            {sprintName}
+                          </span>
+                        )}
+                        {adoTags?.map((adoTag) => (
+                          <span key={adoTag} dir="auto" className="rounded bg-bg px-1.5 py-0.5">
+                            {adoTag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
-                    <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {project && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-line bg-bg px-2 py-0.5 text-muted">
+                        <span
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: project.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="max-w-[110px] truncate" dir="auto">
+                          {project.title}
+                        </span>
+                      </span>
+                    )}
+
+                    {task.tags.map((tag) => (
                       <button
+                        key={tag}
                         type="button"
-                        onClick={() => setEditingTaskId(task.id)}
-                        data-done={done || undefined}
-                        className={`strike block max-w-full truncate text-start text-sm font-medium hover:text-accent-fg ${
-                          done ? "text-muted" : "text-fg"
-                        }`}
+                        onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}
+                        className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent-fg hover:bg-accent/20"
                         dir="auto"
                       >
-                        {task.title}
+                        #{tag}
                       </button>
-                      {task.description && (
-                        <p dir="auto" className="mt-0.5 truncate text-xs text-muted">
-                          {task.description}
-                        </p>
-                      )}
-                    </div>
+                    ))}
 
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      {project && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-line bg-bg px-2 py-0.5 text-muted">
-                          <span
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: project.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="max-w-[110px] truncate" dir="auto">
-                            {project.title}
-                          </span>
-                        </span>
-                      )}
+                    <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} />
+                    <FocusTimeBadge minutes={task.totalFocusMinutes} />
+                    <ExternalLinkBadge taskId={task.id} />
 
-                      {task.tags.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}
-                          className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent-fg hover:bg-accent/20"
-                          dir="auto"
-                        >
-                          #{tag}
-                        </button>
-                      ))}
+                    <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
+                      {t(`common:${priority.labelKey}`)}
+                    </span>
 
-                      <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} />
-                      <FocusTimeBadge minutes={task.totalFocusMinutes} />
-                      <ExternalLinkBadge taskId={task.id} />
+                    <button
+                      type="button"
+                      onClick={() => cycleStatus(task)}
+                      title={t("list.cycleStatusTitle")}
+                      className={`rounded-md border px-2 py-0.5 font-medium ${
+                        task.status === "done"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : task.status === "in_progress"
+                            ? "border-accent/30 bg-accent/10 text-accent-fg"
+                            : "border-line bg-bg text-muted"
+                      }`}
+                    >
+                      {t(`common:${STATUS_LABEL_KEYS[task.status]}`)}
+                    </button>
 
-                      <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
-                        {t(`common:${priority.labelKey}`)}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => cycleStatus(task)}
-                        title={t("list.cycleStatusTitle")}
-                        className={`rounded-md border px-2 py-0.5 font-medium ${
-                          task.status === "done"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                            : task.status === "in_progress"
-                              ? "border-accent/30 bg-accent/10 text-accent-fg"
-                              : "border-line bg-bg text-muted"
+                    {task.dueDate && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                          overdue
+                            ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
+                            : task.dueDate === today
+                              ? "bg-accent/15 text-accent-fg"
+                              : "bg-bg text-muted"
                         }`}
                       >
-                        {t(`common:${STATUS_LABEL_KEYS[task.status]}`)}
-                      </button>
+                        {overdue ? (
+                          <AlertCircle className="size-3" aria-hidden="true" />
+                        ) : (
+                          <Calendar className="size-3" aria-hidden="true" />
+                        )}
+                        <span>{fmt.shortDate(task.dueDate)}</span>
+                      </span>
+                    )}
 
-                      {task.dueDate && (
+                    <FocusTaskButton task={task} />
+
+                    <button
+                      type="button"
+                      onClick={() => setEditingTaskId(task.id)}
+                      aria-label={t("list.editAria", { title: task.title })}
+                      className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleInlineDelete(task.id)}
+                      aria-label={t("list.deleteAria", { title: task.title })}
+                      className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              );
+            };
+
+            if (!groupedListTasks) {
+              return <ul className="divide-y divide-line">{filteredTasks.map(renderTaskRow)}</ul>;
+            }
+
+            return (
+              <div className="divide-y divide-line">
+                {groupedListTasks.groups.map((group) => (
+                  <div key={group.state}>
+                    <div className="flex items-center gap-2 bg-bg/70 px-4 py-2 text-xs font-semibold text-fg">
+                      {group.color && (
                         <span
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
-                            overdue
-                              ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
-                              : task.dueDate === today
-                                ? "bg-accent/15 text-accent-fg"
-                                : "bg-bg text-muted"
-                          }`}
-                        >
-                          {overdue ? (
-                            <AlertCircle className="size-3" aria-hidden="true" />
-                          ) : (
-                            <Calendar className="size-3" aria-hidden="true" />
-                          )}
-                          <span>{fmt.shortDate(task.dueDate)}</span>
-                        </span>
+                          className="size-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: group.color }}
+                          aria-hidden="true"
+                        />
                       )}
-
-                      <FocusTaskButton task={task} />
-
-                      <button
-                        type="button"
-                        onClick={() => setEditingTaskId(task.id)}
-                        aria-label={t("list.editAria", { title: task.title })}
-                        className="grid size-8 place-items-center rounded-lg text-muted hover:bg-bg hover:text-fg"
-                      >
-                        <Pencil className="size-3.5" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleInlineDelete(task.id)}
-                        aria-label={t("list.deleteAria", { title: task.title })}
-                        className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-500/10 hover:text-rose-600"
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </button>
+                      <span dir="auto">{group.state}</span>
+                      <span className="rounded-full bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                        {group.items.length}
+                      </span>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    <ul className="divide-y divide-line">{group.items.map(renderTaskRow)}</ul>
+                  </div>
+                ))}
+                {groupedListTasks.other.length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-2 bg-bg/70 px-4 py-2 text-xs font-semibold text-muted">
+                      <span>{t("list.otherTasks")}</span>
+                      <span className="rounded-full bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                        {groupedListTasks.other.length}
+                      </span>
+                    </div>
+                    <ul className="divide-y divide-line">{groupedListTasks.other.map(renderTaskRow)}</ul>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 

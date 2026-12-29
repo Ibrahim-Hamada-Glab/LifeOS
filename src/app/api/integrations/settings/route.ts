@@ -10,7 +10,8 @@ import {
   saveTeamsConfig,
   setIcsUrl,
 } from "@/services/integrations/config";
-import { connectAndSyncAzureDevOps } from "@/services/integrations/work-items";
+import { adoStateSettingsSchema } from "@/services/integrations/ado-states";
+import { connectAndSyncAzureDevOps, saveAzureDevOpsStateSettings } from "@/services/integrations/work-items";
 import { idSchema } from "@/services/validation";
 
 const azureDevOpsSchema = z.strictObject({
@@ -26,6 +27,7 @@ const teamsSchema = z.strictObject({
 const patchSchema = z.union([
   z.strictObject({ icsUrl: z.string().max(2000).nullable() }),
   z.strictObject({ azureDevOps: azureDevOpsSchema.nullable() }),
+  z.strictObject({ azureDevOpsStates: adoStateSettingsSchema }),
   /** "rotate" generates a new inbound webhook secret, null revokes it. */
   z.strictObject({ webhookSecret: z.literal("rotate").nullable() }),
   z.strictObject({ teams: teamsSchema.nullable() }),
@@ -45,6 +47,10 @@ export const PATCH = handle(async (request) => {
   }
   if ("teams" in patch) {
     await (patch.teams === null ? disconnectTeams() : saveTeamsConfig(patch.teams));
+    return getPublicIntegrationSettings();
+  }
+  if ("azureDevOpsStates" in patch) {
+    await saveAzureDevOpsStateSettings(patch.azureDevOpsStates);
     return getPublicIntegrationSettings();
   }
   if ("azureDevOps" in patch) {
