@@ -2,6 +2,7 @@
 
 import {
   CheckCircle2,
+  ExternalLink,
   FileText,
   Inbox,
   Mic,
@@ -28,6 +29,28 @@ import {
 import { useSpeechCapture } from "./use-speech-capture";
 
 export type { InboxCursor, InboxItemView };
+
+function SourceLink({ link }: { link: NonNullable<InboxItemView["link"]> }) {
+  const { t } = useTranslation("inbox");
+  return (
+    <>
+      <span className="rounded-md bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-fg">
+        <bdi>{link.provider === "teams" ? "Teams" : "Outlook"}</bdi>
+      </span>
+      {link.url && (
+        <a
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline"
+        >
+          <ExternalLink className="size-3" aria-hidden="true" />
+          <span>{t("actions.openSource")}</span>
+        </a>
+      )}
+    </>
+  );
+}
 
 type InboxTab = "unprocessed" | "processed" | "all";
 
@@ -404,6 +427,7 @@ export function InboxWorkspace({
                           <span>{t("voice.badge")}</span>
                         </span>
                       )}
+                      {item.link && <SourceLink link={item.link} />}
                       {item.processed && (
                         <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                           {t("badges.processed")}

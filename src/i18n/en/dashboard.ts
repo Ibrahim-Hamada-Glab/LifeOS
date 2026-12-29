@@ -71,4 +71,17 @@ export default {
     title: "Today's Schedule",
     empty: "No meetings today.",
   },
+  teamsBriefing: {
+    title: "LifeOS daily briefing",
+    tasks: "Today's tasks",
+    noTasks: "Nothing due today",
+    overdue: "Overdue",
+    meetings: "Today's meetings",
+    noMeetings: "No meetings today",
+    allDay: "All day",
+    habits: "Habits",
+    habitsProgress: "{{done}} of {{total}} done",
+    more_one: "and {{count}} more",
+    more_other: "and {{count}} more",
+  },
 } as const;

@@ -32,6 +32,7 @@ export default {
     delete: "Delete",
     openTask: "Open task",
     openNote: "Open note",
+    openSource: "Open source",
     loadMore: "Load older processed items",
     loadMoreUnprocessed: "Load older unprocessed items",
   },

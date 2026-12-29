@@ -149,6 +149,7 @@ it("runs newer migrations on an older backup", async () => {
   expect(upgraded.tasks[0]).toMatchObject({ recurrenceRule: "none", recurrenceInterval: 1, totalFocusMinutes: 0 });
   expect(upgraded.focusSessions).toEqual([]);
   expect(upgraded.inboxItems).toEqual([]);
+  expect(upgraded.externalLinks).toEqual([]);
   expect(upgraded.lessons).toEqual([]);
 });
 

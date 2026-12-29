@@ -5,7 +5,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTimer } from "@/components/focus/focus-context";
 import { formatFocusDuration } from "@/components/focus/format-duration";
-import type { TaskLink } from "@/services/integrations/work-items";
+import type { TaskLink } from "@/services/integrations/source-links";
 import type { TaskRecurrenceRule } from "./types";
 
 const TaskLinksContext = createContext<Record<string, TaskLink>>({});
@@ -20,7 +20,17 @@ export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string;
   const link = useContext(TaskLinksContext)[taskId];
   if (!link) return null;
 
-  const label = t("externalLink.azureDevOps", { number: link.number, state: link.state });
+  const label =
+    link.provider === "azure_devops"
+      ? t("externalLink.azureDevOps", { number: link.number, state: link.state })
+      : t(`externalLink.${link.provider}`);
+  const text = link.provider === "azure_devops" ? `#${link.number}` : link.provider === "teams" ? "Teams" : "Outlook";
+  const className = `inline-flex items-center gap-1 rounded-md border border-line bg-bg font-medium text-muted ${
+    compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
+  }`;
+  const content = <bdi dir="ltr">{text}</bdi>;
+  // A captured email or message may have no address to open.
+  if (!link.url) return <span className={className}>{content}</span>;
   return (
     <a
       href={link.url}
@@ -28,12 +38,10 @@ export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string;
       rel="noopener noreferrer"
       title={label}
       aria-label={label}
-      className={`inline-flex items-center gap-1 rounded-md border border-line bg-bg font-medium text-muted hover:text-accent-fg ${
-        compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
-      }`}
+      className={`${className} hover:text-accent-fg`}
     >
       <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-      <bdi dir="ltr">#{link.number}</bdi>
+      {content}
     </a>
   );
 }

@@ -300,7 +300,181 @@ function AzureDevOpsSection(props: SectionProps) {
   );
 }
 
-/** Connects Outlook and Azure DevOps, and syncs them on demand. */
+const WEBHOOK_PATH = "/api/integrations/webhook";
+const EMAIL_EXAMPLE = `{
+  "type": "outlook_email",
+  "externalId": "<Message Id>",
+  "subject": "<Subject>",
+  "sender": "<From>",
+  "snippet": "<Body Preview>",
+  "webLink": "<Web Link>"
+}`;
+const TEAMS_EXAMPLE = `{
+  "type": "teams_message",
+  "externalId": "<Message ID>",
+  "sender": "<Sender display name>",
+  "channel": "<Channel name>",
+  "snippet": "<Plain text message content>",
+  "webLink": "<Link to message>"
+}`;
+
+/** A value or example with a button that copies it. */
+function Copyable({ label, value }: { label: string; value: string }) {
+  const { t } = useTranslation("settings");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [value]);
+
+  const copy = () =>
+    void navigator.clipboard
+      ?.writeText(value)
+      .then(() => setCopied(true))
+      .catch(() => {});
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">{label}</p>
+        <button type="button" className={BUTTON} onClick={copy}>
+          <span aria-live="polite">{copied ? t("integrations.webhook.copied") : t("integrations.webhook.copy")}</span>
+        </button>
+      </div>
+      <pre dir="ltr" className="overflow-x-auto rounded-lg border border-line bg-bg p-3 text-start text-xs">
+        {value}
+      </pre>
+    </div>
+  );
+}
+
+function WebhookSection({ settings, onSettings }: SectionProps) {
+  const { t } = useTranslation("settings");
+  const { busy, error, status, setStatus, run } = useAction();
+  const [secret, setSecret] = useState<string | null>(null);
+  const [endpoint, setEndpoint] = useState(WEBHOOK_PATH);
+  const webhook = settings?.webhook;
+
+  useEffect(() => setEndpoint(`${window.location.origin}${WEBHOOK_PATH}`), []);
+
+  const change = (webhookSecret: "rotate" | null) =>
+    void run(async () => {
+      const result = await apiFetch<PublicIntegrationSettings & { secret?: string }>(SETTINGS_PATH, {
+        method: "PATCH",
+        body: { webhookSecret },
+      });
+      const { secret: generated, ...saved } = result;
+      onSettings(saved);
+      setSecret(generated ?? null);
+      if (webhookSecret === null) setStatus(t("integrations.webhook.revoked"));
+    });
+
+  return (
+    <section className="space-y-3 border-t border-line pt-4">
+      <h3 className="text-sm font-semibold">{t("integrations.webhook.title")}</h3>
+      <p className="text-sm text-muted">{t("integrations.webhook.description")}</p>
+      <Copyable label={t("integrations.webhook.endpointLabel")} value={endpoint} />
+      {webhook?.configured && (
+        <p className="text-sm">
+          <bdi>{t("integrations.webhook.current", { hint: webhook.hint ?? "" })}</bdi>
+        </p>
+      )}
+      {secret && (
+        <div className="space-y-1">
+          <Copyable label={t("integrations.webhook.secretLabel")} value={secret} />
+          <p role="status" className="text-sm font-medium">
+            {t("integrations.webhook.secretOnce")}
+          </p>
+        </div>
+      )}
+      <p className="text-xs text-muted">{t("integrations.webhook.secretHelp")}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={BUTTON} disabled={busy} onClick={() => change("rotate")}>
+          {webhook?.configured ? t("integrations.webhook.rotate") : t("integrations.webhook.generate")}
+        </button>
+        {webhook?.configured && (
+          <button type="button" className={BUTTON} disabled={busy} onClick={() => change(null)}>
+            {t("integrations.webhook.revoke")}
+          </button>
+        )}
+      </div>
+      <Copyable label={t("integrations.webhook.emailExample")} value={EMAIL_EXAMPLE} />
+      <Copyable label={t("integrations.webhook.teamsExample")} value={TEAMS_EXAMPLE} />
+      <Feedback status={status} error={error} />
+    </section>
+  );
+}
+
+function BriefingSection({ settings, onSettings }: SectionProps) {
+  const { t } = useTranslation("settings");
+  const { busy, error, status, setStatus, run } = useAction();
+  const [url, setUrl] = useState("");
+  const [daily, setDaily] = useState(false);
+  const teams = settings?.teams;
+
+  useEffect(() => setDaily(teams?.briefingEnabled ?? false), [teams?.briefingEnabled]);
+
+  const patch = (body: { teams: { webhookUrl?: string; briefingEnabled: boolean } | null }, done?: string) =>
+    void run(async () => {
+      onSettings(await apiFetch<PublicIntegrationSettings>(SETTINGS_PATH, { method: "PATCH", body }));
+      setUrl("");
+      if (done) setStatus(done);
+    });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    patch({ teams: { webhookUrl: url || undefined, briefingEnabled: daily } }, t("integrations.briefing.saved"));
+  };
+
+  const send = () =>
+    void run(async () => {
+      await apiFetch("/api/integrations/briefing", { method: "POST", body: {} });
+      setStatus(t("integrations.briefing.sent"));
+    });
+
+  const disconnect = () => patch({ teams: null });
+
+  return (
+    <section className="space-y-3 border-t border-line pt-4">
+      <h3 className="text-sm font-semibold">{t("integrations.briefing.title")}</h3>
+      <p className="text-sm text-muted">{t("integrations.briefing.description")}</p>
+      {teams?.configured && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 break-all text-sm" dir="ltr">
+            {teams.hint}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} disabled={busy} onClick={send}>
+              {t("integrations.briefing.send")}
+            </button>
+            <button type="button" className={BUTTON} disabled={busy} onClick={disconnect}>
+              {t("integrations.disconnect")}
+            </button>
+          </div>
+        </div>
+      )}
+      <form onSubmit={submit} className="space-y-2">
+        <Field
+          label={t("integrations.briefing.urlLabel")}
+          type="password"
+          autoComplete="off"
+          dir="ltr"
+          required={!teams?.configured}
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+        />
+        <p className="text-xs text-muted">{t("integrations.briefing.urlHelp")}</p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={daily} onChange={(event) => setDaily(event.target.checked)} />
+          <span>{t("integrations.briefing.daily")}</span>
+        </label>
+        <button type="submit" className={BUTTON} disabled={busy}>
+          {t("integrations.briefing.save")}
+        </button>
+      </form>
+      <Feedback status={status} error={error} />
+    </section>
+  );
+}
+
+/** Connects Outlook, Azure DevOps, Power Automate and Teams. */
 export function IntegrationsTab() {
   const [settings, setSettings] = useState<PublicIntegrationSettings | null>(null);
   const { error, run } = useAction();
@@ -315,6 +489,8 @@ export function IntegrationsTab() {
       <Feedback status={null} error={error} />
       <OutlookSection {...props} />
       <AzureDevOpsSection {...props} />
+      <WebhookSection {...props} />
+      <BriefingSection {...props} />
     </div>
   );
 }

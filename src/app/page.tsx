@@ -7,7 +7,7 @@ import { withRequestTimeZone } from "@/lib/timezone";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listConnectedEvents } from "@/services/integrations/calendar-events";
-import { listTaskLinks } from "@/services/integrations/work-items";
+import { listTaskLinks } from "@/services/integrations/source-links";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";

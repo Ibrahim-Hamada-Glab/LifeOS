@@ -39,4 +39,7 @@ export default {
   calendarFeedInvalid: "The link did not return a calendar",
   calendarTooLarge: "The calendar is too large",
   calendarRangeInvalid: "Calendar range must be between 1 and {{maxDays}} days",
+  teamsUrlInvalid: "Use the webhook URL of a Teams workflow",
+  teamsNotConfigured: "No Teams webhook is connected yet",
+  teamsSendFailed: "Teams did not accept the briefing. Check that the workflow is turned on.",
 } as const;

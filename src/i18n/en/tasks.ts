@@ -20,6 +20,8 @@ export default {
   },
   externalLink: {
     azureDevOps: "Azure DevOps work item {{number}}: {{state}}",
+    outlook: "Open the source email in Outlook",
+    teams: "Open the source message in Teams",
   },
   recurrence: {
     label: "Repeat",

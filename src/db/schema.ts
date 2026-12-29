@@ -1,5 +1,6 @@
 import type { SyncedSnapshot } from "@/services/validation";
-import { index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
 export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
@@ -281,12 +282,12 @@ export const calendarEvents = sqliteTable(
   ],
 );
 
-export const LINK_PROVIDERS = ["azure_devops"] as const;
-export const LINK_EXTERNAL_TYPES = ["work_item"] as const;
-export const LINK_ENTITY_TYPES = ["task"] as const;
+export const LINK_PROVIDERS = ["azure_devops", "outlook", "teams"] as const;
+export const LINK_EXTERNAL_TYPES = ["work_item", "email", "message"] as const;
 
 /**
- * Ties a task to the outside record it was synced from, so a new sync updates it instead of adding a copy.
+ * Ties a task, note or inbox item to the outside record it came from, so that receiving it again adds no copy.
+ * Exactly one of the three ids is set, and deleting that row deletes the link.
  * No tenant, because only the owner can connect an integration.
  */
 export const externalLinks = sqliteTable(
@@ -297,18 +298,28 @@ export const externalLinks = sqliteTable(
     externalType: text({ enum: LINK_EXTERNAL_TYPES }).notNull(),
     /** For Azure DevOps, the organization and the work item number, such as "contoso/42". */
     externalId: text().notNull(),
-    externalUrl: text().notNull(),
+    /** Null when a captured email or message came without a link. */
+    externalUrl: text(),
+    /** The work item's state. Empty for captured emails and messages. */
     externalState: text().notNull(),
-    entityType: text({ enum: LINK_ENTITY_TYPES }).notNull(),
-    entityId: text()
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    /** What the last sync saw. A task field that still equals it was not edited here, so a sync may change it. */
-    syncedSnapshot: text({ mode: "json" }).$type<SyncedSnapshot>().notNull(),
+    taskId: text().references(() => tasks.id, { onDelete: "cascade" }),
+    inboxItemId: text().references(() => inboxItems.id, { onDelete: "cascade" }),
+    pageId: text().references(() => pages.id, { onDelete: "cascade" }),
+    /**
+     * Only for synced work items: what the last sync saw.
+     * A task field that still equals it was not edited here, so a sync may change it.
+     */
+    syncedSnapshot: text({ mode: "json" }).$type<SyncedSnapshot>(),
     lastSyncedAt: text().notNull(),
   },
   (t) => [
     unique("externalLinks_provider_externalType_externalId_unq").on(t.provider, t.externalType, t.externalId),
-    index("externalLinks_entityId_idx").on(t.entityId),
+    index("externalLinks_taskId_idx").on(t.taskId),
+    index("externalLinks_inboxItemId_idx").on(t.inboxItemId),
+    index("externalLinks_pageId_idx").on(t.pageId),
+    check(
+      "externalLinks_one_target_chk",
+      sql`(${t.taskId} IS NOT NULL) + (${t.inboxItemId} IS NOT NULL) + (${t.pageId} IS NOT NULL) = 1`,
+    ),
   ],
 );
