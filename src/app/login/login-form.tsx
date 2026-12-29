@@ -34,19 +34,21 @@ function WaitingMark({ waiting }: { waiting: boolean }) {
 export function LoginForm({ canUseGuest, guestEnded }: { canUseGuest: boolean; guestEnded: boolean }) {
   const { t } = useTranslation("login");
   const { isGuest, settings } = useShell();
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{ action: Pending; text: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const busy = pending !== null;
+  /** Only a failed login is about the password. */
+  const passwordFailed = failure?.action === "login";
   const nextLanguage = otherLanguage(settings.language);
 
   /** Every action ends by leaving or reloading the page, so the card stays busy unless the action fails. */
   const run = async (action: Pending, work: () => Promise<void>) => {
     setPending(action);
-    setError("");
+    setFailure(null);
     try {
       await work();
     } catch (cause) {
-      setError(errorText(t, cause, t("unreachable", { app: APP_NAME })));
+      setFailure({ action, text: errorText(t, cause, t("unreachable", { app: APP_NAME })) });
       setPending(null);
     }
   };
@@ -103,14 +105,14 @@ export function LoginForm({ canUseGuest, guestEnded }: { canUseGuest: boolean; g
             autoComplete="current-password"
             required
             autoFocus
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "login-error" : undefined}
+            aria-invalid={passwordFailed || undefined}
+            aria-describedby={passwordFailed ? "login-error" : undefined}
             className="h-10 w-full rounded-lg border border-line bg-bg px-3 text-sm"
           />
         </div>
-        {error && (
+        {failure && (
           <p id="login-error" role="alert" className="text-sm text-red-700 dark:text-red-400">
-            <bdi>{error}</bdi>
+            <bdi>{failure.text}</bdi>
           </p>
         )}
         <button
