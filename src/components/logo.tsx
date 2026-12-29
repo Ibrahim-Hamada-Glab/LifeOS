@@ -29,7 +29,7 @@ export function LifeOSWordmark({ className = "h-7" }: LogoProps) {
 /** The mark as one stroke, so it can draw itself. Its outline is the same as MARK. */
 const MARK_LINE = "M12 0V62A26 26 0 0 0 38 88H72V58";
 
-/** The mark drawing itself on repeat while the assistant thinks. The text beside it says so. */
+/** The mark drawing itself on repeat while the assistant thinks or the login card waits. */
 export function ThinkingMark({ className = "h-5" }: LogoProps) {
   return (
     <svg viewBox="0 0 84 100" className={`mark-flip ${className}`} aria-hidden="true">

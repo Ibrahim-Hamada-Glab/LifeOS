@@ -24,7 +24,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
-import { LANGUAGE_NAMES } from "@/i18n/languages";
+import { LANGUAGE_NAMES, otherLanguage } from "@/i18n/languages";
 import { APP_NAME } from "@/lib/brand";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { todayLocal } from "@/lib/date";
@@ -226,10 +226,10 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       {
         id: "cmd-language",
         section: t("palette.sections.preferences"),
-        title: t("switchLanguage", { language: LANGUAGE_NAMES[settings.language === "en" ? "ar" : "en"] }),
+        title: t("switchLanguage", { language: LANGUAGE_NAMES[otherLanguage(settings.language)] }),
         hint: t("palette.hints.language"),
         icon: Languages,
-        run: change({ language: settings.language === "en" ? "ar" : "en" }),
+        run: change({ language: otherLanguage(settings.language) }),
       },
       {
         id: "cmd-help",
