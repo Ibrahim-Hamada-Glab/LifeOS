@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
+import { Changa, IBM_Plex_Sans, IBM_Plex_Sans_Arabic } from "next/font/google";
 import type { ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/next";
 import { FocusProvider } from "@/components/focus/focus-context";
@@ -21,8 +21,19 @@ import { getTodayFocusMinutes } from "@/services/focus";
 import { countUnprocessedInbox } from "@/services/inbox";
 import "./globals.css";
 
-// Inter's automatic fallback is a local font with Arabic letters, which would be used before Plex Arabic.
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", adjustFontFallback: false });
+// The automatic fallbacks are local fonts with Arabic letters, which would be used before Plex Arabic.
+const plex = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-plex",
+  adjustFontFallback: false,
+});
+const changa = Changa({
+  subsets: ["latin", "arabic"],
+  weight: ["600", "700"],
+  variable: "--font-changa",
+  adjustFontFallback: false,
+});
 const plexArabic = IBM_Plex_Sans_Arabic({
   subsets: ["arabic"],
   weight: ["400", "500", "600"],
@@ -66,7 +77,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         lang={settings.language}
         dir={directionOf(settings.language)}
         data-theme={settings.theme}
-        className={`${inter.variable} ${plexArabic.variable}`}
+        className={`${plex.variable} ${plexArabic.variable} ${changa.variable}`}
       >
         <body>
           <I18nProvider language={settings.language} resources={resources} timeZone={timeZone}>

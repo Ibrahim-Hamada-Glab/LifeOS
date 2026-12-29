@@ -746,7 +746,7 @@ export function BlockEditor({
             onClick={() => setMode("edit")}
             aria-pressed={mode === "edit"}
             className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 ${
-              mode === "edit" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+              mode === "edit" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
             }`}
           >
             <Pencil className="size-3.5" aria-hidden="true" />
@@ -757,7 +757,7 @@ export function BlockEditor({
             onClick={() => setMode("preview")}
             aria-pressed={mode === "preview"}
             className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 ${
-              mode === "preview" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+              mode === "preview" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
             }`}
           >
             <Eye className="size-3.5" aria-hidden="true" />
@@ -856,7 +856,7 @@ export function BlockEditor({
                       aria-pressed={Boolean(block.checked)}
                       className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded border ${
                         block.checked
-                          ? "border-accent bg-accent text-white"
+                          ? "border-accent bg-accent text-on-accent"
                           : "border-line bg-bg hover:border-accent"
                       }`}
                     >
@@ -1061,7 +1061,7 @@ export function BlockEditor({
                           aria-pressed={Boolean(block.checked)}
                           className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded border transition-colors ${
                             block.checked
-                              ? "border-accent bg-accent text-white"
+                              ? "border-accent bg-accent text-on-accent"
                               : "border-line bg-bg hover:border-accent"
                           }`}
                         >
@@ -1211,7 +1211,7 @@ export function BlockEditor({
                                     applySlashCommand(index, cmd.type);
                                   }}
                                   className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-xs ${
-                                    selected ? "bg-indigo-500/15 text-accent-fg" : "text-fg hover:bg-bg"
+                                    selected ? "bg-accent/15 text-accent-fg" : "text-fg hover:bg-bg"
                                   }`}
                                 >
                                   <span className="grid size-7 shrink-0 place-items-center rounded-md border border-line bg-bg">

@@ -47,7 +47,7 @@ const JSON_TYPE = "application/json";
 const MARKDOWN_TYPE = "text/markdown";
 
 /** What an agent has to know to write a lesson that works in the sandbox. */
-const LESSON_RULES = `html is one complete HTML file of up to ${MAX_LESSON_CHARS} characters. It runs in a sandbox: scripts and styles must be inline, images and fonts must be data: URLs, and network requests, CDN files, localStorage, cookies and page reloads do not work. A form works only if its submit handler calls preventDefault().`;
+const LESSON_RULES = `html is one complete HTML file of up to ${MAX_LESSON_CHARS} characters. It runs in a sandbox: scripts and styles must be inline, images and fonts must be data: URLs, and network requests, CDN files, localStorage, cookies and page reloads do not work. A form works only if its submit handler calls preventDefault(). In a quiz, a correct answer fills with solid color from the bottom in 220ms and a wrong one gets a thicker outline, with the result also in words; never shake or flash, and respect prefers-reduced-motion.`;
 
 const noInput = z.strictObject({});
 const dateInput = dateSchema.optional().describe("YYYY-MM-DD. Defaults to today.");

@@ -29,7 +29,7 @@ export function RecurrenceBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border border-indigo-500/25 bg-indigo-500/10 font-medium text-accent-fg ${
+      className={`inline-flex items-center gap-1 rounded-md border border-accent/25 bg-accent/10 font-medium text-accent-fg ${
         compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
       }`}
     >
@@ -100,8 +100,8 @@ export function FocusTaskButton({
         size === "sm" ? "size-7" : "size-8"
       } ${
         isActive
-          ? "bg-indigo-500/15 text-accent-fg"
-          : "text-muted hover:bg-indigo-500/10 hover:text-accent-fg"
+          ? "bg-accent/15 text-accent-fg"
+          : "text-muted hover:bg-accent/10 hover:text-accent-fg"
       }`}
     >
       {isRunning ? (

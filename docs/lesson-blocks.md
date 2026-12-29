@@ -46,3 +46,36 @@ Never type a password or private information into a lesson. Its code was not rev
 - No CDN files, web fonts, `fetch`, `localStorage`, cookies, or popups. A form needs a submit handler that calls `preventDefault()`.
 - No page reloads. The raw address refuses a reload that the lesson starts itself, which leaves the frame blank.
 - Bring its own dark colors with `prefers-color-scheme`, a layout that works at 320px, and `dir="rtl"` for Arabic.
+
+### Answers that match LifeOS
+
+A correct choice fills from the bottom. A wrong one gets a thicker outline and stays readable. Never shake, flash or use color alone: say the result in words as well.
+
+```html
+<style>
+  .answer {
+    display: block; width: 100%; min-height: 56px; padding: 12px 20px; margin: 0 0 10px;
+    font: 500 17px/1.35 system-ui, sans-serif; text-align: start; cursor: pointer;
+    color: #00261d; background: linear-gradient(#00261d, #00261d) bottom / 100% 0 no-repeat #8fe0b0;
+    background-origin: border-box; border: 3px solid #00261d; border-end-start-radius: 20px;
+    transition: background-size 220ms cubic-bezier(0.3, 0, 0.1, 1), color 220ms;
+  }
+  .answer.right { background-size: 100% 100%; color: #8fe0b0; }
+  .answer.wrong { outline: 3px solid #00261d; outline-offset: -6px; }
+  @media (prefers-reduced-motion: reduce) { .answer { transition: none; } }
+</style>
+<button class="answer" type="button">They mean the same thing</button>
+<button class="answer" type="button" data-correct>They appear in similar sentences</button>
+<p role="status" id="result"></p>
+<script>
+  const answers = [...document.querySelectorAll(".answer")];
+  for (const answer of answers) {
+    answer.addEventListener("click", () => {
+      const right = "correct" in answer.dataset;
+      for (const other of answers) other.classList.remove("right", "wrong");
+      answer.classList.add(right ? "right" : "wrong");
+      document.getElementById("result").textContent = right ? "Right." : "Not this one. Try another.";
+    });
+  }
+</script>
+```

@@ -135,7 +135,7 @@ export function HabitModal({
                 aria-pressed={icon === emoji}
                 className={`grid h-9 place-items-center rounded-lg border text-lg transition-colors ${
                   icon === emoji
-                    ? "border-accent bg-indigo-500/15"
+                    ? "border-accent bg-accent/15"
                     : "border-line bg-bg hover:border-accent/50"
                 }`}
               >
@@ -229,7 +229,7 @@ export function HabitModal({
             <button
               type="submit"
               disabled={saving}
-              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60"
             >
               {saving ? t("modal.saving") : habit ? t("modal.saveChanges") : t("modal.createHabit")}
             </button>

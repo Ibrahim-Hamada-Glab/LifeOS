@@ -4,6 +4,7 @@ import { BookOpen, Check, ChevronLeft, ChevronRight, Loader2, RotateCcw, Sparkle
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { SunsetIcon } from "@/components/area-icons";
 import { apiRequest } from "@/components/dashboard/ui-utils";
 import { AutosaveQueue, type KeySaveStatus } from "@/components/notes/autosave-queue";
 import { useShell } from "@/components/shell/shell-context";
@@ -99,6 +100,7 @@ export function DailyJournal({
   const [selectedDate, setSelectedDate] = useState(initialDate);
   const initialCached = journalCacheRef.current.get(initialDate) ?? null;
   const [loadingDate, setLoadingDate] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [sections, setSections] = useState<JournalSections>(() =>
     parseGuidedJournal(initialCached?.content ?? ""),
   );
@@ -320,6 +322,10 @@ export function DailyJournal({
     void queueRef.current?.flush(activeDate);
   }
 
+  // The day closing: the sun is up while writing, and sets once the entry is saved and the owner has left it.
+  const dayWritten = Object.values(sections).some((text) => text.trim() !== "") || mood !== null;
+  const sunSet = dayWritten && !writing && !loadingDate && saveState === "saved";
+
   const visibleRecentEntries = useMemo(
     () =>
       recentEntries
@@ -332,15 +338,23 @@ export function DailyJournal({
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_270px]">
       {/* Guided Editor Card */}
-      <section className="space-y-5 rounded-2xl border border-line bg-surface p-5 sm:p-6">
+      <section
+        onFocus={(event) => setWriting(event.target instanceof HTMLTextAreaElement)}
+        onBlur={(event) => setWriting(event.relatedTarget instanceof HTMLTextAreaElement)}
+        className="space-y-5 rounded-2xl border border-line bg-surface p-5 sm:p-6"
+      >
         {/* Date Bar & Save Indicator */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-medium text-accent-fg">
-              <BookOpen className="size-3.5" aria-hidden="true" />
-              <span>{selectedDate === today ? t("journal.todaysJournal") : t("journal.dailyJournal")}</span>
+          <div className="flex items-center gap-3">
+            {/* A new date gets a new icon, so changing the day never plays the sunset. */}
+            <SunsetIcon key={selectedDate} set={sunSet} className="size-10 shrink-0" />
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-accent-fg">
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                <span>{selectedDate === today ? t("journal.todaysJournal") : t("journal.dailyJournal")}</span>
+              </div>
+              <h2 className="mt-1 text-xl font-semibold tracking-tight">{formatDateHeading(selectedDate)}</h2>
             </div>
-            <h2 className="mt-1 text-xl font-semibold tracking-tight">{formatDateHeading(selectedDate)}</h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -433,7 +447,7 @@ export function DailyJournal({
                   aria-pressed={active}
                   className={`h-9 rounded-full border px-3.5 text-xs font-medium transition-colors ${
                     active
-                      ? "border-accent bg-indigo-500/15 text-accent-fg"
+                      ? "border-accent bg-accent/15 text-accent-fg"
                       : "border-line bg-bg text-muted hover:border-accent/50 hover:text-fg"
                   }`}
                 >
@@ -521,7 +535,7 @@ export function DailyJournal({
                     aria-pressed={active}
                     className={`w-full rounded-xl border p-2.5 text-start transition-colors ${
                       active
-                        ? "border-accent bg-indigo-500/10"
+                        ? "border-accent bg-accent/10"
                         : "border-transparent bg-bg/60 hover:border-line"
                     }`}
                   >

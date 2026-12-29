@@ -238,9 +238,9 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
               <label
                 key={id}
                 htmlFor={radioId}
-                className={`flex cursor-pointer flex-col gap-1 rounded-xl border p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent ${
+                className={`flex cursor-pointer flex-col gap-1 rounded-xl border p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-fg ${
                   selected
-                    ? "border-accent bg-indigo-500/10 text-fg"
+                    ? "border-accent bg-accent/10 text-fg"
                     : "border-line bg-bg text-muted hover:border-accent/50 hover:text-fg"
                 }`}
               >
@@ -345,7 +345,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
                 }}
                 className={`rounded-md border px-2 py-1 text-xs transition-colors ${
                   model === candidate
-                    ? "border-accent bg-indigo-500/15 text-accent-fg"
+                    ? "border-accent bg-accent/15 text-accent-fg"
                     : "border-line bg-bg text-muted hover:border-accent/60 hover:text-fg"
                 }`}
               >
@@ -458,7 +458,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
               aria-pressed={showApiKey}
               aria-label={showApiKey ? t("ai.hideApiKey") : t("ai.showApiKey")}
               onClick={() => setShowApiKey((visible) => !visible)}
-              className="absolute end-1.5 grid size-9 place-items-center rounded-md text-muted hover:bg-indigo-500/10 hover:text-fg"
+              className="absolute end-1.5 grid size-9 place-items-center rounded-md text-muted hover:bg-accent/10 hover:text-fg"
             >
               {showApiKey ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
             </button>
@@ -479,7 +479,7 @@ export function AiSettingsTab({ endpoint = "/api/chat/settings", onSaved }: AiSe
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60"
         >
           {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
           <span>{saving ? t("common:actions.saving") : t("ai.saveButton")}</span>

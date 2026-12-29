@@ -66,7 +66,7 @@ export function LoginForm({ canUseGuest }: { canUseGuest: boolean }) {
       <button
         type="submit"
         disabled={busy}
-        className="h-10 w-full rounded-lg bg-accent text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+        className="h-10 w-full rounded-lg bg-accent text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60"
       >
         {busy ? t("loggingIn") : t("submit")}
       </button>

@@ -648,7 +648,7 @@ export function NotesWorkspace({
   }, [allTags, pageTags, tagDraft]);
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-7.5rem)] max-w-7xl flex-col gap-4 lg:flex-row">
+    <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-4 lg:flex-row">
       {/* Collapsible Sidebar Tree */}
       {treeOpen && (
         <aside className="w-full shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:w-64 xl:w-72">
@@ -788,7 +788,7 @@ export function NotesWorkspace({
             <button
               type="button"
               onClick={() => void createNewPage(null)}
-              className="mt-2 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+              className="mt-2 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
             >
               <FilePlus className="size-4" aria-hidden="true" />
               <span>{t("empty.createFirst")}</span>
@@ -859,7 +859,7 @@ export function NotesWorkspace({
                             setCustomEmoji("");
                           }
                         }}
-                        className="h-8 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
+                        className="h-8 rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent hover:bg-accent-hover"
                       >
                         {t("icon.set")}
                       </button>
@@ -928,14 +928,14 @@ export function NotesWorkspace({
                 {pageTags.map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-accent-fg"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent-fg"
                   >
                     <span dir="auto">#{tag}</span>
                     <button
                       type="button"
                       onClick={() => removeTagFromPage(tag)}
                       aria-label={t("metadata.removeTagAria", { tag })}
-                      className="rounded-full p-0.5 hover:bg-indigo-500/25"
+                      className="rounded-full p-0.5 hover:bg-accent/25"
                     >
                       <X className="size-2.5" aria-hidden="true" />
                     </button>

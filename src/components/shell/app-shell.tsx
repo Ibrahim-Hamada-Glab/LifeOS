@@ -11,14 +11,15 @@ import {
   onImmediateRouterRefresh,
   setActivePathname,
 } from "@/lib/router-cache";
+import { AreaTabs, useArea } from "./area-tabs";
 import { ChatPanel } from "./chat-panel";
 import { CommandPalette } from "./command-palette";
 import { GuestSession } from "./guest-session";
+import { MenuContent } from "./menu";
 import { QuickAddDialog } from "./quick-add-dialog";
 import { RouteLoadingRegion } from "./route-loading";
 import { useShell } from "./shell-context";
 import { ShortcutsDialog } from "./shortcuts-dialog";
-import { SidebarContent } from "./sidebar";
 import { TopBar } from "./top-bar";
 
 const MAIN_ID = "main-content";
@@ -69,7 +70,7 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
           className="drawer me-auto h-dvh max-h-none w-72 max-w-[85vw] border-e border-line bg-surface"
         >
           <div className="flex h-full flex-col">
-            <SidebarContent canLogOut={canLogOut} onNavigate={closeOverlay} />
+            <MenuContent canLogOut={canLogOut} onNavigate={closeOverlay} />
           </div>
         </Modal>
       );
@@ -78,40 +79,46 @@ function ActiveOverlay({ canLogOut }: { canLogOut: boolean }) {
   }
 }
 
+/** The page the tabs open. Its color follows the area. */
+function Sheet({ children }: { children: ReactNode }) {
+  const area = useArea();
+  return (
+    <div
+      data-area={area ?? "none"}
+      className="sheet min-h-0 flex-1 overflow-hidden rounded-se-[40px] bg-bg text-fg md:mx-6 md:mb-6 md:rounded-se-none md:rounded-es-[64px] lg:mx-10"
+    >
+      {/* relative keeps visually hidden labels inside this scroll area, so the page gets no second scrollbar.
+          No tabIndex: a click on blank space would focus main, and chat and notes would not return focus. */}
+      <main id={MAIN_ID} className="relative h-full overflow-y-auto p-4 sm:p-8">
+        {children}
+      </main>
+    </div>
+  );
+}
+
 export function AppShell({ canLogOut, children }: { canLogOut: boolean; children: ReactNode }) {
   const { t } = useTranslation("shell");
-  const { isGuest, settings, chatOpen, notice } = useShell();
+  const { isGuest, chatOpen, notice } = useShell();
   if (usePathname() === "/login") return children;
   return (
-    <div className="flex h-dvh">
+    <div className="flex h-dvh flex-col bg-ground text-fg">
       <a
         href={`#${MAIN_ID}`}
-        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-medium focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-medium focus:text-on-accent"
       >
         {t("skipToContent")}
       </a>
       <RouterCacheSync />
       <RouteLoadingRegion />
-      <aside
-        className={`hidden shrink-0 flex-col border-e border-line bg-surface transition-[width] duration-200 md:flex ${
-          settings.sidebarCollapsed ? "w-16" : "w-60"
-        }`}
-      >
-        <SidebarContent canLogOut={canLogOut} collapsed={settings.sidebarCollapsed} />
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        {isGuest && <GuestSession />}
-        <TopBar />
-        {/* relative keeps visually hidden labels inside this scroll area, so the page gets no second scrollbar.
-            No tabIndex: a click on blank space would focus main, and chat and notes would not return focus. */}
-        <main id={MAIN_ID} className="relative flex-1 overflow-y-auto p-4 sm:p-8">
-          {children}
-        </main>
-      </div>
+      {isGuest && <GuestSession />}
+      <TopBar canLogOut={canLogOut} />
+      <AreaTabs place="top" />
+      <Sheet>{children}</Sheet>
+      <AreaTabs place="bottom" />
       {chatOpen && <ChatPanel />}
       <FloatingMiniTimer />
       <ActiveOverlay canLogOut={canLogOut} />
-      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4">
+      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-24 z-30 md:bottom-6 flex justify-center px-4">
         {notice && (
           <p className="rounded-lg border border-line bg-surface px-4 py-2.5 text-sm shadow-lg">{notice}</p>
         )}

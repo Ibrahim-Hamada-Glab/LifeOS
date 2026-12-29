@@ -1,71 +1,77 @@
 ---
 name: LifeOS
-description: A calm, dense personal workspace for notes, tasks, habits, journal and projects.
+description: A bold, flat personal workspace for notes, tasks, habits, journal and projects.
 colors:
-  accent: "#5d5fee"
-  accent-hover: "#4f46e5"
-  accent-fg: "#4f46e5"
-  accent-fg-dark: "#a5b4fc"
-  bg: "#f8fafc"
-  bg-dark: "#0b0d14"
+  accent: "#ff6b2c"
+  accent-hover: "#ff8a57"
+  on-accent: "#00261d"
+  area-tasks: "#ffd23f"
+  area-notes: "#9cc8ff"
+  area-lessons: "#8fe0b0"
+  area-habits: "#ffadd2"
+  area-journal: "#dce6d4"
+  accent-fg: "#a63a00"
+  accent-fg-dark: "#ff9a6b"
+  bg: "#f3f6f0"
+  bg-dark: "#04211a"
   surface: "#ffffff"
-  surface-dark: "#121521"
-  line: "#e2e8f0"
-  line-dark: "#1f2436"
-  fg: "#0f172a"
-  fg-dark: "#e6e9f2"
-  muted: "#526077"
-  muted-dark: "#98a2b8"
+  surface-dark: "#0b3529"
+  line: "#cfdbc8"
+  line-dark: "#2a5447"
+  fg: "#003d2e"
+  fg-dark: "#f3f6f0"
+  muted: "#3f6457"
+  muted-dark: "#a9c4b8"
 typography:
   display:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
-    fontSize: "1.875rem"
-    fontWeight: 600
+    fontFamily: "Changa, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontSize: "3rem"
+    fontWeight: 700
     lineHeight: 1.2
     letterSpacing: "-0.025em"
   headline:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
-    fontSize: "1.5rem"
-    fontWeight: 600
+    fontFamily: "Changa, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontSize: "2.25rem"
+    fontWeight: 700
     lineHeight: 1.333
     letterSpacing: "-0.025em"
   subhead:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontFamily: "IBM Plex Sans, IBM Plex Sans Arabic, system-ui, sans-serif"
     fontSize: "1.25rem"
     fontWeight: 600
     lineHeight: 1.4
     letterSpacing: "-0.025em"
   dialog-title:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontFamily: "IBM Plex Sans, IBM Plex Sans Arabic, system-ui, sans-serif"
     fontSize: "1.125rem"
     fontWeight: 600
     lineHeight: 1.556
   title:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 600
+    fontFamily: "Changa, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 700
     lineHeight: 1.5
   body:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontFamily: "IBM Plex Sans, IBM Plex Sans Arabic, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.429
   label:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontFamily: "IBM Plex Sans, IBM Plex Sans Arabic, system-ui, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 500
     lineHeight: 1.333
   caption:
-    fontFamily: "Inter, IBM Plex Sans Arabic, system-ui, sans-serif"
+    fontFamily: "IBM Plex Sans, IBM Plex Sans Arabic, system-ui, sans-serif"
     fontSize: "11px"
     fontWeight: 500
     lineHeight: 1.333
 rounded:
   key: "4px"
-  tag: "6px"
-  control: "8px"
-  inset: "12px"
-  panel: "16px"
+  tag: "0 0 0 8px"
+  control: "0 0 0 12px"
+  inset: "0 0 0 16px"
+  panel: "0 0 0 32px"
   full: "9999px"
 spacing:
   "1": "4px"
@@ -79,7 +85,7 @@ spacing:
 components:
   button-primary:
     backgroundColor: "{colors.accent}"
-    textColor: "#ffffff"
+    textColor: "{colors.on-accent}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
     padding: "0 16px"
@@ -111,7 +117,8 @@ components:
     padding: "0 10px"
     height: "40px"
   nav-item-active:
-    textColor: "{colors.accent-fg}"
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
   panel:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.fg}"
@@ -132,39 +139,58 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Quiet Control Room"**
+**Creative North Star: "One shape, two alphabets"**
 
-LifeOS shows a whole day at a glance. It is calm, dense and precise: slate surfaces, thin borders, compact controls, and one indigo signal that marks what is active or can be acted on. Nothing competes with the owner's own content.
+The logo is an L in English and a lam in Arabic. Everything else takes its shape from it: heavy strokes, square ends and one round corner that changes side with the page direction. Color is flat and strong, and each area of life has its own.
 
-Order comes from alignment, borders and small steps in tone, not from decoration. Each panel answers one question, and the same control looks the same in every area. Status color appears only when it carries meaning.
+The app is built like the logo. Each area is an index tab, and the open tab joins the page below it. With Today open, the tab is the tall stem and the page is the foot with the round corner, so the screen itself is an L, and a lam in Arabic.
 
-It is not a flashy AI product, a gamified habit app, a corporate admin panel or a marketing page. It stays personal by being quiet and exact.
+It is not a flashy AI product, a gamified habit app or a corporate admin panel. It is personal because it is clearly someone's own.
 
 **Key Characteristics:**
-- Flat panels with thin borders on a slightly different background
-- One indigo accent over slate neutrals
-- Compact type, mostly 12px and 14px
+- One round corner on every panel, control and checkbox, at the bottom on the side where a line starts
+- Evergreen text, one orange signal, and a flat color for each area
+- Changa for headings and dates, IBM Plex Sans for everything read or written
 - Light and dark themes with the same structure
-- Layouts that mirror fully between left-to-right and right-to-left
+- Layouts, corners and the logo mirror fully between left-to-right and right-to-left
+
+## Logo
+
+- **Mark:** `LifeOSMark`. It flips by itself in right-to-left. Never smaller than 16px tall; keep one stem width clear on every side.
+- **Wordmark:** `LifeOSWordmark`, whose first letter is the mark. In right-to-left, use the flipped mark beside the name, which `LifeOSLogo` does.
+- One flat color only. No gradient, outline or shadow.
+- **Area symbols:** `src/components/area-icons.tsx`, for navigation and panel headings. Small action icons stay lucide.
 
 ## Colors
 
-Cool slate neutrals with a single indigo signal. Frontmatter names ending in `-dark` are the dark-theme values of the same CSS variable; accent and accent-hover are shared by both themes.
+### Signal
 
-### Primary
+- **Signal** (`accent`, #ff6b2c): the primary button, the current page, today. It is a fill, and its text is always `on-accent` (#00261d), never white.
+- **Signal hover** (`accent-hover`, #ff8a57): the hover fill of primary buttons.
+- **Readable Signal** (`accent-fg`, #a63a00 light, #ff9a6b dark): orange text, icons and the focus outline. Signal itself is too light for text on a light background.
+- **Signal tints**: Signal at 10% for soft actions, 15% for selected items.
 
-- **Signal Indigo** (`accent`, #5d5fee): primary button fills, progress bars, focus outlines and hovered control borders.
-- **Pressed Indigo** (`accent-hover`, #4f46e5): the hover fill of primary buttons.
-- **Readable Indigo** (`accent-fg`, #4f46e5 light, #a5b4fc dark): indigo text and icons, including active navigation. Use it instead of Signal Indigo for text.
-- **Indigo tints**: indigo-500 (#6366f1) at 10% for hover and soft actions, 15% for selected items. It is a fill only; white text on it does not reach 4.5:1.
+### Areas
+
+| Area | Tab (`--area`) | Page (`--page`) |
+| --- | --- | --- |
+| Today | #e6ede8 | #fbfcfa |
+| Tasks | #ffd23f | #fff3c4 |
+| Habits | #ffadd2 | #ffe3ef |
+| Notes | #9cc8ff | #e0edff |
+| Lessons | #8fe0b0 | #ddf6e6 |
+| Journal | #b9cbb0 | #e9f0e4 |
+
+The strong color belongs to the closed tab. The page it opens has the pale one, because people look at it all day. On the dark theme every page is #0b3529, and the open tab and the headings (`area-title`) take the strong color. The `.sheet` sets the theme variables again, so `bg-bg`, `bg-surface` and `border-line` keep working inside it. Pages without a tab use the Today page color.
 
 ### Neutral
 
-- **Desk** (`bg`, #f8fafc light, #0b0d14 dark): the page background, and the fill of inputs and insets inside a panel.
-- **Panel** (`surface`, #ffffff light, #121521 dark): panels, sidebar, top bar, menus and dialogs.
-- **Hairline** (`line`, #e2e8f0 light, #1f2436 dark): borders, dividers and empty progress tracks.
-- **Ink** (`fg`, #0f172a light, #e6e9f2 dark): main text.
-- **Quiet Ink** (`muted`, #526077 light, #98a2b8 dark): secondary text, inactive navigation and icons.
+- **Ground** (`ground`, #cedad2 light, #04211a dark): behind the tabs and the page.
+- **Page** (`bg`): the page itself, and the fill of inputs and insets inside a panel. In dialogs it is #f3f6f0 light, #04211a dark.
+- **Panel** (`surface`, #ffffff light, #114536 on a dark page, #0b3529 in dark dialogs): panels, menus and dialogs.
+- **Line** (`line`, #cfdbc8 light, #2a5447 dark): borders, dividers and empty progress tracks.
+- **Evergreen** (`fg`, #003d2e light, #f3f6f0 dark): main text.
+- **Quiet** (`muted`, #3f6457 light, #a9c4b8 dark): secondary text.
 
 ### Status
 
@@ -181,37 +207,43 @@ Projects, tags and habits also carry a color chosen by the owner, shown as a sma
 
 ### Named Rules
 
-**The One Signal Rule.** Indigo means active, selected or actionable. Never use it as decoration.
+**The One Signal Rule.** Orange means press me or you are here. Never use it as decoration, and never use an area color for a button. The open tab shows where you are by joining the page, not with orange.
 
 **The Color Plus Words Rule.** Status is never shown by color alone. Pair it with a label or an icon.
 
 ## Typography
 
-**Body Font:** Inter, with IBM Plex Sans Arabic for Arabic text and system-ui as the fallback. Inter's automatic fallback font stays off, because it contains Arabic letters and would be used before Plex.
+**Display Font:** Changa 700, for `h1`, `h2`, dates and the logo name. It covers Latin and Arabic.
+**Body Font:** IBM Plex Sans with IBM Plex Sans Arabic. Automatic fallback fonts stay off, because they contain Arabic letters and would be used before Plex Arabic.
 **Mono Font:** the system monospace stack, for code and technical values only.
-
-One family does everything. Hierarchy comes from weight and small size steps, so screens stay dense without becoming loud.
 
 ### Hierarchy
 
-- **Display** (600, 30px, 1.2, -0.025em): the note title from the 640px breakpoint; 24px below it.
-- **Headline** (600, 24px, -0.025em): page titles, headline numbers, and the dashboard greeting from 640px; the greeting is 20px below it.
-- **Subhead** (600, 20px, -0.025em): headings inside a detail view.
-- **Dialog title** (600, 18px): dialogs and empty states.
-- **Title** (600, 16px): panel headings.
-- **Body** (400 or 500, 14px): content, buttons, inputs and navigation. Long text uses a looser 1.625 line height.
-- **Label** (500, 12px): metadata, counts and compact controls.
-- **Caption** (500, 11px): tags and dense metadata. This is the smallest size.
+- **Display** (700, 48px, 30px on phones): the date on the dashboard.
+- **Headline** (700, 36px, 30px on phones): page titles. Arabic headings need a looser line height, because the dots sit higher.
+- **Title** (700, 20px): dashboard panel headings.
+- **Body** (400 or 500, 14px): content, buttons, inputs and navigation. Long text uses a 1.625 line height.
+- **Label** (500, 12px): metadata and counts.
+- **Caption** (500, 11px): tags. This is the smallest size.
 
 ### Named Rules
 
-**The Two Scripts Rule.** Every text style must work in Inter and IBM Plex Sans Arabic. Owner content sets its own direction with `dir="auto"` or `bdi`.
+**The Two Scripts Rule.** Every text style must work in Latin and Arabic. Owner content sets its own direction with `dir="auto"` or `bdi`.
 
 **The Numbers Stay Put Rule.** Wrap counts such as "2 of 8 tasks" in `bdi`, and give number-only values `dir="ltr"`, so right-to-left does not reorder them. A title with `dir="auto"` is only as wide as its text, so it stays beside its icon.
 
 ## Layout
 
-A fixed sidebar and a 56px top bar frame one scrolling content area. On small screens the sidebar becomes a drawer up to 288px wide. Page padding is 16px, then 32px from 640px.
+From top to bottom: a 64px top bar, the tabs, and one sheet that scrolls inside. The code is in `src/components/shell`.
+
+- **Top bar** (`top-bar.tsx`): the logo, the pages without a tab, and the controls for every page. Below 1280px those pages move into a drawer, which Ctrl/Cmd + `\` also opens.
+- **Tabs** (`area-tabs.tsx`): 48px tall, 64px when open. From 768px they stand on the sheet. On a phone they hang under it, near the thumb, and show only the symbol.
+- **Sheet**: 64px round corner at the bottom on the start side. On a phone, 40px at the top on the end side.
+- **Today**: tasks, habits, projects and notes sit straight on the sheet, split by lines and not by panels.
+
+A new page either belongs to an area or goes in the top bar. Do not add a seventh tab: six is what fits under a thumb.
+
+Page padding is 16px, then 32px from 640px.
 
 - **Width:** content is centered at up to 1152px, 1280px for calendar, notes and projects, and 768px for reading and settings.
 - **Grids:** one column by default. The dashboard becomes two columns at 1024px and the task board three at 768px. Projects use a 360px list beside the detail view from 1024px.
@@ -224,7 +256,7 @@ A fixed sidebar and a 56px top bar frame one scrolling content area. On small sc
 
 ## Elevation & Depth
 
-Flat by default. Depth comes from two tones, Desk and Panel, separated by a Hairline border. Shadows are reserved for things that float above the page.
+Flat by default. Depth comes from flat color and two tones, Ground and Panel. Shadows are reserved for things that float above the page.
 
 ### Shadow Vocabulary
 
@@ -240,7 +272,22 @@ Dialogs dim the page with `rgb(4 6 12 / 0.55)`, and the chat slide-over with `rg
 
 ## Shapes
 
-Corners get rounder as the container gets larger: 4px for keyboard keys, 6px for tags, 8px for controls, 12px for insets and dialogs, 16px for page panels. Full rounding is for counts, chips, dots and progress bars. Borders are 1px. A dashed border marks an empty state or a place to add something.
+One corner is round and three are square. The `rounded-md`, `rounded-lg`, `rounded-xl` and `rounded-2xl` classes do this through the `--corner-*` variables in `globals.css`, which also move the corner in right-to-left: 8px for tags, 12px for controls, 16px for insets, 32px for page panels. `rounded-full` is for counts, dots and progress bars. A dashed border marks an empty state or a place to add something.
+
+## Motion
+
+Quick, with a clean stop and no bounce. Nothing moves unless the owner did something or the app is loading. The timings are variables in `globals.css`.
+
+- **The flip** (`--flip-time`, 280ms): on a language switch, the logo turns from L to lam and the round corners change side. Never on page load.
+- **The stroke** (`--stroke-time`, 220ms): finishing something draws the tick as one line (`Tick`, `TaskCheck`), crosses the title (`strike`) and fills a habit day from the bottom (`fill-up`). Undoing plays it backwards.
+- **The capture** (320ms, `flyToInbox`): a saved Quick Capture shrinks into the Inbox symbol.
+- **The move** (260ms, `useSlidingRows`): when a finished task goes down the list, the rows slide to their new places.
+- **The focus line** (`ProgressMark`): the logo fills while a focus session runs. A full logo means it is done.
+- **The day closing** (420ms, `SunsetIcon`): the sun is up while the journal is being written, and sets once it is saved and the owner has left the text. It does not react to every autosave.
+- **The right answer** (220ms): in a lesson, a correct choice fills from the bottom and a wrong one only gets a thicker outline. The code to copy is in `docs/lesson-blocks.md`, because lessons run in their own sandbox.
+- **The thinking mark** (1.2s loop, `ThinkingMark`): only while the assistant works. Nothing else loops.
+- **Easing:** `--ease-stop`, except for the focus line, which is linear, and the thinking mark.
+- With reduced motion, everything appears in its final state.
 
 ## Components
 
@@ -248,39 +295,39 @@ Corners get rounder as the container gets larger: 4px for keyboard keys, 6px for
 
 Compact and plain; the label does the work.
 
-- **Primary:** Signal Indigo fill, white 14px medium text, 40px tall, 8px corners, 16px side padding. Hover uses Pressed Indigo.
-- **Secondary:** no fill and a Hairline border. Hover turns the border indigo.
-- **Soft:** 10% indigo fill, 30% indigo border and Readable Indigo text. Used for AI actions.
+- **Primary:** Signal fill, `on-accent` 14px medium text, 40px tall, the 12px corner, 16px side padding. Hover uses Signal hover.
+- **Secondary:** no fill and a Line border. Hover turns the border orange.
+- **Soft:** 10% Signal fill, 30% Signal border and Readable Signal text. Used for AI actions.
 - **Destructive:** rose text that gains a 10% rose fill on hover; a solid rose button confirms the action.
-- **Icon:** a 40px square in the top bar, 32px inside panels, in Quiet Ink. Pressed state uses a 15% indigo tint.
+- **Icon:** a 40px square in the top bar, 32px inside panels, in Quiet. Pressed state uses a 15% Signal tint.
 - **Compact:** 36px or 32px tall with 12px text, inside panels and toolbars.
 - **Tap area:** a control that looks smaller than 44px, such as a checkbox or a small link, gets an invisible hit area of about 44px where there is room.
-- **States:** keyboard focus shows a 2px Signal Indigo outline, 2px away from the control. Disabled buttons drop to 60% opacity.
+- **States:** keyboard focus shows a 2px Readable Signal outline, 2px away from the control. Disabled buttons drop to 60% opacity.
 
 ### Tags and chips
 
-- **Tag:** 6px corners, 11px or 12px medium text, 2px by 6px padding, using the status recipe or a neutral fill.
-- **Count:** a full-round neutral pill in Quiet Ink beside a heading.
+- **Tag:** the 8px corner, 11px or 12px medium text, 2px by 6px padding, using the status recipe or a neutral fill.
+- **Count:** a full-round neutral pill in Quiet beside a heading.
 
 ### Panels
 
-Panel fill, Hairline border, 16px corners, 20px padding and no shadow. The heading row has a 16px icon, a 16px title, an optional count, and a small link at the end. Rows inside are split by Hairlines or use 12px insets with a Desk fill.
+Panel fill, Line border, the 32px corner, 20px padding and no shadow. The heading row has a 16px icon, a 16px title, an optional count, and a small link at the end. Rows inside are split by Lines or use 12px insets with a Ground fill.
 
 ### Inputs
 
-40px tall, Desk fill, Hairline border, 8px corners, 12px side padding and 14px text. The border turns indigo on focus. Errors appear as text below the field. The chat composer uses 16px text on phones.
+40px tall, Ground fill, Line border, the 12px corner, 12px side padding and 14px text. The border turns orange on focus. Errors appear as text below the field. The chat composer uses 16px text on phones.
 
 ### Navigation
 
-40px rows with a 20px icon and 14px medium text. Inactive rows use Quiet Ink. The current row has a 15% indigo tint, Readable Indigo text and `aria-current`. The collapsed sidebar shows icons only and keeps labels for screen readers. "Skip to content" is the first stop when tabbing.
+Tabs use the display font at 18px with a 20px symbol. Links in the top bar are 40px tall; the current one has a Signal fill, `on-accent` text and `aria-current`. Drawer rows are 44px tall and use the same style. "Skip to content" is the first stop when tabbing.
 
 ### Dialogs
 
-Native dialogs, up to 512px wide, placed 12% from the top, with 12px corners and the Dialog shadow. They close on Escape or an outside click. Actions sit at the end, with the primary action last.
+Native dialogs, up to 512px wide, placed 12% from the top, with the 16px corner and the Dialog shadow. They close on Escape or an outside click. Actions sit at the end, with the primary action last.
 
 ### Progress
 
-An 8px full-round bar on a Hairline track, filled with indigo or the owner's chosen color, always beside its number. Leave it out when there is nothing to count. Width changes take 300ms.
+An 8px full-round bar on a Line track, filled with Signal or the owner's chosen color, always beside its number. Leave it out when there is nothing to count. Width changes take 300ms.
 
 ### Loading
 
@@ -291,7 +338,7 @@ Skeletons keep the shape of the real page, with a slow shimmer. Pending navigati
 ### Do:
 
 - **Do** use the theme variables (`bg`, `surface`, `line`, `fg`, `muted`, `accent`, `accent-fg`) so both themes stay correct.
-- **Do** use Readable Indigo for indigo text, and keep text at 4.5:1 contrast or better in both themes.
+- **Do** use Readable Signal for orange text, and keep text at 4.5:1 contrast or better in both themes.
 - **Do** keep a visible focus indicator on every control.
 - **Do** check each screen in left-to-right and right-to-left, in light and dark, and at phone width.
 - **Do** use rose for errors and destructive actions.
@@ -299,9 +346,11 @@ Skeletons keep the shape of the real page, with a slow shimmer. Pending navigati
 
 ### Don't:
 
-- **Don't** use purple gradients, glowing edges or glass effects.
+- **Don't** use gradients, glowing edges or glass effects.
+- **Don't** put white text on Signal or on an area color.
+- **Don't** round all four corners of a box.
 - **Don't** add badges, confetti, mascots or loud streaks. A streak is a number and a small icon, and zero has no icon.
 - **Don't** build crowded toolbars or heavy tables that feel like a corporate admin panel.
-- **Don't** use oversized headings or decoration inside the app. 30px is the largest text.
+- **Don't** go above 48px, or use the pattern inside the app. It is for covers and link previews.
 - **Don't** put shadows on panels, cards or anything else that sits on the page.
 - **Don't** use text smaller than 11px.

@@ -8,12 +8,12 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Timer,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { ProgressMark } from "@/components/logo";
 import { useTranslation } from "react-i18next";
 import { useFocusTimer, type FocusPreset } from "./focus-context";
 import {
@@ -356,10 +356,9 @@ export function FloatingMiniTimer() {
     );
   }
 
-  const progressPct =
-    session.totalSeconds > 0
-      ? Math.min(100, Math.max(0, Math.round(((session.totalSeconds - session.remainingSeconds) / session.totalSeconds) * 100)))
-      : 0;
+  // The focus line: the mark fills as the session runs, so a full mark means it is done.
+  const progress =
+    session.totalSeconds > 0 ? Math.min(1, Math.max(0, 1 - session.remainingSeconds / session.totalSeconds)) : 0;
   const isBreak = session.mode === "break";
 
   return (
@@ -378,17 +377,9 @@ export function FloatingMiniTimer() {
           userSelect: "none",
         }}
         className={`fixed z-40 w-[calc(100vw-2rem)] max-w-xs overflow-hidden rounded-2xl border border-accent/40 bg-surface shadow-2xl touch-none ${
-          position ? "" : "end-4 bottom-4"
+          position ? "" : "end-4 bottom-24 md:bottom-4"
         } ${dragging ? "cursor-grabbing ring-2 ring-accent/50" : "cursor-grab"}`}
       >
-        {/* Top progress strip */}
-        <div className="h-1 w-full bg-line" aria-hidden="true">
-          <div
-            className={`h-full transition-[width] duration-300 ${isBreak ? "bg-emerald-500" : "bg-accent"}`}
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-
         <div className="space-y-3 p-3.5">
           {/* Header: drag region + dedicated accessible drag handle + audio/notification/close controls */}
           <div className="flex items-start justify-between gap-2">
@@ -470,8 +461,11 @@ export function FloatingMiniTimer() {
 
           {/* Countdown clock + primary controls */}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Timer className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
+            <div className="flex items-center gap-3">
+              <ProgressMark
+                progress={progress}
+                className={`h-10 shrink-0 ${isBreak ? "text-emerald-500" : "text-accent"}`}
+              />
               <span dir="ltr" className="font-mono text-2xl font-semibold tracking-tight tabular-nums text-fg">
                 <bdi>{formatClock(session.remainingSeconds)}</bdi>
               </span>
@@ -484,7 +478,7 @@ export function FloatingMiniTimer() {
                 onClick={session.running ? pause : resume}
                 aria-label={session.running ? t("controls.pause") : t("controls.resume")}
                 title={session.running ? t("controls.pause") : t("controls.resume")}
-                className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 {session.running ? (
                   <>
@@ -534,7 +528,7 @@ export function FloatingMiniTimer() {
                   onClick={() => startPreset(preset)}
                   className={`h-7 flex-1 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
                     active
-                      ? "bg-indigo-500/15 text-accent-fg"
+                      ? "bg-accent/15 text-accent-fg"
                       : "bg-bg text-muted hover:text-fg"
                   }`}
                 >

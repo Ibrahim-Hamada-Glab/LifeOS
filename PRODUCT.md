@@ -43,7 +43,8 @@ LifeOS keeps notes, tasks, habits, a journal and projects in one place, with one
 ## Brand Commitments
 
 - Name: LifeOS, written as one word.
-- Logo: a 2x2 grid whose three solid cells form an "L" (`src/components/logo.tsx`, `public/favicon.svg`; keep them in step).
+- Logo: one shape that is an L in left-to-right and the Arabic lam in right-to-left (`src/components/logo.tsx`, `public/favicon.svg`; keep them in step). It flips with the page direction.
+- Line: "One place, one day." / "مكان واحد، يوم واحد."
 
 ## Evidence on Hand
 

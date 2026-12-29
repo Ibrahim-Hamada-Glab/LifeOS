@@ -282,7 +282,7 @@ export function ChatWorkspace({
         <button
           type="button"
           onClick={startNewChat}
-          className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover"
+          className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover"
         >
           <MessageSquarePlus className="size-4" aria-hidden="true" />
           <span>{t("newChat")}</span>
@@ -292,7 +292,7 @@ export function ChatWorkspace({
             type="button"
             aria-label={t("sidebar.closeThreadsAria")}
             onClick={() => setMobileThreadsOpen(false)}
-            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg lg:hidden"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -372,7 +372,7 @@ export function ChatWorkspace({
                         type="button"
                         aria-label={t("sidebar.cancelRenameAria")}
                         onClick={() => setEditingId(null)}
-                        className="grid size-7 place-items-center rounded text-muted hover:bg-indigo-500/10 hover:text-fg"
+                        className="grid size-7 place-items-center rounded text-muted hover:bg-accent/10 hover:text-fg"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                       </button>
@@ -386,8 +386,8 @@ export function ChatWorkspace({
                   key={session.id}
                   className={`group flex items-center gap-1 rounded-lg transition-colors ${
                     selected
-                      ? "bg-indigo-500/15 text-accent-fg"
-                      : "text-muted hover:bg-indigo-500/10 hover:text-fg"
+                      ? "bg-accent/15 text-accent-fg"
+                      : "text-muted hover:bg-accent/10 hover:text-fg"
                   }`}
                 >
                   <button
@@ -480,7 +480,7 @@ export function ChatWorkspace({
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-5.5rem)] min-h-[28rem] max-w-6xl overflow-hidden rounded-xl border border-line bg-bg shadow-xs sm:h-[calc(100dvh-7.5rem)]">
+    <div className="mx-auto flex h-full min-h-[28rem] max-w-6xl overflow-hidden rounded-xl border border-line bg-bg shadow-xs">
       <aside aria-label={t("sidebar.historyAria")} className="hidden w-64 shrink-0 border-e border-line lg:block">
         {sidebarContent}
       </aside>
@@ -502,7 +502,7 @@ export function ChatWorkspace({
               type="button"
               aria-label={t("sidebar.openThreadsAria")}
               onClick={() => setMobileThreadsOpen(true)}
-              className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg lg:hidden"
+              className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg lg:hidden"
             >
               <PanelLeft className="size-5 rtl:-scale-x-100" aria-hidden="true" />
             </button>
@@ -553,7 +553,7 @@ export function ChatWorkspace({
               type="button"
               aria-label={t("sidebar.closeAiSettingsAria")}
               onClick={() => setSettingsOpen(false)}
-              className="grid size-8 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+              className="grid size-8 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg"
             >
               <X className="size-4" aria-hidden="true" />
             </button>

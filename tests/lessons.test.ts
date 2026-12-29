@@ -8,7 +8,7 @@ import { blocksToMarkdown, markdownToBlocks } from "@/components/notes/blocks";
 import { getDb } from "@/db/client";
 import { LESSON_LINK_PATTERN, lessonLink, lessonRawPath, lessonSlugIn } from "@/lib/lesson";
 import { MAX_LESSON_CHARS } from "@/lib/limits";
-import { navItemsFor } from "@/lib/nav";
+import { areaOf, areaTabsFor, morePagesFor, navItemsFor } from "@/lib/nav";
 import { runAsTenant } from "@/lib/tenant";
 import { GuestNotAllowedError, InvalidInputError, NotFoundError } from "@/services/errors";
 import {
@@ -76,6 +76,24 @@ it("shows the lessons section to the owner only", () => {
   const sections = (isGuest: boolean) => navItemsFor(isGuest).map((item) => item.href);
   expect(sections(false)).toContain("/lessons");
   expect(sections(true)).toEqual(sections(false).filter((href) => href !== "/lessons"));
+});
+
+it("gives every page either a tab, a link in the top bar or the settings button", () => {
+  for (const isGuest of [false, true]) {
+    const reachable = [...areaTabsFor(isGuest), ...morePagesFor(isGuest)].map((item) => item.href);
+    for (const { href } of navItemsFor(isGuest)) {
+      if (href !== "/settings") expect(reachable).toContain(href);
+    }
+  }
+  expect(areaTabsFor(true).map((tab) => tab.area)).not.toContain("lessons");
+});
+
+it("finds the area of a page", () => {
+  expect(areaOf("/", null)).toBe("today");
+  expect(areaOf("/habits", null)).toBe("habits");
+  expect(areaOf("/habits", "journal")).toBe("journal");
+  expect(areaOf("/lessons/tokens", null)).toBe("lessons");
+  expect(areaOf("/calendar", null)).toBeNull();
 });
 
 describe("stored lessons", () => {

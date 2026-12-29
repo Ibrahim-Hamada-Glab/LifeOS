@@ -8,6 +8,7 @@ import { patchOf } from "./validation";
 const settingsSchema = z.strictObject({
   theme: z.enum(["dark", "light"]),
   language: z.enum(LANGUAGES),
+  /** No longer used since the tabs replaced the sidebar. Kept so that older backups still restore. */
   sidebarCollapsed: z.boolean(),
 });
 export const updateSettingsSchema = patchOf(settingsSchema);

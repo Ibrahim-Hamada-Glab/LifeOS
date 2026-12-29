@@ -43,7 +43,7 @@ export function GuestSession() {
   }, []);
 
   return (
-    <p className="shrink-0 border-b border-line bg-indigo-500/10 px-4 py-1.5 text-center text-xs text-muted">
+    <p className="shrink-0 bg-accent/15 px-4 py-1.5 text-center text-xs text-fg">
       {t("guestBanner", { app: APP_NAME })}
     </p>
   );

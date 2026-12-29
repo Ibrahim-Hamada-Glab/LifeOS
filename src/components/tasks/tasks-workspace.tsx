@@ -3,8 +3,6 @@
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
-  Circle,
   Columns3,
   List,
   Pencil,
@@ -14,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { registerTag } from "@/components/dashboard/ui-utils";
 import { useFocusTimer } from "@/components/focus/focus-context";
@@ -392,7 +391,7 @@ export function TasksWorkspace({
       {/* Header + View Switcher */}
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">{t("title")}</h1>
           <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
@@ -406,7 +405,7 @@ export function TasksWorkspace({
             onClick={() => setView("list")}
             aria-pressed={view === "list"}
             className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              view === "list" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+              view === "list" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
             }`}
           >
             <List className="size-4" aria-hidden="true" />
@@ -417,7 +416,7 @@ export function TasksWorkspace({
             onClick={() => setView("kanban")}
             aria-pressed={view === "kanban"}
             className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              view === "kanban" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+              view === "kanban" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
             }`}
           >
             <Columns3 className="size-4" aria-hidden="true" />
@@ -513,7 +512,7 @@ export function TasksWorkspace({
         <button
           type="submit"
           disabled={creating || !newTitle.trim()}
-          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
         >
           <Plus className="size-4" aria-hidden="true" />
           <span>{t("quickAdd.submit")}</span>
@@ -538,7 +537,7 @@ export function TasksWorkspace({
               aria-pressed={dateScope === scope.id}
               className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                 dateScope === scope.id
-                  ? "border-accent bg-indigo-500/15 text-accent-fg"
+                  ? "border-accent bg-accent/15 text-accent-fg"
                   : scope.id === "overdue" && scope.count > 0
                     ? "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300"
                     : "border-line bg-bg text-muted hover:text-fg"
@@ -678,19 +677,16 @@ export function TasksWorkspace({
                       aria-pressed={done}
                       className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg"
                     >
-                      {done ? (
-                        <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      ) : (
-                        <Circle className="size-5" aria-hidden="true" />
-                      )}
+                      <TaskCheck done={done} className="size-5" />
                     </button>
 
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => setEditingTaskId(task.id)}
-                        className={`block max-w-full truncate text-start text-sm font-medium hover:text-accent-fg ${
-                          done ? "text-muted line-through" : "text-fg"
+                        data-done={done || undefined}
+                        className={`strike block max-w-full truncate text-start text-sm font-medium hover:text-accent-fg ${
+                          done ? "text-muted" : "text-fg"
                         }`}
                         dir="auto"
                       >
@@ -722,7 +718,7 @@ export function TasksWorkspace({
                           key={tag}
                           type="button"
                           onClick={() => setTagFilter(tagFilter === tag ? "" : tag)}
-                          className="rounded-md bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg hover:bg-indigo-500/20"
+                          className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent-fg hover:bg-accent/20"
                           dir="auto"
                         >
                           #{tag}
@@ -744,7 +740,7 @@ export function TasksWorkspace({
                           task.status === "done"
                             ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                             : task.status === "in_progress"
-                              ? "border-indigo-500/30 bg-indigo-500/10 text-accent-fg"
+                              ? "border-accent/30 bg-accent/10 text-accent-fg"
                               : "border-line bg-bg text-muted"
                         }`}
                       >
@@ -757,7 +753,7 @@ export function TasksWorkspace({
                             overdue
                               ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                               : task.dueDate === today
-                                ? "bg-indigo-500/15 text-accent-fg"
+                                ? "bg-accent/15 text-accent-fg"
                                 : "bg-bg text-muted"
                           }`}
                         >
