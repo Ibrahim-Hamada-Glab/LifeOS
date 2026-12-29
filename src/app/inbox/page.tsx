@@ -29,12 +29,13 @@ export default async function InboxPage() {
   const hasMoreProcessed = processedPage.length > INBOX_PAGE_SIZE;
   const processed = hasMoreProcessed ? processedPage.slice(0, INBOX_PAGE_SIZE) : processedPage;
 
-  const toView = ({ id, content, source, processed: isProcessed, createdAt }: (typeof unprocessed)[number]) => ({
+  const toView = ({ id, content, source, processed: isProcessed, createdAt, link }: (typeof unprocessed)[number]) => ({
     id,
     content,
     source,
     processed: isProcessed,
     createdAt,
+    link,
   });
 
   const initialItems = [...unprocessed, ...processed]

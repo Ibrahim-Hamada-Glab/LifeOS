@@ -5,7 +5,7 @@ import { getServerT } from "@/i18n/server";
 import { todayLocal } from "@/lib/date";
 import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
-import { listTaskLinks } from "@/services/integrations/work-items";
+import { listTaskLinks } from "@/services/integrations/source-links";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
 import { listTasks } from "@/services/tasks";

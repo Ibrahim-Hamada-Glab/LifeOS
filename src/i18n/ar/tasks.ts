@@ -20,6 +20,8 @@ export default {
   },
   externalLink: {
     azureDevOps: "عنصر العمل {{number}} في Azure DevOps: {{state}}",
+    outlook: "فتح رسالة البريد الأصلية في Outlook",
+    teams: "فتح الرسالة الأصلية في Teams",
   },
   recurrence: {
     label: "التكرار",

@@ -4,6 +4,8 @@ export type InboxItemView = {
   source: "text" | "voice";
   processed: boolean;
   createdAt: string;
+  /** The email or message the item was captured from. */
+  link?: { provider: string; url: string | null } | null;
 };
 
 export type InboxCursor = {

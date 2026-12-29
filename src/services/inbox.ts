@@ -1,6 +1,6 @@
-import { and, count, desc, eq, lt, or } from "drizzle-orm";
+import { and, count, desc, eq, getTableColumns, lt, or } from "drizzle-orm";
 import { z } from "zod";
-import { INBOX_SOURCES, TASK_PRIORITIES, TASK_RECURRENCE_RULES, inboxItems } from "@/db/schema";
+import { INBOX_SOURCES, TASK_PRIORITIES, TASK_RECURRENCE_RULES, externalLinks, inboxItems } from "@/db/schema";
 import { MAX_INBOX_CONTENT, MAX_RECURRENCE_INTERVAL, MAX_TITLE } from "@/lib/limits";
 import { found, InvalidInputError } from "./errors";
 import { createPage } from "./pages";
@@ -77,9 +77,11 @@ export async function listInboxItems(filter: Partial<z.infer<typeof inboxFilterS
           and(eq(inboxItems.createdAt, beforeCreatedAt), lt(inboxItems.id, filter.beforeId)),
         )
       : undefined;
-  return db
-    .select()
+  // Only the owner's items can have a link, so guests always get null.
+  const rows = await db
+    .select({ ...getTableColumns(inboxItems), provider: externalLinks.provider, url: externalLinks.externalUrl })
     .from(inboxItems)
+    .leftJoin(externalLinks, eq(externalLinks.inboxItemId, inboxItems.id))
     .where(
       and(
         own(inboxItems),
@@ -92,6 +94,7 @@ export async function listInboxItems(filter: Partial<z.infer<typeof inboxFilterS
     .limit(limit)
     .offset(offset)
     .all();
+  return rows.map(({ provider, url, ...item }) => ({ ...item, link: provider ? { provider, url } : null }));
 }
 
 export async function countInboxByStatus(): Promise<{ unprocessed: number; processed: number }> {
@@ -179,21 +182,36 @@ async function releaseClaim(inboxId: string): Promise<void> {
     .run();
 }
 
+/**
+ * Hands the link to the source email or message on to the task or note made from the item.
+ * The link stays one per source, so a repeated delivery still adds nothing.
+ */
+async function moveSourceLink(inboxId: string, target: { taskId: string } | { pageId: string }) {
+  const { db } = await getScope();
+  await db
+    .update(externalLinks)
+    .set({ ...target, inboxItemId: null })
+    .where(eq(externalLinks.inboxItemId, inboxId))
+    .run();
+}
+
 export async function convertToTask(inboxId: string, options: ConvertToTaskOptions = {}) {
   const claimed = await claimForConversion(inboxId);
   const title = options.title ?? deriveInboxTitle(claimed.content);
   const description = options.description ?? (claimed.content !== title ? claimed.content : "");
+  let task;
   try {
-    const task = await createTask({
+    task = await createTask({
       ...options,
       title,
       description,
     });
-    return { inboxItem: claimed, task };
   } catch (error) {
     await releaseClaim(inboxId);
     throw error;
   }
+  await moveSourceLink(inboxId, { taskId: task.id });
+  return { inboxItem: claimed, task };
 }
 
 export async function convertToNote(inboxId: string, parentIdOrOptions?: string | null | ConvertToNoteOptions) {
@@ -203,17 +221,19 @@ export async function convertToNote(inboxId: string, parentIdOrOptions?: string 
       : (parentIdOrOptions ?? {});
   const claimed = await claimForConversion(inboxId);
   const title = options.title ?? deriveInboxTitle(claimed.content);
+  let note;
   try {
-    const note = await createPage({
+    note = await createPage({
       title,
       content: claimed.content,
       parentId: options.parentId ?? null,
       projectId: options.projectId ?? null,
       tags: options.tags,
     });
-    return { inboxItem: claimed, note };
   } catch (error) {
     await releaseClaim(inboxId);
     throw error;
   }
+  await moveSourceLink(inboxId, { pageId: note.id });
+  return { inboxItem: claimed, note };
 }

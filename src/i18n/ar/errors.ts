@@ -39,4 +39,8 @@ export default {
   calendarFeedInvalid: "لم يُرجع الرابط تقويمًا",
   calendarTooLarge: "التقويم كبير جدًا",
   calendarRangeInvalid: "يجب أن يكون نطاق التقويم بين يوم واحد و{{maxDays}} يومًا",
+  webhookNotConfigured: "لم يتم إنشاء مفتاح سري للويب هوك بعد",
+  teamsUrlInvalid: "استخدم رابط الويب هوك الخاص بسير عمل Teams",
+  teamsNotConfigured: "لم يتم ربط ويب هوك Teams بعد",
+  teamsSendFailed: "لم يقبل Teams الملخص. تأكد من أن سير العمل مفعّل.",
 };

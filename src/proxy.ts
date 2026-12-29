@@ -6,7 +6,16 @@ import { isLessonRawPath } from "@/lib/lesson";
 const LOGIN_PATH = "/login";
 /** Checks its own API key, because AI agents cannot log in. */
 const MCP_PATH = "/api/mcp";
-const PUBLIC_PATHS = new Set([MCP_PATH, "/api/auth/login", "/api/auth/guest", "/api/cron/guests", "/favicon.svg"]);
+/** The webhook and the cron jobs check their own Bearer tokens, because their callers cannot log in. */
+const PUBLIC_PATHS = new Set([
+  MCP_PATH,
+  "/api/integrations/webhook",
+  "/api/auth/login",
+  "/api/auth/guest",
+  "/api/cron/guests",
+  "/api/cron/integrations",
+  "/favicon.svg",
+]);
 /** Refused for guests. The routes check this again themselves. */
 const OWNER_PREFIXES = ["/api/chat", "/api/backup", "/api/uploads", "/uploads", "/api/lessons", "/lessons", "/api/integrations"];
 /** Scripts, styles and fonts, which hold no data. The dev server also needs its own /_next/ paths. */

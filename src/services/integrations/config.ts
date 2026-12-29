@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { calendarEvents, OWNER_TENANT, settings } from "@/db/schema";
 import { InvalidInputError } from "@/services/errors";
@@ -14,7 +15,12 @@ export const ADO_KEYS = {
   targetProjectId: `${INTEGRATION_PREFIX}adoTargetProjectId`,
   syncedAt: `${INTEGRATION_PREFIX}adoSyncedAt`,
 } as const;
-const ALL_KEYS = [ICS_URL_KEY, ICS_SYNCED_KEY, ...Object.values(ADO_KEYS)];
+export const WEBHOOK_SECRET_KEY = `${INTEGRATION_PREFIX}webhookSecret`;
+export const TEAMS_KEYS = {
+  webhookUrl: `${INTEGRATION_PREFIX}teamsWebhookUrl`,
+  briefingEnabled: `${INTEGRATION_PREFIX}teamsBriefingEnabled`,
+} as const;
+const ALL_KEYS = [ICS_URL_KEY, ICS_SYNCED_KEY, ...Object.values(ADO_KEYS), WEBHOOK_SECRET_KEY, ...Object.values(TEAMS_KEYS)];
 
 /** Published Outlook calendars live only here, so no other address is ever requested. */
 const ICS_HOSTS = new Set(["outlook.office365.com", "outlook.office.com", "outlook.live.com"]);
@@ -54,6 +60,73 @@ export function assertAzureOrgUrl(value: string): { orgUrl: string; organization
     "Use an organization address such as https://dev.azure.com/your-organization",
     "adoUrlInvalid",
   );
+}
+
+/** Hosts that receive a Teams Workflows (Power Automate / Logic Apps) or Teams webhook request. */
+const TEAMS_HOST_SUFFIXES = [".logic.azure.com", ".environment.api.powerplatform.com", ".webhook.office.com"];
+
+/** Only Microsoft's webhook services are ever sent the briefing. */
+export function assertTeamsWebhookUrl(value: string): URL {
+  const text = value.trim();
+  const url = URL.canParse(text) ? new URL(text) : null;
+  const allowed = url && TEAMS_HOST_SUFFIXES.some((suffix) => url.hostname.endsWith(suffix));
+  if (!url || !allowed || url.protocol !== "https:" || url.port || url.username || url.password) {
+    throw new InvalidInputError("Use the webhook URL of a Teams workflow", "teamsUrlInvalid");
+  }
+  return url;
+}
+
+const upsertSetting = (db: Awaited<ReturnType<typeof getOwnerDb>>, key: string, value: string) =>
+  db
+    .insert(settings)
+    .values({ tenantId: OWNER_TENANT, key, value })
+    .onConflictDoUpdate({ target: [settings.tenantId, settings.key], set: { value: sql`excluded.value` } });
+
+const deleteSettings = (db: Awaited<ReturnType<typeof getOwnerDb>>, keys: string[]) =>
+  db.delete(settings).where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, keys)));
+
+export async function getWebhookSecret(): Promise<string | null> {
+  return (await readValues()).get(WEBHOOK_SECRET_KEY) ?? null;
+}
+
+const WEBHOOK_SECRET_BYTES = 32;
+
+/** Replaces the inbound webhook secret. This is the only time it is returned. */
+export async function rotateWebhookSecret(): Promise<string> {
+  const db = await getOwnerDb();
+  const secret = randomBytes(WEBHOOK_SECRET_BYTES).toString("base64url");
+  await upsertSetting(db, WEBHOOK_SECRET_KEY, secret);
+  return secret;
+}
+
+export async function revokeWebhookSecret() {
+  const db = await getOwnerDb();
+  await deleteSettings(db, [WEBHOOK_SECRET_KEY]);
+}
+
+export async function getTeamsConfig(): Promise<{ webhookUrl: string | null; briefingEnabled: boolean }> {
+  const values = await readValues();
+  return {
+    webhookUrl: values.get(TEAMS_KEYS.webhookUrl) ?? null,
+    briefingEnabled: values.get(TEAMS_KEYS.briefingEnabled) === "1",
+  };
+}
+
+/** Saves the outbound webhook. Without a new URL, only the daily schedule changes. */
+export async function saveTeamsConfig(input: { webhookUrl?: string; briefingEnabled: boolean }) {
+  const webhookUrl = input.webhookUrl === undefined ? undefined : assertTeamsWebhookUrl(input.webhookUrl).href;
+  const saved = await getTeamsConfig();
+  if (!webhookUrl && !saved.webhookUrl) {
+    throw new InvalidInputError("No Teams webhook is connected yet", "teamsNotConfigured");
+  }
+  const db = await getOwnerDb();
+  const flag = upsertSetting(db, TEAMS_KEYS.briefingEnabled, input.briefingEnabled ? "1" : "0");
+  await db.batch(webhookUrl ? [flag, upsertSetting(db, TEAMS_KEYS.webhookUrl, webhookUrl)] : [flag]);
+}
+
+export async function disconnectTeams() {
+  const db = await getOwnerDb();
+  await deleteSettings(db, Object.values(TEAMS_KEYS));
 }
 
 /** Ensures each sync gets a strictly newer stamp, even for back-to-back syncs in the same millisecond. */
@@ -112,13 +185,26 @@ export async function disconnectAzureDevOps() {
 
 const HINT_CHARS = 8;
 const PAT_HINT_CHARS = 4;
+const SECRET_HINT_CHARS = 4;
 
 /** What the browser may know. The link itself gives anyone read access to the calendar. */
 export async function getPublicIntegrationSettings() {
   const values = await readValues();
   const url = values.get(ICS_URL_KEY);
   const pat = values.get(ADO_KEYS.pat);
+  const secret = values.get(WEBHOOK_SECRET_KEY);
+  const teamsUrl = values.get(TEAMS_KEYS.webhookUrl);
   return {
+    webhook: {
+      configured: secret !== undefined,
+      hint: secret ? `…${secret.slice(-SECRET_HINT_CHARS)}` : null,
+    },
+    teams: {
+      configured: teamsUrl !== undefined,
+      // The path and query of the address are the credential.
+      hint: teamsUrl ? `${new URL(teamsUrl).hostname}/…` : null,
+      briefingEnabled: values.get(TEAMS_KEYS.briefingEnabled) === "1",
+    },
     azureDevOps: {
       configured: pat !== undefined,
       orgUrl: values.get(ADO_KEYS.orgUrl) ?? null,

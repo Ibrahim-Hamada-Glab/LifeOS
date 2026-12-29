@@ -32,6 +32,7 @@ export default {
     delete: "حذف",
     openTask: "فتح المهمة",
     openNote: "فتح الملاحظة",
+    openSource: "فتح المصدر",
     loadMore: "تحميل العناصر المعالجة الأقدم",
     loadMoreUnprocessed: "تحميل العناصر غير المعالجة الأقدم",
   },

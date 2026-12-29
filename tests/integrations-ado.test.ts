@@ -19,9 +19,9 @@ import {
 import { syncIntegrations } from "@/services/integrations/sync";
 import {
   connectAndSyncAzureDevOps,
-  listTaskLinks,
   syncAzureDevOps,
 } from "@/services/integrations/work-items";
+import { listTaskLinks } from "@/services/integrations/source-links";
 import { createProject } from "@/services/projects";
 import { deleteTask, listTasks, updateTask } from "@/services/tasks";
 
@@ -152,6 +152,7 @@ describe("work item sync", () => {
     });
     expect(await taskTitled("Write docs")).toMatchObject({ status: "todo", priority: "low", dueDate: null });
     expect((await listTaskLinks())[first.id]).toEqual({
+      provider: "azure_devops",
       number: "1",
       state: "Active",
       url: "https://dev.azure.com/Contoso/Alpha%20Team/_workitems/edit/1",
@@ -273,7 +274,7 @@ describe("privacy", () => {
 
     // A backup from before the links table existed leaves no link behind.
     const { externalLinks: _links, ...data } = backup.data;
-    await importBackup({ ...backup, schemaVersion: backup.schemaVersion - 1, data });
+    await importBackup({ ...backup, schemaVersion: backup.schemaVersion - 2, data });
     expect(await listTaskLinks()).toEqual({});
 
     const [link] = backup.data.externalLinks;

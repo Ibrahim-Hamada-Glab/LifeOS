@@ -55,10 +55,10 @@ function createLinked(
     `),
     db.run(sql`
       INSERT INTO ${externalLinks} (
-        id, provider, externalType, externalId, externalUrl, externalState, entityType, entityId, syncedSnapshot, lastSyncedAt
+        id, provider, externalType, externalId, externalUrl, externalState, taskId, syncedSnapshot, lastSyncedAt
       )
       SELECT
-        ${crypto.randomUUID()}, ${PROVIDER}, ${EXTERNAL_TYPE}, ${externalId}, ${url}, ${item.state}, 'task', ${taskId},
+        ${crypto.randomUUID()}, ${PROVIDER}, ${EXTERNAL_TYPE}, ${externalId}, ${url}, ${item.state}, ${taskId},
         ${JSON.stringify(item.snapshot)}, ${now}
       WHERE EXISTS (SELECT 1 FROM ${tasks} WHERE id = ${taskId})
     `),
@@ -90,7 +90,7 @@ function updateTaskFields(db: Db, link: Link, next: SyncedSnapshot, now: string)
       completedAt: sql`CASE WHEN ${tasks.status} IS ${baseline("status")} THEN ${completedAt} ELSE ${tasks.completedAt} END`,
       updatedAt: sql`CASE WHEN ${changes} THEN ${now} ELSE ${tasks.updatedAt} END`,
     })
-    .where(and(eq(tasks.id, link.entityId), eq(tasks.tenantId, OWNER_TENANT)));
+    .where(and(eq(tasks.id, link.taskId!), eq(tasks.tenantId, OWNER_TENANT)));
 }
 
 /** Downloads first and writes once, so a failure leaves tasks and settings as they were. */
@@ -135,7 +135,8 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null) 
       : createLinked(db, item, externalId, url, config.targetProjectId, syncedAt);
   });
   const removals = [...missing.values()].flatMap((link) =>
-    updateLink(link, { ...link.syncedSnapshot, status: "done" }, REMOVED_STATE, link.externalUrl),
+    // Work item links always have a snapshot and an address.
+    updateLink(link, { ...link.syncedSnapshot!, status: "done" }, REMOVED_STATE, link.externalUrl!),
   );
   return { db, syncedAt, items: items.length, statements: [...writes, ...removals] };
 }
@@ -183,18 +184,4 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
     throw new Error("Could not save the Azure DevOps connection");
   }
   return { items, syncedAt };
-}
-
-export type TaskLink = { number: string; url: string; state: string };
-
-/** The work item behind each synced task, by task id. */
-export async function listTaskLinks(): Promise<Record<string, TaskLink>> {
-  const db = await getOwnerDb();
-  const rows = await db.select().from(externalLinks).where(eq(externalLinks.entityType, "task")).all();
-  return Object.fromEntries(
-    rows.map((row) => [
-      row.entityId,
-      { number: row.externalId.slice(row.externalId.lastIndexOf("/") + 1), url: row.externalUrl, state: row.externalState },
-    ]),
-  );
 }

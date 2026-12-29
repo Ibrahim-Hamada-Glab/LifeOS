@@ -78,7 +78,7 @@ export function guestCookie(value: string, maxAge?: number): string {
 }
 
 /** Checks an `Authorization: Bearer <secret>` header. Without a configured secret, nothing is accepted. */
-function hasBearer(authorization: string | null, expected: string | undefined): boolean {
+export function hasBearer(authorization: string | null, expected: string | undefined): boolean {
   const given = authorization?.match(/^Bearer\s+(\S+)\s*$/i)?.[1];
   return Boolean(expected && given) && secretsMatch(given!, expected!);
 }
