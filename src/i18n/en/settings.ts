@@ -107,4 +107,17 @@ export default {
       },
     },
   },
+  integrations: {
+    cardTitle: "Outlook calendar",
+    description: "Shows your meetings on the dashboard and calendar. LifeOS only reads them.",
+    urlLabel: "Published calendar ICS link",
+    urlHelp: "In Outlook on the web: Settings, Calendar, Shared calendars, Publish a calendar, then copy the ICS link. Anyone with the link can read the calendar, so LifeOS keeps it out of backups.",
+    save: "Save and sync",
+    sync: "Sync now",
+    disconnect: "Disconnect",
+    lastSynced: "Last synced {{time}}",
+    neverSynced: "Not synced yet",
+    synced_one: "Synced {{count}} meeting",
+    synced_other: "Synced {{count}} meetings",
+  },
 } as const;

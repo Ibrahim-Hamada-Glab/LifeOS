@@ -14,6 +14,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { isDateRangeCovered, mergeDateRanges, type IsoDateRange } from "@/components/calendar/date-ranges";
+import { EventList, useEventTime } from "@/components/calendar/event-list";
 import { MOOD_KEY_MAP, type JournalEntryItem } from "@/components/habits/daily-journal";
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
 import { useShell } from "@/components/shell/shell-context";
@@ -21,6 +22,7 @@ import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { addDays, reconcileCalendarDatesOnTodayChange, toLocalDate } from "@/lib/date";
+import type { CalendarEventView } from "@/services/integrations/calendar-events";
 
 export type CalendarTask = {
   id: string;
@@ -46,6 +48,9 @@ export type CalendarProject = {
 };
 
 type CalendarViewMode = "month" | "week";
+
+/** Events and tasks a month cell shows before "+N more". */
+const CELL_ITEMS = 3;
 
 const PRIORITY_STYLES: Record<
   CalendarTask["priority"],
@@ -107,12 +112,15 @@ export function CalendarWorkspace({
   initialTasks,
   initialJournals,
   initialProjects,
+  initialEvents,
 }: {
   today: string;
   initialRange: { from: string; to: string };
   initialTasks: CalendarTask[];
   initialJournals: CalendarJournalSummary[];
   initialProjects: CalendarProject[];
+  /** Null when no calendar is connected, and for guests. */
+  initialEvents: CalendarEventView[] | null;
 }) {
   const { t } = useTranslation(["calendar", "common", "habits", "tasks"]);
   const tRef = useRef(t);
@@ -126,6 +134,9 @@ export function CalendarWorkspace({
   const [tasks, setTasks] = useState<CalendarTask[]>(initialTasks);
   const [journals, setJournals] = useState<CalendarJournalSummary[]>(initialJournals);
   const [projects, setProjects] = useState<CalendarProject[]>(initialProjects);
+  const [events, setEvents] = useState(initialEvents ?? []);
+  const hasCalendar = initialEvents !== null;
+  const eventTime = useEventTime();
 
   const [view, setView] = useState<CalendarViewMode>("month");
   const [{ cursorDate, selectedDate }, setCalendarDates] = useState(() => ({
@@ -166,6 +177,7 @@ export function CalendarWorkspace({
   useEffect(() => {
     setTasks(initialTasks);
     setJournals(initialJournals);
+    setEvents(initialEvents ?? []);
     loadedRangesRef.current = [initialRange];
     inFlightKeysRef.current.clear();
     if (initialMountRef.current) {
@@ -175,7 +187,7 @@ export function CalendarWorkspace({
     // Bump refresh generation so router.refresh() refetches the currently viewed month outside initialRange
     refreshGenRef.current += 1;
     setRefreshGen(refreshGenRef.current);
-  }, [initialTasks, initialJournals, initialRange]);
+  }, [initialTasks, initialJournals, initialEvents, initialRange]);
   useEffect(() => {
     const prevToday = prevTodayRef.current;
     if (prevToday === today) return;
@@ -249,9 +261,12 @@ export function CalendarWorkspace({
       setLoadingRange(true);
 
       try {
-        const [fetchedTasks, fetchedJournals] = await Promise.all([
+        const [fetchedTasks, fetchedJournals, fetchedEvents] = await Promise.all([
           fetchAll<CalendarTask>("/api/tasks", { dueFrom: from, dueTo: to }),
           apiFetch<JournalEntryItem[]>(`/api/journal?${new URLSearchParams({ from, to })}`),
+          hasCalendar
+            ? apiFetch<CalendarEventView[]>(`/api/integrations/events?${new URLSearchParams({ from, to })}`)
+            : [],
         ]);
         // Only ignore results from before a full router.refresh(); keep all in-session navigations
         if (generation !== refreshGenRef.current) return;
@@ -285,6 +300,16 @@ export function CalendarWorkspace({
           return [...byDate.values()];
         });
 
+        setEvents((prev) => {
+          const byId = new Map(prev.map((event) => [event.id, event]));
+          for (const event of fetchedEvents) {
+            // A long event is returned with the days of one range at a time.
+            const dates = new Set([...(byId.get(event.id)?.dates ?? []), ...event.dates]);
+            byId.set(event.id, { ...event, dates: [...dates] });
+          }
+          return [...byId.values()];
+        });
+
         // Merge only overlapping/adjacent ranges so skipped months stay unfetched and will load when visited
         loadedRangesRef.current = mergeDateRanges(loadedRangesRef.current, target);
       } catch {
@@ -297,7 +322,7 @@ export function CalendarWorkspace({
         if (inFlightCountRef.current === 0) setLoadingRange(false);
       }
     },
-    [notify],
+    [notify, hasCalendar],
   );
 
   useEffect(() => {
@@ -316,6 +341,24 @@ export function CalendarWorkspace({
     }
     return map;
   }, [tasks]);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEventView[]>();
+    for (const event of events) {
+      for (const date of event.dates) {
+        const list = map.get(date) ?? [];
+        list.push(event);
+        map.set(date, list);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          Number(b.isAllDay) - Number(a.isAllDay) || a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id),
+      );
+    }
+    return map;
+  }, [events]);
 
   const journalByDate = useMemo(() => {
     const map = new Map<string, CalendarJournalSummary>();
@@ -336,6 +379,7 @@ export function CalendarWorkspace({
   }, [view, cursorDate, weekDays, formatMonthTitle, fmt]);
 
   const selectedDayTasks = useMemo(() => tasksByDate.get(selectedDate) ?? [], [tasksByDate, selectedDate]);
+  const selectedDayEvents = useMemo(() => eventsByDate.get(selectedDate) ?? [], [eventsByDate, selectedDate]);
   const selectedDayJournal = useMemo(() => journalByDate.get(selectedDate) ?? null, [journalByDate, selectedDate]);
 
   function navigate(delta: -1 | 1) {
@@ -547,6 +591,10 @@ export function CalendarWorkspace({
               <div className="grid grid-cols-7 divide-x divide-y divide-line">
                 {monthCells.map((cell) => {
                   const dayTasks = tasksByDate.get(cell.iso) ?? [];
+                  const dayEvents = eventsByDate.get(cell.iso) ?? [];
+                  const shownEvents = dayEvents.slice(0, CELL_ITEMS);
+                  const shownTasks = dayTasks.slice(0, CELL_ITEMS - shownEvents.length);
+                  const hidden = dayEvents.length + dayTasks.length - shownEvents.length - shownTasks.length;
                   const journal = journalByDate.get(cell.iso);
                   const isToday = cell.iso === today;
                   const isSelected = cell.iso === selectedDate;
@@ -557,11 +605,12 @@ export function CalendarWorkspace({
                       type="button"
                       onClick={() => setSelectedDate(cell.iso)}
                       aria-pressed={isSelected}
-                      aria-label={
+                      aria-label={[
                         journal
                           ? t("dayCellAriaWithJournal", { date: formatFullDate(cell.iso), count: dayTasks.length })
-                          : t("dayCellAria", { date: formatFullDate(cell.iso), count: dayTasks.length })
-                      }
+                          : t("dayCellAria", { date: formatFullDate(cell.iso), count: dayTasks.length }),
+                        ...(dayEvents.length ? [t("events.count", { count: dayEvents.length })] : []),
+                      ].join(t("events.separator"))}
                       className={`flex min-h-[96px] flex-col p-1.5 text-start transition-colors sm:min-h-[112px] sm:p-2 ${
                         !cell.inMonth ? "bg-bg/40 text-muted/60" : "bg-surface"
                       } ${
@@ -590,7 +639,16 @@ export function CalendarWorkspace({
                       </div>
 
                       <div className="w-full space-y-1">
-                        {dayTasks.slice(0, 3).map((task) => {
+                        {shownEvents.map((event) => (
+                          <div
+                            key={event.id}
+                            dir="auto"
+                            className="truncate rounded border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-fg"
+                          >
+                            {event.title || t("events.untitled")}
+                          </div>
+                        ))}
+                        {shownTasks.map((task) => {
                           const style = PRIORITY_STYLES[task.priority];
                           return (
                             <div
@@ -604,9 +662,13 @@ export function CalendarWorkspace({
                             </div>
                           );
                         })}
-                        {dayTasks.length > 3 && (
+                        {hidden > 0 && (
                           <span className="block px-1 text-[10px] font-medium text-muted">
-                            <bdi>{t("moreTasks", { count: dayTasks.length - 3 })}</bdi>
+                            <bdi>
+                              {dayEvents.length > 0
+                                ? t("events.moreItems", { count: hidden })
+                                : t("moreTasks", { count: hidden })}
+                            </bdi>
                           </span>
                         )}
                       </div>
@@ -620,6 +682,7 @@ export function CalendarWorkspace({
             <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-7 md:divide-x md:divide-y-0">
               {weekDays.map((day) => {
                 const dayTasks = tasksByDate.get(day.iso) ?? [];
+                const dayEvents = eventsByDate.get(day.iso) ?? [];
                 const journal = journalByDate.get(day.iso);
                 const isToday = day.iso === today;
                 const isSelected = day.iso === selectedDate;
@@ -662,6 +725,16 @@ export function CalendarWorkspace({
                     </button>
 
                     <div className="flex-1 space-y-2">
+                      {dayEvents.map((event) => (
+                        <div key={event.id} className="min-w-0 rounded-lg border border-accent/35 bg-accent/10 p-2 text-xs">
+                          <p className="leading-snug font-medium break-words text-fg" dir="auto">
+                            {event.title || t("events.untitled")}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted">
+                            <bdi>{eventTime(event)}</bdi>
+                          </p>
+                        </div>
+                      ))}
                       {dayTasks.length === 0 ? (
                         <p className="px-1 py-4 text-center text-[11px] text-muted/70">{t("noTasks")}</p>
                       ) : (
@@ -747,6 +820,16 @@ export function CalendarWorkspace({
               <ExternalLink className="size-3" aria-hidden="true" />
             </Link>
           </div>
+
+          {/* Meetings on Selected Date */}
+          {selectedDayEvents.length > 0 && (
+            <div className="space-y-1">
+              <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                {t("events.heading", { count: selectedDayEvents.length })}
+              </h3>
+              <EventList events={selectedDayEvents} />
+            </div>
+          )}
 
           {/* Tasks Due on Selected Date */}
           <div className="flex-1 space-y-2">

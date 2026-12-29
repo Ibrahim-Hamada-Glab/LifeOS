@@ -24,4 +24,10 @@ export default {
   backupInvalid: "ملف النسخة الاحتياطية غير صالح.",
   backupTooLarge: "ملف النسخة الاحتياطية أكبر من أن يُستورد هنا. لم تتغيّر بياناتك الحالية.",
   inboxAlreadyProcessed: "تمت معالجة هذا العنصر في صندوق الوارد بالفعل",
+  calendarUrlInvalid: "استخدم رابط ICS لتقويم منشور من Outlook",
+  calendarNotConfigured: "لم يتم ربط أي تقويم بعد",
+  calendarFetchFailed: "تعذّر تنزيل التقويم. تأكد من أنه لا يزال منشورًا.",
+  calendarFeedInvalid: "لم يُرجع الرابط تقويمًا",
+  calendarTooLarge: "التقويم كبير جدًا",
+  calendarRangeInvalid: "يجب أن يكون نطاق التقويم بين يوم واحد و{{maxDays}} يومًا",
 };

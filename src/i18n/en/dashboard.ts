@@ -67,4 +67,8 @@ export default {
     viewAll: "All notes",
     empty: "No notes yet. Create one to start your knowledge base.",
   },
+  schedule: {
+    title: "Today's Schedule",
+    empty: "No meetings today.",
+  },
 } as const;

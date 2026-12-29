@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { EventList } from "@/components/calendar/event-list";
 import { TaskCheck, Tick } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { greetingForHour, type GreetingPeriod } from "@/components/dashboard/ui-utils";
@@ -25,6 +26,7 @@ import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { currentHour, msUntilNextMinute } from "@/lib/date";
 import { useSlidingRows } from "@/lib/motion";
+import type { CalendarEventView } from "@/services/integrations/calendar-events";
 
 export type DashboardTask = {
   id: string;
@@ -88,6 +90,8 @@ type DashboardProps = {
   initialProjects: DashboardProject[];
   initialNotes: DashboardNote[];
   initialTodayFocusMinutes: number;
+  /** Null when no calendar is connected, and for guests. */
+  todayEvents: CalendarEventView[] | null;
 };
 
 const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
@@ -118,6 +122,7 @@ export function DashboardClient({
   initialProjects,
   initialNotes,
   initialTodayFocusMinutes,
+  todayEvents,
 }: DashboardProps) {
   const { t } = useTranslation(["dashboard", "tasks", "focus", "common"]);
   const fmt = useFormat();
@@ -426,6 +431,17 @@ export function DashboardClient({
           </div>
         </div>
       </header>
+
+      {todayEvents && (
+        <section className="flex min-w-0 flex-col border-t-2 border-line pt-4">
+          <h2 className="area-title text-2xl font-bold">{t("schedule.title")}</h2>
+          {todayEvents.length === 0 ? (
+            <p className="mt-2 text-sm text-muted">{t("schedule.empty")}</p>
+          ) : (
+            <EventList events={todayEvents} />
+          )}
+        </section>
+      )}
 
       {/* 2-Column Responsive Grid */}
       <div className="grid grid-cols-1 gap-x-14 gap-y-8 lg:grid-cols-[3fr_2fr]">

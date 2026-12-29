@@ -3,7 +3,9 @@ import { CalendarWorkspace, type CalendarJournalSummary } from "@/components/cal
 import { extractJournalPreview } from "@/components/habits/journal-markdown";
 import { getServerT } from "@/i18n/server";
 import { addDays, addMonths, todayLocal } from "@/lib/date";
+import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
+import { listConnectedEvents } from "@/services/integrations/calendar-events";
 import { listJournalEntries } from "@/services/journal";
 import { listProjects } from "@/services/projects";
 import { listTasks } from "@/services/tasks";
@@ -27,10 +29,11 @@ export default async function CalendarPage() {
     const today = todayLocal();
     const { from, to } = initialMonthWindow(today);
 
-    const [monthTasks, monthEntries, allProjects] = await Promise.all([
+    const [monthTasks, monthEntries, allProjects, events] = await Promise.all([
       listTasks({ dueFrom: from, dueTo: to }),
       listJournalEntries({ from, to }),
       listProjects(),
+      isGuest().then((guest) => (guest ? null : listConnectedEvents(from, to))),
     ]);
 
     const tasks = monthTasks.map(
@@ -57,6 +60,7 @@ export default async function CalendarPage() {
     return (
       <CalendarWorkspace
         today={today}
+        initialEvents={events}
         initialRange={{ from, to }}
         initialTasks={tasks}
         initialJournals={journals}

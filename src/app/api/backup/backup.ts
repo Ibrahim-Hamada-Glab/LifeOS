@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createClient, type Client } from "@libsql/client";
-import { and, eq, getTableColumns, getTableName, is, ne, notLike, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, getTableName, is, isNotNull, ne, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { drizzle } from "drizzle-orm/libsql";
 import { readMigrationFiles } from "drizzle-orm/migrator";
@@ -10,6 +10,7 @@ import type { Db } from "@/db/client";
 import { brokenConstraint } from "@/db/errors";
 import * as schema from "@/db/schema";
 import { InvalidInputError } from "@/services/errors";
+import { INTEGRATION_PREFIX } from "@/services/integrations/config";
 import { getOwnerDb } from "@/services/scope";
 import { parseSettings } from "@/services/settings";
 import { colorSchema, dateSchema, lessonSlugSchema, tagsSchema } from "@/services/validation";
@@ -37,8 +38,10 @@ const ALL_TABLES = Object.values<unknown>(schema)
   .map((table) => ({ name: getTableName(table), table, tenantColumn: getTableColumns(table).tenantId }));
 const TENANTS = getTableName(schema.tenants);
 const TENANT_COLUMN = "tenantId";
+/** A copy of an outside calendar, rebuilt by syncing, with meeting links that should not leave this database. */
+const CACHE_TABLES = new Set<string>([getTableName(schema.calendarEvents)]);
 /** Everything a backup holds. Tenants are left out, because a backup only covers the owner. */
-const TABLES = ALL_TABLES.filter(({ name }) => name !== TENANTS);
+const TABLES = ALL_TABLES.filter(({ name }) => name !== TENANTS && !CACHE_TABLES.has(name));
 type BackupTable = (typeof TABLES)[number];
 
 /** Leaves guests' rows out. Chat tables have no tenant, because only the owner can chat. */
@@ -85,7 +88,8 @@ function rowsSchema(table: SQLiteTable) {
 
 const readMigrations = (): Migrations => readMigrationFiles({ migrationsFolder: path.join(process.cwd(), "drizzle") });
 
-const isLocalSetting = (key: unknown) => key === SEEDED_KEY || String(key).startsWith(AI_PREFIX);
+const isLocalSetting = (key: unknown) => 
+  key === SEEDED_KEY || String(key).startsWith(AI_PREFIX) || String(key).startsWith(INTEGRATION_PREFIX);
 
 /** Every column in the database. Tables that belong to SQLite, Drizzle or Turso are left out. */
 const COLUMNS_QUERY = sql`SELECT t.name || '.' || c.name AS field FROM sqlite_master t JOIN pragma_table_info(t.name) c
@@ -135,7 +139,7 @@ async function loadRows(client: Client, data: Backup["data"]) {
   );
   const columnsByTable = new Map<string, string[]>();
   for (const { tableName, columnName } of found) {
-    if (tableName === TENANTS) continue;
+    if (tableName === TENANTS || CACHE_TABLES.has(String(tableName))) continue;
     const columns = columnsByTable.get(String(tableName)) ?? [];
     columnsByTable.set(String(tableName), [...columns, String(columnName)]);
   }
@@ -223,7 +227,7 @@ export function chunkRowsForInsert<T>(rows: readonly T[], maxBytes = INSERT_CHUN
   return chunks;
 }
 
-/** Replaces everything except AI settings with the backup. On any error the current data stays as it was. */
+/** Replaces everything except AI and integration settings with the backup. On any error the current data stays as it was. */
 export async function importBackup(backup: Backup) {
   const db = await getOwnerDb();
   assertCurrentSchema(await db.all(COLUMNS_QUERY));
@@ -233,21 +237,36 @@ export async function importBackup(backup: Backup) {
   parseSettings(data[SETTINGS] as (typeof schema.settings.$inferSelect)[]);
 
   const { key, tenantId } = schema.settings;
+  const restoredPageIds = new Set(data[getTableName(schema.pages)].map((row) => String(row.id)));
+  const survivingLinks = (
+    await db
+      .select({ id: schema.calendarEvents.id, linkedPageId: schema.calendarEvents.linkedPageId })
+      .from(schema.calendarEvents)
+      .where(isNotNull(schema.calendarEvents.linkedPageId))
+      .all()
+  ).filter((row): row is { id: string; linkedPageId: string } => row.linkedPageId !== null && restoredPageIds.has(row.linkedPageId));
+
   const inserts = TABLES.flatMap(({ name, table }) =>
     chunkRowsForInsert(data[name]).map((chunk) => db.insert(table).values(chunk)),
   );
+  // Deleting pages triggers ON DELETE SET NULL on calendarEvents.linkedPageId; restore links whose page survived.
+  const restoreEventLinks = survivingLinks.map(({ id, linkedPageId }) =>
+    db.update(schema.calendarEvents).set({ linkedPageId }).where(eq(schema.calendarEvents.id, id)),
+  );
   await replaceContent(db, [
-    db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY), notLike(key, `${AI_PREFIX}%`))),
+    db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY), notLike(key, `${AI_PREFIX}%`), notLike(key, `${INTEGRATION_PREFIX}%`))),
     ...inserts,
+    ...restoreEventLinks,
   ]);
 }
 
-/** Deletes all content and settings, including saved AI keys. */
+/** Deletes all content and settings, including saved AI keys and calendar links. */
 export async function clearAllData() {
   const db = await getOwnerDb();
   assertCurrentSchema(await db.all(COLUMNS_QUERY));
   const { key, tenantId } = schema.settings;
   await replaceContent(db, [
+    db.delete(schema.calendarEvents),
     db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY))),
   ]);
 }
