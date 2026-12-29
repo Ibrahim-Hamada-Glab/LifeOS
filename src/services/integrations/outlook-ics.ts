@@ -63,15 +63,22 @@ const clean = (value: unknown) => (typeof value === "string" && value.trim() ? v
 
 const isoDay = (time: ICAL.Time) => time.toString().slice(0, 10);
 
-function toFeedEvent(event: ICAL.Event, externalId: string, start: ICAL.Time, end: ICAL.Time): FeedEvent {
-  const isAllDay = start.isDate;
-  let endsAt = isAllDay ? isoDay(end) : end.toJSDate().toISOString();
-  const startsAt = isAllDay ? isoDay(start) : start.toJSDate().toISOString();
-  if (isAllDay && endsAt <= startsAt) {
+function allDayRange(start: ICAL.Time, end: ICAL.Time): { startsAt: string; endsAt: string } {
+  const startsAt = isoDay(start);
+  let endsAt = isoDay(end);
+  if (endsAt <= startsAt) {
     const nextDay = start.clone();
     nextDay.adjust(1, 0, 0, 0);
     endsAt = isoDay(nextDay);
   }
+  return { startsAt, endsAt };
+}
+
+function toFeedEvent(event: ICAL.Event, externalId: string, start: ICAL.Time, end: ICAL.Time): FeedEvent {
+  const isAllDay = start.isDate;
+  const { startsAt, endsAt } = isAllDay
+    ? allDayRange(start, end)
+    : { startsAt: start.toJSDate().toISOString(), endsAt: end.toJSDate().toISOString() };
   const text = [
     event.component.getFirstPropertyValue("x-microsoft-skypeteamsmeetingurl"),
     event.location,
@@ -93,11 +100,25 @@ function toFeedEvent(event: ICAL.Event, externalId: string, start: ICAL.Time, en
 const isCancelled = (event: ICAL.Event) =>
   String(event.component.getFirstPropertyValue("status")).toUpperCase() === "CANCELLED";
 
+function eventUid(event: ICAL.Event): string | null {
+  return typeof event.uid === "string" && event.uid.trim() ? event.uid.trim() : null;
+}
+
+function safeEndDate(event: ICAL.Event): ICAL.Time {
+  try {
+    return event.endDate ?? event.startDate;
+  } catch {
+    return event.startDate;
+  }
+}
+
+export type ParseDayRange = { fromDay: string; toDay: string };
+
 /**
  * Reads the events that touch [from, to). Repeating meetings are expanded, and a moved or
  * cancelled occurrence replaces the one its series would have produced.
  */
-export function parseIcs(text: string, from: Date, to: Date): FeedEvent[] {
+export function parseIcs(text: string, from: Date, to: Date, dayRange?: ParseDayRange): FeedEvent[] {
   let vevents: ICAL.Component[];
   // The registry is shared, but nothing below waits, so feeds cannot mix.
   ICAL.TimezoneService.reset();
@@ -111,42 +132,75 @@ export function parseIcs(text: string, from: Date, to: Date): FeedEvent[] {
     throw new InvalidInputError("The link did not return a calendar", "calendarFeedInvalid");
   }
 
+  const fromDay = dayRange?.fromDay ?? from.toISOString().slice(0, 10);
+  const toDay = dayRange?.toDay ?? new Date(Math.max(to.getTime() - 1, from.getTime())).toISOString().slice(0, 10);
+
   const found = new Map<string, FeedEvent>();
   const add = (event: ICAL.Event, externalId: string, start: ICAL.Time, end: ICAL.Time) => {
     if (isCancelled(event) || found.size >= MAX_EVENTS) return;
+    if (start.isDate) {
+      const { startsAt, endsAt } = allDayRange(start, end);
+      if (startsAt <= toDay && endsAt > fromDay) {
+        found.set(externalId, toFeedEvent(event, externalId, start, end));
+      }
+      return;
+    }
     const startMs = start.toJSDate().getTime();
-    if (startMs < to.getTime() && Math.max(end.toJSDate().getTime(), startMs + 1) > from.getTime()) {
+    const endMs = end.toJSDate().getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return;
+    if (startMs < to.getTime() && Math.max(endMs, startMs + 1) > from.getTime()) {
       found.set(externalId, toFeedEvent(event, externalId, start, end));
     }
   };
 
-  const events = vevents.map((component) => new ICAL.Event(component)).filter((event) => event.startDate);
+  const events: ICAL.Event[] = [];
+  for (const component of vevents) {
+    try {
+      const event = new ICAL.Event(component);
+      if (event.startDate && eventUid(event)) events.push(event);
+    } catch {
+      // Skip individual malformed events instead of failing the whole calendar sync.
+    }
+  }
+
   const overridden = new Set<string>();
-  const occurrenceId = (uid: string, time: ICAL.Time) => `${uid}|${time.toUnixTime()}`;
+  const occurrenceId = (uid: string, time: ICAL.Time) =>
+    time.isDate ? `${uid}|${isoDay(time)}` : `${uid}|${time.toUnixTime()}`;
   for (const event of events) {
-    if (!event.recurrenceId) continue;
-    const id = occurrenceId(event.uid, event.recurrenceId);
-    overridden.add(id);
-    add(event, id, event.startDate, event.endDate);
+    try {
+      const uid = eventUid(event);
+      if (!uid || !event.recurrenceId) continue;
+      const id = occurrenceId(uid, event.recurrenceId);
+      overridden.add(id);
+      add(event, id, event.startDate, safeEndDate(event));
+    } catch {
+      // Skip malformed override.
+    }
   }
 
   for (const event of events) {
-    if (event.recurrenceId) continue;
-    if (!event.isRecurring()) {
-      add(event, event.uid, event.startDate, event.endDate);
-      continue;
-    }
-    if (isCancelled(event)) continue;
-    const iterator = event.iterator();
-    const length = event.duration;
-    for (let step = 0; step < MAX_STEPS_PER_SERIES; step += 1) {
-      const start = iterator.next();
-      if (!start || start.toJSDate() >= to) break;
-      const id = occurrenceId(event.uid, start);
-      if (overridden.has(id)) continue;
-      const end = start.clone();
-      end.addDuration(length);
-      add(event, id, start, end);
+    try {
+      const uid = eventUid(event);
+      if (!uid || event.recurrenceId) continue;
+      if (!event.isRecurring()) {
+        add(event, uid, event.startDate, safeEndDate(event));
+        continue;
+      }
+      if (isCancelled(event)) continue;
+      const iterator = event.iterator();
+      const length = event.duration;
+      for (let step = 0; step < MAX_STEPS_PER_SERIES; step += 1) {
+        const start = iterator.next();
+        if (!start) break;
+        if (start.isDate ? isoDay(start) > toDay : start.toJSDate() >= to) break;
+        const id = occurrenceId(uid, start);
+        if (overridden.has(id)) continue;
+        const end = start.clone();
+        end.addDuration(length);
+        add(event, id, start, end);
+      }
+    } catch {
+      // Skip malformed series instead of failing the whole calendar sync.
     }
   }
   return [...found.values()];

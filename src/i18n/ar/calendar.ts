@@ -56,6 +56,7 @@ export default {
     addTaskError: "تعذّرت إضافة المهمة.",
   },
   events: {
+    heading: "الاجتماعات ({{count}})",
     allDay: "طوال اليوم",
     untitled: "اجتماع بلا عنوان",
     join: "انضمام",
@@ -69,5 +70,11 @@ export default {
     count_few: "{{count}} اجتماعات",
     count_many: "{{count}} اجتماعًا",
     count_other: "{{count}} اجتماع",
+    moreItems_zero: "+{{count}} أخرى",
+    moreItems_one: "+1 عنصر آخر",
+    moreItems_two: "+2 عنصران آخران",
+    moreItems_few: "+{{count}} عناصر أخرى",
+    moreItems_many: "+{{count}} عنصرًا آخر",
+    moreItems_other: "+{{count}} عنصر آخر",
   },
 };

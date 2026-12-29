@@ -60,7 +60,7 @@ describe("proxy with a password", () => {
     expect(visit("/notes?id=1").headers.get("location")).toBe(`https://${HOST}/login?next=%2Fnotes%3Fid%3D1`);
   });
 
-  it.each(["/api/tasks", "/api/uploads", "/api/backup", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
+  it.each(["/api/tasks", "/api/uploads", "/api/backup", "/api/integrations/settings", "/api/auth/logout", "/api/mcp/x", "/api/mcp-other"])("answers 401 for %s", (path) => {
     expect(visit(path).status).toBe(401);
   });
 
@@ -117,7 +117,21 @@ describe("guests", () => {
     expect(passes(visitAsGuest(path))).toBe(true);
   });
 
-  it.each(["/api/chat", "/api/chat/settings", "/api/backup", "/api/uploads", "/uploads/a.png", "/lessons", "/lessons/a", "/lessons/a/raw", "/api/lessons/a"])("refuses %s", (path) => {
+  it.each([
+    "/api/chat",
+    "/api/chat/settings",
+    "/api/backup",
+    "/api/uploads",
+    "/uploads/a.png",
+    "/lessons",
+    "/lessons/a",
+    "/lessons/a/raw",
+    "/api/lessons/a",
+    "/api/integrations/settings",
+    "/api/integrations/sync",
+    "/api/integrations/events",
+    "/api/integrations/events/1/note",
+  ])("refuses %s", (path) => {
     expect(visitAsGuest(path).status).toBe(403);
   });
 

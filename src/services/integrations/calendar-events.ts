@@ -1,35 +1,31 @@
-import { and, asc, eq, gt, gte, lt, lte, ne, or, sql } from "drizzle-orm";
-import { calendarEvents, OWNER_TENANT, settings } from "@/db/schema";
+import { and, asc, eq, gt, gte, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { calendarEvents, OWNER_TENANT, pages, settings } from "@/db/schema";
 import { formatDate } from "@/i18n/format";
 import { addDays, dayEndsAt, dayStartsAt, getActiveTimeZone, localDayRangeUtc, toDateInTimeZone, todayLocal } from "@/lib/date";
+import { MAX_TITLE } from "@/lib/limits";
 import { found, InvalidInputError } from "@/services/errors";
-import { createPage } from "@/services/pages";
 import { getOwnerDb } from "@/services/scope";
 import { getSettings } from "@/services/settings";
-import { getIcsUrl, ICS_SYNCED_KEY } from "./config";
-import { fetchIcs, parseIcs } from "./outlook-ics";
+import { assertIcsUrl, getIcsConfig, getIcsUrl, ICS_SYNCED_KEY, ICS_URL_KEY } from "./config";
+import { fetchIcs, parseIcs, type FeedEvent } from "./outlook-ics";
 
 const PROVIDER = "outlook_ics";
 const SYNC_DAYS_BACK = 7;
 const SYNC_DAYS_AHEAD = 30;
+/** Caps query windows so multi-year events cannot loop over thousands of days. */
+export const MAX_CALENDAR_RANGE_DAYS = 400;
 /** Rows per insert, well below SQLite's limit on bound values. */
 const INSERT_CHUNK = 100;
 
-/** Replaces the cached events with what the feed holds now. Links to meeting notes are kept. */
-export async function syncCalendar() {
-  const url = await getIcsUrl();
-  if (!url) throw new InvalidInputError("No calendar is connected yet", "calendarNotConfigured");
-  const text = await fetchIcs(url);
+function parseWindow(text: string): FeedEvent[] {
   const today = todayLocal();
-  const events = parseIcs(
-    text,
-    new Date(dayStartsAt(addDays(today, -SYNC_DAYS_BACK))),
-    new Date(dayEndsAt(addDays(today, SYNC_DAYS_AHEAD))),
-  );
+  const fromDay = addDays(today, -SYNC_DAYS_BACK);
+  const toDay = addDays(today, SYNC_DAYS_AHEAD);
+  return parseIcs(text, new Date(dayStartsAt(fromDay)), new Date(dayEndsAt(toDay)), { fromDay, toDay });
+}
 
-  const syncedAt = new Date().toISOString();
-  const db = await getOwnerDb();
-  const upserts = Array.from({ length: Math.ceil(events.length / INSERT_CHUNK) }, (_, index) =>
+function buildUpserts(db: Awaited<ReturnType<typeof getOwnerDb>>, events: FeedEvent[], syncedAt: string) {
+  return Array.from({ length: Math.ceil(events.length / INSERT_CHUNK) }, (_, index) =>
     db
       .insert(calendarEvents)
       .values(
@@ -51,6 +47,26 @@ export async function syncCalendar() {
         },
       }),
   );
+}
+
+/** Ensures each sync gets a strictly newer stamp so back-to-back syncs in the same millisecond still prune removed rows. */
+function nextSyncedAt(previousSyncedAt: string | null): string {
+  const nowMs = Date.now();
+  const prevMs = previousSyncedAt ? Date.parse(previousSyncedAt) : NaN;
+  const nextMs = Number.isFinite(prevMs) && prevMs >= nowMs ? prevMs + 1 : nowMs;
+  return new Date(nextMs).toISOString();
+}
+
+/** Replaces the cached events with what the feed holds now. Links to meeting notes are kept. */
+export async function syncCalendar() {
+  const { url, lastSyncedAt } = await getIcsConfig();
+  if (!url) throw new InvalidInputError("No calendar is connected yet", "calendarNotConfigured");
+  const text = await fetchIcs(url);
+  const events = parseWindow(text);
+
+  const syncedAt = nextSyncedAt(lastSyncedAt);
+  const db = await getOwnerDb();
+  const upserts = buildUpserts(db, events, syncedAt);
   await db.batch([
     db
       .insert(settings)
@@ -59,6 +75,38 @@ export async function syncCalendar() {
     ...upserts,
     // Whatever this run did not write has left the feed or the window.
     db.delete(calendarEvents).where(and(eq(calendarEvents.provider, PROVIDER), ne(calendarEvents.syncedAt, syncedAt))),
+  ]);
+  return { events: events.length, syncedAt };
+}
+
+/**
+ * Verifies and parses a new calendar URL before committing it.
+ * If downloading or parsing fails, any existing connected calendar stays untouched.
+ */
+export async function connectAndSyncCalendar(rawUrl: string) {
+  const url = assertIcsUrl(rawUrl).href;
+  const { url: previousUrl, lastSyncedAt } = await getIcsConfig();
+  const text = await fetchIcs(url);
+  const events = parseWindow(text);
+
+  const syncedAt = nextSyncedAt(lastSyncedAt);
+  const db = await getOwnerDb();
+  const isDifferentCalendar = previousUrl !== null && previousUrl !== url;
+  const upserts = buildUpserts(db, events, syncedAt);
+  await db.batch([
+    db
+      .insert(settings)
+      .values({ tenantId: OWNER_TENANT, key: ICS_URL_KEY, value: url })
+      .onConflictDoUpdate({ target: [settings.tenantId, settings.key], set: { value: sql`excluded.value` } }),
+    db
+      .insert(settings)
+      .values({ tenantId: OWNER_TENANT, key: ICS_SYNCED_KEY, value: syncedAt })
+      .onConflictDoUpdate({ target: [settings.tenantId, settings.key], set: { value: sql`excluded.value` } }),
+    ...(isDifferentCalendar ? [db.delete(calendarEvents).where(eq(calendarEvents.provider, PROVIDER))] : []),
+    ...upserts,
+    ...(isDifferentCalendar
+      ? []
+      : [db.delete(calendarEvents).where(and(eq(calendarEvents.provider, PROVIDER), ne(calendarEvents.syncedAt, syncedAt)))]),
   ]);
   return { events: events.length, syncedAt };
 }
@@ -79,6 +127,13 @@ function datesOf({ startsAt, endsAt, isAllDay }: EventRow, from: string, to: str
 
 /** Events on any day from `from` to `to`, all-day ones first, then by start. */
 export async function listCalendarEvents(from: string, to: string) {
+  if (from > to || addDays(from, MAX_CALENDAR_RANGE_DAYS) < to) {
+    throw new InvalidInputError(
+      `Calendar range must be between 1 and ${MAX_CALENDAR_RANGE_DAYS} days`,
+      "calendarRangeInvalid",
+      { maxDays: MAX_CALENDAR_RANGE_DAYS },
+    );
+  }
   const db = await getOwnerDb();
   const startIso = localDayRangeUtc(from).startIso;
   const endIso = localDayRangeUtc(to).endIso;
@@ -106,7 +161,16 @@ export async function listConnectedEvents(from: string, to: string): Promise<Cal
   return (await getIcsUrl()) ? listCalendarEvents(from, to) : null;
 }
 
-/** Returns the note of a meeting, creating and linking it the first time. */
+function meetingNoteTitle(eventTitle: string, day: string): string {
+  const trimmed = eventTitle.trim();
+  if (!trimmed) return day.slice(0, MAX_TITLE);
+  const suffix = ` – ${day}`;
+  if (trimmed.length + suffix.length <= MAX_TITLE) return `${trimmed}${suffix}`;
+  const budget = MAX_TITLE - suffix.length;
+  return budget >= 1 ? `${trimmed.slice(0, budget).trimEnd()}${suffix}` : trimmed.slice(0, MAX_TITLE);
+}
+
+/** Returns the note of a meeting, creating and linking it atomically the first time. */
 export async function createMeetingNote(eventId: string): Promise<{ pageId: string }> {
   const db = await getOwnerDb();
   const event = found(await db.select().from(calendarEvents).where(eq(calendarEvents.id, eventId)).get(), "Event");
@@ -124,10 +188,24 @@ export async function createMeetingNote(eventId: string): Promise<{ pageId: stri
     event.organizer,
     event.joinUrl,
   ];
-  const page = await createPage({
-    title: event.title ? `${event.title} – ${day}` : day,
-    content: lines.filter(Boolean).join("\n\n"),
-  });
-  await db.update(calendarEvents).set({ linkedPageId: page.id }).where(eq(calendarEvents.id, eventId)).run();
-  return { pageId: page.id };
+  const title = meetingNoteTitle(event.title, day);
+  const content = lines.filter(Boolean).join("\n\n");
+  const candidateId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  // Single atomic transaction: only inserts a page if the event is still unlinked, preventing duplicate orphan notes.
+  const [, , linkedRows] = await db.batch([
+    db.run(sql`
+      INSERT INTO ${pages} (id, tenantId, title, content, tagsJson, isFavorite, createdAt, updatedAt)
+      SELECT ${candidateId}, ${OWNER_TENANT}, ${title}, ${content}, '[]', 0, ${now}, ${now}
+      WHERE EXISTS (SELECT 1 FROM ${calendarEvents} WHERE id = ${eventId} AND linkedPageId IS NULL)
+    `),
+    db
+      .update(calendarEvents)
+      .set({ linkedPageId: candidateId })
+      .where(and(eq(calendarEvents.id, eventId), isNull(calendarEvents.linkedPageId))),
+    db.select({ linkedPageId: calendarEvents.linkedPageId }).from(calendarEvents).where(eq(calendarEvents.id, eventId)),
+  ]);
+  const linked = found(linkedRows[0], "Event");
+  return { pageId: found(linked.linkedPageId ?? undefined, "Page") };
 }

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createClient, type Client } from "@libsql/client";
-import { and, eq, getTableColumns, getTableName, is, ne, notLike, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, getTableName, is, isNotNull, ne, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { drizzle } from "drizzle-orm/libsql";
 import { readMigrationFiles } from "drizzle-orm/migrator";
@@ -237,12 +237,26 @@ export async function importBackup(backup: Backup) {
   parseSettings(data[SETTINGS] as (typeof schema.settings.$inferSelect)[]);
 
   const { key, tenantId } = schema.settings;
+  const restoredPageIds = new Set(data[getTableName(schema.pages)].map((row) => String(row.id)));
+  const survivingLinks = (
+    await db
+      .select({ id: schema.calendarEvents.id, linkedPageId: schema.calendarEvents.linkedPageId })
+      .from(schema.calendarEvents)
+      .where(isNotNull(schema.calendarEvents.linkedPageId))
+      .all()
+  ).filter((row): row is { id: string; linkedPageId: string } => row.linkedPageId !== null && restoredPageIds.has(row.linkedPageId));
+
   const inserts = TABLES.flatMap(({ name, table }) =>
     chunkRowsForInsert(data[name]).map((chunk) => db.insert(table).values(chunk)),
+  );
+  // Deleting pages triggers ON DELETE SET NULL on calendarEvents.linkedPageId; restore links whose page survived.
+  const restoreEventLinks = survivingLinks.map(({ id, linkedPageId }) =>
+    db.update(schema.calendarEvents).set({ linkedPageId }).where(eq(schema.calendarEvents.id, id)),
   );
   await replaceContent(db, [
     db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY), notLike(key, `${AI_PREFIX}%`), notLike(key, `${INTEGRATION_PREFIX}%`))),
     ...inserts,
+    ...restoreEventLinks,
   ]);
 }
 

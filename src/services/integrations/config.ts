@@ -31,8 +31,16 @@ async function readValues() {
   return new Map(rows.map((row) => [row.key, row.value]));
 }
 
+export async function getIcsConfig(): Promise<{ url: string | null; lastSyncedAt: string | null }> {
+  const values = await readValues();
+  return {
+    url: values.get(ICS_URL_KEY) ?? null,
+    lastSyncedAt: values.get(ICS_SYNCED_KEY) ?? null,
+  };
+}
+
 export async function getIcsUrl(): Promise<string | null> {
-  return (await readValues()).get(ICS_URL_KEY) ?? null;
+  return (await getIcsConfig()).url;
 }
 
 const HINT_CHARS = 8;

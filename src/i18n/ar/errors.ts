@@ -29,4 +29,5 @@ export default {
   calendarFetchFailed: "تعذّر تنزيل التقويم. تأكد من أنه لا يزال منشورًا.",
   calendarFeedInvalid: "لم يُرجع الرابط تقويمًا",
   calendarTooLarge: "التقويم كبير جدًا",
+  calendarRangeInvalid: "يجب أن يكون نطاق التقويم بين يوم واحد و{{maxDays}} يومًا",
 };

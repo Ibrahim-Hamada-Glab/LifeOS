@@ -5,13 +5,22 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { clearAllData, exportBackup, importBackup } from "@/app/api/backup/backup";
 import { getDb } from "@/db/client";
-import { calendarEvents } from "@/db/schema";
+import { calendarEvents, pages } from "@/db/schema";
+import { dayEndsAt, dayStartsAt } from "@/lib/date";
+import { MAX_TITLE } from "@/lib/limits";
 import { runAsTenant } from "@/lib/tenant";
+import { runWithTimeZone } from "@/lib/timezone";
 import { GuestNotAllowedError, InvalidInputError } from "@/services/errors";
-import { createMeetingNote, listCalendarEvents, syncCalendar } from "@/services/integrations/calendar-events";
+import {
+  connectAndSyncCalendar,
+  createMeetingNote,
+  listCalendarEvents,
+  MAX_CALENDAR_RANGE_DAYS,
+  syncCalendar,
+} from "@/services/integrations/calendar-events";
 import { assertIcsUrl, getIcsUrl, getPublicIntegrationSettings, setIcsUrl } from "@/services/integrations/config";
 import { fetchIcs, parseIcs } from "@/services/integrations/outlook-ics";
-import { getPage } from "@/services/pages";
+import { getPage, updatePageSchema } from "@/services/pages";
 
 /** Stands in for the cookies of a real request, which only exist inside Next.js. Here nobody is logged in. */
 vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined }) }));
@@ -94,6 +103,34 @@ describe("reading a calendar feed", () => {
   it("refuses something that is not a calendar", () => {
     expect(() => parseIcs("<html></html>", ...range)).toThrow(InvalidInputError);
   });
+
+  it("skips events without a UID or with malformed dates without crashing valid events", () => {
+    const events = parseIcs(
+      calendar(
+        ["SUMMARY:Missing UID", "DTSTART:20260310T090000Z", "DTEND:20260310T100000Z"],
+        ["UID:bad-date", "SUMMARY:Broken date", "DTSTART:not-a-date"],
+        meeting,
+      ),
+      ...range,
+    );
+    expect(events.map((event) => event.externalId)).toEqual(["one"]);
+  });
+
+  it("keeps boundary all-day events without DTEND across non-UTC time zones", () => {
+    const feed = calendar(
+      ["UID:start-edge", "SUMMARY:Start Day", "DTSTART;VALUE=DATE:20260302"],
+      ["UID:end-edge", "SUMMARY:End Day", "DTSTART;VALUE=DATE:20260408"],
+      ["UID:outside", "SUMMARY:Too Late", "DTSTART;VALUE=DATE:20260409"],
+    );
+    for (const tz of ["America/New_York", "Asia/Tokyo"]) {
+      const from = new Date(dayStartsAt("2026-03-02", tz));
+      const to = new Date(dayEndsAt("2026-04-08", tz));
+      const ids = parseIcs(feed, from, to, { fromDay: "2026-03-02", toDay: "2026-04-08" })
+        .map((event) => event.externalId)
+        .sort();
+      expect(ids).toEqual(["end-edge", "start-edge"]);
+    }
+  });
 });
 
 describe("the calendar link", () => {
@@ -135,13 +172,85 @@ describe("calendar sync", () => {
     expect(rows[0]).toMatchObject({ id: planning.id, title: "Review", linkedPageId: pageId });
   });
 
-  it("keeps the link out of what the browser and a backup see", async () => {
+  it("keeps the link out of what the browser and a backup see, and preserves surviving meeting-note links on restore", async () => {
+    const db = await getDb();
+    const before = await db.select().from(calendarEvents).all();
+    expect(before[0]?.linkedPageId).toBeTruthy();
+    const linkedPageId = before[0]!.linkedPageId!;
+
     expect(JSON.stringify(await getPublicIntegrationSettings())).not.toContain("secret-token");
     const backup = await exportBackup();
     expect(JSON.stringify(backup)).not.toContain("secret-token");
     expect(backup.data).not.toHaveProperty("calendarEvents");
+
     await importBackup(backup);
     expect(await getIcsUrl()).toBe(SECRET_URL);
+    const afterSame = await db.select().from(calendarEvents).all();
+    expect(afterSame[0]?.linkedPageId).toBe(linkedPageId);
+
+    // Restoring an older backup that lacks the meeting note clears linkedPageId instead of leaving a dangling FK.
+    const olderBackup = {
+      ...backup,
+      data: { ...backup.data, pages: backup.data.pages.filter((row) => row.id !== linkedPageId) },
+    };
+    await importBackup(olderBackup);
+    const afterOlder = await db.select().from(calendarEvents).all();
+    expect(afterOlder[0]?.linkedPageId).toBeNull();
+  });
+
+  it("truncates long meeting note titles to MAX_TITLE and avoids duplicate notes on concurrent clicks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-09T06:00:00Z") });
+    const longTitle = "Q".repeat(450);
+    await setIcsUrl(SECRET_URL);
+    serve(calendar(["UID:long", `SUMMARY:${longTitle}`, "DTSTART:20260310T090000Z", "DTEND:20260310T100000Z"]));
+    await syncCalendar();
+    const [event] = await listCalendarEvents("2026-03-10", "2026-03-10");
+    const db = await getDb();
+    const pagesBefore = (await db.select().from(pages).all()).length;
+
+    const [first, second] = await Promise.all([createMeetingNote(event.id), createMeetingNote(event.id)]);
+    expect(first).toEqual(second);
+    expect((await db.select().from(pages).all()).length).toBe(pagesBefore + 1);
+
+    const created = await getPage(first.pageId);
+    expect(created.title.length).toBeLessThanOrEqual(MAX_TITLE);
+    expect(() => updatePageSchema.parse({ title: created.title })).not.toThrow();
+  });
+
+  it("keeps the existing calendar intact if connecting a new link fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-09T06:00:00Z") });
+    await setIcsUrl(SECRET_URL);
+    serve(calendar(meeting));
+    await syncCalendar();
+
+    const brokenUrl = "https://outlook.office365.com/owa/calendar/other/broken-token/calendar.ics";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Not Found", { status: 404 })));
+    await expect(connectAndSyncCalendar(brokenUrl)).rejects.toThrow(InvalidInputError);
+
+    expect(await getIcsUrl()).toBe(SECRET_URL);
+    const events = await listCalendarEvents("2026-03-10", "2026-03-10");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.title).toBe("Planning");
+  });
+
+  it("rejects inverted or overly wide calendar ranges", async () => {
+    await expect(listCalendarEvents("2026-03-15", "2026-03-10")).rejects.toMatchObject({
+      code: "calendarRangeInvalid",
+    });
+    await expect(listCalendarEvents("2026-01-01", "2028-01-01")).rejects.toMatchObject({
+      code: "calendarRangeInvalid",
+      params: { maxDays: MAX_CALENDAR_RANGE_DAYS },
+    });
+  });
+
+  it("handles timezone-aware all-day sync without dropping edge days", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-09T12:00:00Z") });
+    await runWithTimeZone("America/New_York", async () => {
+      serve(calendar(["UID:edge-ny", "SUMMARY:NY Start", "DTSTART;VALUE=DATE:20260302"]));
+      await connectAndSyncCalendar(SECRET_URL);
+      const events = await listCalendarEvents("2026-03-02", "2026-03-02");
+      expect(events.map((e) => e.title)).toEqual(["NY Start"]);
+    });
   });
 
   it("is refused for guests", async () => {

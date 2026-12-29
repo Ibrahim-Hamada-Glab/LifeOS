@@ -345,7 +345,17 @@ export function CalendarWorkspace({
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEventView[]>();
     for (const event of events) {
-      for (const date of event.dates) map.set(date, [...(map.get(date) ?? []), event]);
+      for (const date of event.dates) {
+        const list = map.get(date) ?? [];
+        list.push(event);
+        map.set(date, list);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          Number(b.isAllDay) - Number(a.isAllDay) || a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id),
+      );
     }
     return map;
   }, [events]);
@@ -369,6 +379,7 @@ export function CalendarWorkspace({
   }, [view, cursorDate, weekDays, formatMonthTitle, fmt]);
 
   const selectedDayTasks = useMemo(() => tasksByDate.get(selectedDate) ?? [], [tasksByDate, selectedDate]);
+  const selectedDayEvents = useMemo(() => eventsByDate.get(selectedDate) ?? [], [eventsByDate, selectedDate]);
   const selectedDayJournal = useMemo(() => journalByDate.get(selectedDate) ?? null, [journalByDate, selectedDate]);
 
   function navigate(delta: -1 | 1) {
@@ -653,7 +664,11 @@ export function CalendarWorkspace({
                         })}
                         {hidden > 0 && (
                           <span className="block px-1 text-[10px] font-medium text-muted">
-                            <bdi>{t("moreTasks", { count: hidden })}</bdi>
+                            <bdi>
+                              {dayEvents.length > 0
+                                ? t("events.moreItems", { count: hidden })
+                                : t("moreTasks", { count: hidden })}
+                            </bdi>
                           </span>
                         )}
                       </div>
@@ -805,6 +820,16 @@ export function CalendarWorkspace({
               <ExternalLink className="size-3" aria-hidden="true" />
             </Link>
           </div>
+
+          {/* Meetings on Selected Date */}
+          {selectedDayEvents.length > 0 && (
+            <div className="space-y-1">
+              <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                {t("events.heading", { count: selectedDayEvents.length })}
+              </h3>
+              <EventList events={selectedDayEvents} />
+            </div>
+          )}
 
           {/* Tasks Due on Selected Date */}
           <div className="flex-1 space-y-2">

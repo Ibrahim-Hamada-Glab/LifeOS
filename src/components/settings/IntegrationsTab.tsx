@@ -52,10 +52,14 @@ export function IntegrationsTab() {
   const save = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await apiFetch("/api/integrations/settings", { method: "PATCH", body: { icsUrl: url } });
+      const result = await apiFetch<PublicIntegrationSettings & { events: number }>("/api/integrations/settings", {
+        method: "PATCH",
+        body: { icsUrl: url },
+      });
+      setOutlook(result.outlook);
       setUrl("");
-      await load();
-      await sync();
+      setStatus(t("integrations.synced", { count: result.events }));
+      router.refresh();
     });
   };
 

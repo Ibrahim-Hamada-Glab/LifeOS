@@ -44,6 +44,7 @@ export default {
     addTaskError: "Could not add task.",
   },
   events: {
+    heading: "Meetings ({{count}})",
     allDay: "All day",
     untitled: "Untitled meeting",
     join: "Join",
@@ -53,5 +54,7 @@ export default {
     separator: ", ",
     count_one: "{{count}} meeting",
     count_other: "{{count}} meetings",
+    moreItems_one: "+{{count}} more",
+    moreItems_other: "+{{count}} more",
   },
 } as const;

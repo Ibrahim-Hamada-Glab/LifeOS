@@ -29,4 +29,5 @@ export default {
   calendarFetchFailed: "Could not download the calendar. Check that it is still published.",
   calendarFeedInvalid: "The link did not return a calendar",
   calendarTooLarge: "The calendar is too large",
+  calendarRangeInvalid: "Calendar range must be between 1 and {{maxDays}} days",
 } as const;
