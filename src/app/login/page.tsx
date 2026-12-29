@@ -3,6 +3,7 @@ import { LifeOSMark } from "@/components/logo";
 import { getServerT } from "@/i18n/server";
 import { isGuestModeEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
+import { LanguageSwitch } from "./language-switch";
 import { LoginForm } from "./login-form";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -28,6 +29,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </p>
         )}
         <LoginForm canUseGuest={isGuestModeEnabled()} />
+        <LanguageSwitch />
       </div>
     </main>
   );
