@@ -1,8 +1,4 @@
 import { z } from "zod";
-import { toDateInTimeZone } from "@/lib/date";
-import { MAX_TITLE } from "@/lib/limits";
-import { InvalidInputError } from "@/services/errors";
-import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
 import {
   EMPTY_ADO_STATE_MAP,
   escapeWiqlString,
@@ -11,9 +7,12 @@ import {
   normalizeStateColor,
   resolveTaskStatus,
   wiqlExcludedStates,
-  type AdoKnownState,
-  type AdoStateMap,
-} from "./ado-states";
+} from "@/lib/ado-states";
+import { toDateInTimeZone } from "@/lib/date";
+import { MAX_TITLE } from "@/lib/limits";
+import { InvalidInputError } from "@/services/errors";
+import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
+import type { AdoKnownState, AdoStateMap } from "./ado-states";
 import type { AzureDevOpsConfig } from "./config";
 import { readLimited } from "./http";
 
@@ -228,14 +227,14 @@ export async function discoverWorkItemStates({
   return perType.flat();
 }
 
-function buildOpenItemsQuery(excludedStates: readonly string[]): string {
-  const notIn =
-    excludedStates.length > 0
-      ? ` AND [System.State] NOT IN (${excludedStates.map((name) => `'${escapeWiqlString(name)}'`).join(", ")})`
+function buildItemsQuery(operator: "IN" | "NOT IN", states: readonly string[]): string {
+  const condition =
+    states.length > 0
+      ? ` AND [System.State] ${operator} (${states.map((name) => `'${escapeWiqlString(name)}'`).join(", ")})`
       : "";
   return (
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AssignedTo] = @Me` +
-    `${notIn} ORDER BY [System.ChangedDate] DESC`
+    `${condition} ORDER BY [System.ChangedDate] DESC`
   );
 }
 
@@ -290,23 +289,35 @@ export type FetchWorkItemsOptions = {
   stateMap?: AdoStateMap;
   excludedStates?: readonly string[];
   knownStates?: readonly AdoKnownState[];
+  /** Linked items that were finished at the last sync. They are fetched only when reopened. */
+  finishedIds?: readonly number[];
 };
 
 /** The open work items assigned to the token's user, and the current state of the already linked ones. */
 export async function fetchWorkItems(
   { orgUrl, project, pat }: AzureDevOpsConfig,
   linkedIds: number[],
-  { stateMap = EMPTY_ADO_STATE_MAP, excludedStates = [], knownStates = [] }: FetchWorkItemsOptions = {},
+  { stateMap = EMPTY_ADO_STATE_MAP, excludedStates = [], knownStates = [], finishedIds = [] }: FetchWorkItemsOptions = {},
 ) {
-  const notIn = wiqlExcludedStates(knownStates, excludedStates);
-  const query = await requestAzure(
-    `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${MAX_OPEN_ITEMS}&api-version=${API_VERSION}`,
-    { pat, orgUrl, body: { query: buildOpenItemsQuery(notIn) } },
-  );
-  const openIds = parse(querySchema, query)
-    .workItems.slice(0, MAX_OPEN_ITEMS)
-    .map((item) => item.id);
-  const ids = [...new Set([...openIds, ...linkedIds])];
+  const queryIds = async (query: string) => {
+    const answer = await requestAzure(
+      `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${MAX_OPEN_ITEMS}&api-version=${API_VERSION}`,
+      { pat, orgUrl, body: { query } },
+    );
+    return parse(querySchema, answer)
+      .workItems.slice(0, MAX_OPEN_ITEMS)
+      .map((item) => item.id);
+  };
+  const finishedNames = new Set(wiqlExcludedStates(knownStates, []).map((name) => name.toLowerCase()));
+  const openButExcluded = excludedStates.filter((name) => !finishedNames.has(name.toLowerCase()));
+  const finished = new Set(finishedIds);
+  const [openIds, excludedIds] = await Promise.all([
+    queryIds(buildItemsQuery("NOT IN", wiqlExcludedStates(knownStates, excludedStates))),
+    // The first query leaves out excluded states, so a finished item reopened into one needs its own.
+    finished.size > 0 && openButExcluded.length > 0 ? queryIds(buildItemsQuery("IN", openButExcluded)) : [],
+  ]);
+  const reopenedIds = excludedIds.filter((id) => finished.has(id));
+  const ids = [...new Set([...openIds, ...linkedIds, ...reopenedIds])];
 
   const items: WorkItem[] = [];
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {

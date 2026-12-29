@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { calendarEvents, OWNER_TENANT, settings } from "@/db/schema";
+import { EMPTY_ADO_STATE_MAP } from "@/lib/ado-states";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 import {
-  EMPTY_ADO_STATE_MAP,
   parseStoredExcludedStates,
   parseStoredKnownStates,
   parseStoredStateMap,

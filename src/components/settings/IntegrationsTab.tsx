@@ -298,6 +298,7 @@ function AzureDevOpsSection(props: SectionProps) {
       </form>
       {connection?.configured && (
         <AdoStatesTable
+          key={`${connection.orgUrl}/${connection.project}`}
           knownStates={connection.knownStates}
           initialStateMap={connection.stateMap}
           initialExcludedStates={connection.excludedStates}

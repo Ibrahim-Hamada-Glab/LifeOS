@@ -19,8 +19,8 @@ import { useFocusTimer } from "@/components/focus/focus-context";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
+import { activeStateFilter, compareAdoStates, sprintNameOf } from "@/lib/ado-states";
 import { apiFetch, fetchAll } from "@/lib/client-api";
-import { compareAdoStates, sprintNameOf } from "@/services/integrations/ado-states";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
 import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge, useTaskLinks } from "./task-badges";
@@ -79,7 +79,7 @@ export function TasksWorkspace({
   const [view, setView] = useState<ViewMode>(initialView);
   const [dateScope, setDateScope] = useState<DateScope>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [adoStateFilter, setAdoStateFilter] = useState<string>("");
+  const [chosenAdoState, setChosenAdoState] = useState<string>("");
   const [groupByAdoState, setGroupByAdoState] = useState<boolean>(false);
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [projectFilter, setProjectFilter] = useState<string>(initialProjectFilter);
@@ -155,6 +155,7 @@ export function TasksWorkspace({
     return [...byKey.values()].sort(compareAdoStates);
   }, [tasks, taskLinks]);
   const hasAdoTasks = adoStates.length > 0;
+  const adoStateFilter = activeStateFilter(chosenAdoState, adoStates);
 
   const counts = useMemo(() => {
     let todayCount = 0;
@@ -436,7 +437,7 @@ export function TasksWorkspace({
   function resetFilters() {
     setDateScope("all");
     setStatusFilter("all");
-    setAdoStateFilter("");
+    setChosenAdoState("");
     setPriorityFilter("all");
     setProjectFilter("");
     setTagFilter("");
@@ -653,7 +654,7 @@ export function TasksWorkspace({
               <select
                 aria-label={t("filters.byAdoState")}
                 value={adoStateFilter}
-                onChange={(event) => setAdoStateFilter(event.target.value)}
+                onChange={(event) => setChosenAdoState(event.target.value)}
                 className="h-9 max-w-[170px] rounded-lg border border-line bg-bg px-2.5 text-xs text-fg"
               >
                 <option value="">{t("filters.allAdoStates")}</option>

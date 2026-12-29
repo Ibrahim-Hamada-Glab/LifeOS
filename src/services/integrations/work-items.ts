@@ -1,19 +1,18 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { externalLinks, OWNER_TENANT, projects, settings, tasks } from "@/db/schema";
+import { isFinishedState, REMOVED_STATE, resolveTaskStatus } from "@/lib/ado-states";
 import { InvalidInputError } from "@/services/errors";
 import { assertLinked, getOwnerDb, getScope } from "@/services/scope";
 import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
 import {
   adoStateSettingsSchema,
-  isFinishedState,
   isKnownStatesFresh,
-  REMOVED_STATE,
-  resolveTaskStatus,
   serializeScopedExcludedStates,
   serializeScopedStateMap,
   type AdoKnownState,
   type AdoKnownStates,
+  type AdoStateMap,
   type AdoStateSettingsInput,
 } from "./ado-states";
 import { discoverWorkItemStates, fetchWorkItems, type WorkItem } from "./azure-devops";
@@ -32,6 +31,8 @@ const PROVIDER = "azure_devops";
 const EXTERNAL_TYPE = "work_item";
 const SYNC_TAG = "azure-devops";
 const MAX_PROJECT_NAME = 64;
+/** How often a new mapping is applied again to links that a sync changed at the same moment. */
+const MAX_REMAP_ATTEMPTS = 3;
 /** Personal access tokens are printable ASCII. Anything else could end up inside a header error. */
 const PAT_FORMAT = /^[\x21-\x7e]{10,500}$/;
 
@@ -94,7 +95,7 @@ function updateTaskFields(
   link: Link,
   next: SyncedSnapshot,
   now: string,
-  options?: { finishedAt?: string; minRev?: number },
+  options?: { finishedAt?: string; minRev?: number; ifSyncedAt?: string },
 ) {
   const baseline = (field: keyof SyncedSnapshot) =>
     sql`(SELECT json_extract(syncedSnapshot, ${`$.${field}`}) FROM ${externalLinks} WHERE id = ${link.id})`;
@@ -110,6 +111,10 @@ function updateTaskFields(
   const storedRev = sql`(SELECT json_extract(${externalLinks.externalMetadata}, '$.rev') FROM ${externalLinks} WHERE ${eq(externalLinks.id, link.id)})`;
   const revGuard =
     options?.minRev !== undefined ? sql`(${storedRev} IS NULL OR ${storedRev} <= ${options.minRev})` : undefined;
+  const syncedAtGuard =
+    options?.ifSyncedAt !== undefined
+      ? sql`EXISTS (SELECT 1 FROM ${externalLinks} WHERE id = ${link.id} AND lastSyncedAt = ${options.ifSyncedAt})`
+      : undefined;
   return db
     .update(tasks)
     .set({
@@ -120,7 +125,7 @@ function updateTaskFields(
       completedAt: sql`CASE WHEN ${tasks.status} IS ${baseline("status")} THEN ${completedAt} ELSE ${tasks.completedAt} END`,
       updatedAt: sql`CASE WHEN ${changes} THEN ${now} ELSE ${tasks.updatedAt} END`,
     })
-    .where(and(eq(tasks.id, link.taskId!), eq(tasks.tenantId, OWNER_TENANT), revGuard));
+    .where(and(eq(tasks.id, link.taskId!), eq(tasks.tenantId, OWNER_TENANT), revGuard, syncedAtGuard));
 }
 
 /** Downloads first and writes once, so a failure leaves tasks and settings as they were. */
@@ -164,13 +169,14 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
   const backfillLinked = new Map(
     [...linked.entries()].filter(([, link]) => isFinished(link) && link.externalMetadata === null),
   );
-  const fetchIds = [...new Set([...activeLinked.keys(), ...backfillLinked.keys()])].map((externalId) =>
-    Number(externalId.slice(prefix.length)),
-  );
+  const idOf = (externalId: string) => Number(externalId.slice(prefix.length));
+  const fetchIds = [...activeLinked.keys(), ...backfillLinked.keys()].map(idOf);
+  const finishedIds = [...linked.keys()].filter((externalId) => !activeLinked.has(externalId)).map(idOf);
   const items = await fetchWorkItems({ ...config, orgUrl }, fetchIds, {
     stateMap: prefs.stateMap,
     excludedStates: prefs.excludedStates,
     knownStates: activeKnownStates,
+    finishedIds,
   });
 
   const syncedAt = nextSyncedAt(previousSyncedAt);
@@ -225,7 +231,8 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
   });
   const removals = [...missingActive.values()].flatMap((link) => {
     const { stateColor: _color, ...prevMeta } = link.externalMetadata ?? {};
-    const removedMeta: ExternalMetadata = { ...prevMeta, stateCategory: "Removed" };
+    // The saved date is the last state change. The item went away only now.
+    const removedMeta: ExternalMetadata = { ...prevMeta, stateCategory: "Removed", finishedAt: syncedAt };
     // Work item links always have a snapshot and an address.
     return updateLink(link, { ...link.syncedSnapshot!, status: "done" }, REMOVED_STATE, link.externalUrl!, removedMeta, false);
   });
@@ -250,6 +257,7 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
     db,
     syncedAt,
     items: syncedCount,
+    stateMap: prefs.stateMap,
     statements: [...knownStatesStatements, ...writes, ...removals, ...backfillMissing],
   };
 }
@@ -257,8 +265,9 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
 export async function syncAzureDevOps() {
   const { config, lastSyncedAt } = await getAzureDevOpsConfig();
   if (!config) throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
-  const { db, syncedAt, items, statements } = await pull(config, lastSyncedAt, { refreshStates: false });
+  const { db, syncedAt, items, stateMap, statements } = await pull(config, lastSyncedAt, { refreshStates: false });
   await db.batch([saveSetting(db, ADO_KEYS.syncedAt, syncedAt), ...statements]);
+  await applyNewerMapping(db, config, stateMap);
   return { items, syncedAt };
 }
 
@@ -278,7 +287,7 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
   // Reading the settings first refuses guests before anything else happens.
   const { lastSyncedAt } = await getAzureDevOpsConfig();
   await assertLinked(await getScope(), projects, targetProjectId);
-  const { db, syncedAt, items, statements } = await pull({ orgUrl, project, pat, targetProjectId }, lastSyncedAt, {
+  const { db, syncedAt, items, stateMap, statements } = await pull({ orgUrl, project, pat, targetProjectId }, lastSyncedAt, {
     refreshStates: true,
   });
   try {
@@ -298,24 +307,17 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
     // Database errors quote the values they were given, which here include the token.
     throw new Error("Could not save the Azure DevOps connection");
   }
+  await applyNewerMapping(db, { orgUrl, project }, stateMap);
   return { items, syncedAt };
 }
 
-/**
- * Saves state mapping and exclusions for the connected project, and re-evaluates all links of the connected
- * organization locally (including finished ones) in one atomic batch. Locally edited task statuses stay untouched.
- */
-export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput) {
-  const parsed = adoStateSettingsSchema.parse(input);
-  const { config } = await getAzureDevOpsConfig();
-  if (!config) throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
-
-  const { organization } = assertAzureOrgUrl(config.orgUrl);
-  const scope = { organization, project: config.project };
-  const { knownStates } = await getAzureDevOpsStatePreferences(config.orgUrl, config.project);
-  const activeKnownStates = knownStates?.states ?? [];
-
-  const db = await getOwnerDb();
+/** The updates that bring the linked tasks of an organization in line with a mapping, from what is saved locally. */
+async function remapStatements(
+  db: Db,
+  organization: string,
+  stateMap: AdoStateMap,
+  knownStates: readonly AdoKnownState[],
+): Promise<Statement[]> {
   const prefix = `${organization}/`;
   const links = await db
     .select()
@@ -330,27 +332,74 @@ export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput)
     .all();
 
   const now = new Date().toISOString();
-  const updates: Statement[] = [];
-  for (const link of links) {
-    if (!link.externalId.startsWith(prefix) || !link.syncedSnapshot) continue;
-    const nextStatus = resolveTaskStatus(
+  return links.flatMap((link): Statement[] => {
+    if (!link.externalId.startsWith(prefix) || !link.syncedSnapshot) return [];
+    const status = resolveTaskStatus(
       link.externalState,
       link.externalMetadata?.workItemType,
-      parsed.stateMap,
-      activeKnownStates,
+      stateMap,
+      knownStates,
       link.externalMetadata?.stateCategory,
     );
-    if (nextStatus === link.syncedSnapshot.status) continue;
-    const nextSnapshot: SyncedSnapshot = { ...link.syncedSnapshot, status: nextStatus };
-    updates.push(
-      updateTaskFields(db, link, nextSnapshot, now, { finishedAt: link.externalMetadata?.finishedAt }),
-      db.update(externalLinks).set({ syncedSnapshot: nextSnapshot }).where(eq(externalLinks.id, link.id)),
-    );
-  }
+    if (status === link.syncedSnapshot.status) return [];
+    const next: SyncedSnapshot = { ...link.syncedSnapshot, status };
+    // A sync that wrote after the links were read has newer values, so both updates skip that link.
+    return [
+      updateTaskFields(db, link, next, now, {
+        finishedAt: link.externalMetadata?.finishedAt,
+        ifSyncedAt: link.lastSyncedAt,
+      }),
+      db
+        .update(externalLinks)
+        .set({ syncedSnapshot: next })
+        .where(and(eq(externalLinks.id, link.id), eq(externalLinks.lastSyncedAt, link.lastSyncedAt))),
+    ];
+  });
+}
 
-  await db.batch([
+/** Applies a mapping, saving `extra` with the first write. Reads again until no link changed in between. */
+async function remapLinks(
+  db: Db,
+  organization: string,
+  stateMap: AdoStateMap,
+  knownStates: readonly AdoKnownState[],
+  extra: Statement[] = [],
+) {
+  let pending = extra;
+  for (let attempt = 0; attempt < MAX_REMAP_ATTEMPTS; attempt += 1) {
+    const [first, ...rest] = [...pending, ...(await remapStatements(db, organization, stateMap, knownStates))];
+    if (!first) return;
+    await db.batch([first, ...rest]);
+    pending = [];
+  }
+}
+
+/** A mapping saved while a sync was downloading was not used by that sync, so it is applied afterwards. */
+async function applyNewerMapping(
+  db: Db,
+  { orgUrl, project }: Pick<AzureDevOpsConfig, "orgUrl" | "project">,
+  usedMap: AdoStateMap,
+) {
+  const { stateMap, knownStates } = await getAzureDevOpsStatePreferences(orgUrl, project);
+  if (JSON.stringify(stateMap) === JSON.stringify(usedMap)) return;
+  await remapLinks(db, assertAzureOrgUrl(orgUrl).organization, stateMap, knownStates?.states ?? []);
+}
+
+/**
+ * Saves state mapping and exclusions for the connected project, and re-evaluates all links of the connected
+ * organization locally (including finished ones). Locally edited task statuses stay untouched.
+ */
+export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput) {
+  const parsed = adoStateSettingsSchema.parse(input);
+  const { config } = await getAzureDevOpsConfig();
+  if (!config) throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
+
+  const { organization } = assertAzureOrgUrl(config.orgUrl);
+  const scope = { organization, project: config.project };
+  const { knownStates } = await getAzureDevOpsStatePreferences(config.orgUrl, config.project);
+  const db = await getOwnerDb();
+  await remapLinks(db, organization, parsed.stateMap, knownStates?.states ?? [], [
     saveSetting(db, ADO_PREFERENCE_KEYS.stateMap, serializeScopedStateMap(scope, parsed.stateMap)),
     saveSetting(db, ADO_PREFERENCE_KEYS.excludedStates, serializeScopedExcludedStates(scope, parsed.excludedStates)),
-    ...updates,
   ]);
 }

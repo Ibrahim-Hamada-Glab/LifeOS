@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -8,12 +8,12 @@ import { clearAllData, exportBackup, importBackup, upgradeBackup } from "@/app/a
 import { PATCH as patchIntegrationSettings } from "@/app/api/integrations/settings/route";
 import { getDb } from "@/db/client";
 import { externalLinks, settings, tasks } from "@/db/schema";
+import { activeStateFilter, normalizeStateColor } from "@/lib/ado-states";
 import { createGuestSession, GUEST_COOKIE } from "@/lib/auth";
 import { runAsTenant } from "@/lib/tenant";
 import { runWithTimeZone } from "@/lib/timezone";
 import { proxy } from "@/proxy";
 import { GuestNotAllowedError, InvalidInputError } from "@/services/errors";
-import { normalizeStateColor } from "@/services/integrations/ado-states";
 import { requestAzure } from "@/services/integrations/azure-devops";
 import {
   ADO_CONNECTION_KEYS,
@@ -612,6 +612,93 @@ describe("states, mapping, and metadata", () => {
     await syncAzureDevOps();
     expect(callsEndingWith(fallbackFetch, "/workitemtypes")).toHaveLength(1);
     expect((await getPublicIntegrationSettings()).azureDevOps.knownStates.length).toBeGreaterThan(0);
+  });
+
+  it("dates a deleted item by when it went away, not by its last state change", async () => {
+    serve([1], { 1: item("Deleted", { "Microsoft.VSTS.Common.StateChangeDate": "2026-01-10T08:00:00Z" }) });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    serve([], {});
+    const { syncedAt } = await syncAzureDevOps();
+    expect(await taskTitled("Deleted")).toMatchObject({ status: "done", completedAt: syncedAt });
+  });
+
+  it("reopens a finished item that comes back in an excluded state, without importing others", async () => {
+    serve([1], { 1: item("Reopened") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    await saveAzureDevOpsStateSettings({ stateMap: { byName: {}, byType: {} }, excludedStates: ["Resolved"] });
+    serve([], { 1: item("Reopened", { "System.State": "Closed" }) });
+    await syncAzureDevOps();
+    expect(await taskTitled("Reopened")).toMatchObject({ status: "done" });
+
+    const resolved = {
+      1: item("Reopened", { "System.State": "Resolved" }),
+      2: item("Not linked", { "System.State": "Resolved" }),
+    };
+    const answer = serve([], resolved);
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) =>
+      url.pathname.endsWith("/wiql") && String(init.body).includes("[System.State] IN ('Resolved')")
+        ? Response.json({ workItems: [{ id: 1 }, { id: 2 }] })
+        : answer(url, init),
+    );
+    await syncAzureDevOps();
+    expect(await listTasks()).toHaveLength(1);
+    expect(await taskTitled("Reopened")).toMatchObject({ status: "in_progress", completedAt: null });
+  });
+
+  it("applies a mapping saved while a sync is downloading", async () => {
+    serve([1], { 1: item("Closing") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    const answer = serve([], { 1: item("Closing", { "System.State": "Closed" }) });
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      if (url.pathname.endsWith("/workitemsbatch")) {
+        await saveAzureDevOpsStateSettings({
+          stateMap: { byName: { Closed: "in_progress" }, byType: {} },
+          excludedStates: [],
+        });
+      }
+      return answer(url, init);
+    });
+    await syncAzureDevOps();
+    expect(await taskTitled("Closing")).toMatchObject({ status: "in_progress", completedAt: null });
+  });
+
+  it("keeps what a sync writes while a mapping is being saved", async () => {
+    serve([1], { 1: item("Old title") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    serve([], { 1: item("New title", { "System.State": "Closed" }) });
+    const db = await getDb();
+    const batch = db.batch.bind(db);
+    // The sync lands after the links were read and before the mapping is written.
+    const spy = vi.spyOn(db, "batch").mockImplementationOnce((async (statements: Parameters<typeof batch>[0]) => {
+      await syncAzureDevOps();
+      return batch(statements);
+    }) as unknown as typeof db.batch);
+    try {
+      await saveAzureDevOpsStateSettings({ stateMap: { byName: { Active: "todo" }, byType: {} }, excludedStates: [] });
+    } finally {
+      spy.mockRestore();
+    }
+    const [task] = await listTasks();
+    expect(task).toMatchObject({ title: "New title", status: "done" });
+    expect(await stateOf(task.id)).toBe("Closed");
+  });
+
+  it("ignores a state filter that no task has anymore", () => {
+    const states = [{ state: "Active" }, { state: "In Review" }];
+    expect(activeStateFilter("in review", states)).toBe("in review");
+    expect(activeStateFilter("Resolved", states)).toBe("");
+    expect(activeStateFilter("Active", [])).toBe("");
+    expect(activeStateFilter("", states)).toBe("");
+  });
+
+  it("keeps the database schema and services out of browser code", () => {
+    const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file))
+      .map((file) => ({ file: file.replaceAll("\\", "/"), code: readFileSync(path.join("src", file), "utf8") }));
+    const browser = files.filter(({ file, code }) => file === "lib/ado-states.ts" || /^\s*["']use client["']/.test(code));
+    expect(browser.length).toBeGreaterThan(1);
+    const valueImport = /^import\s+(?!type\b)[^;]*?from\s+["']@\/(?:db|services)\//m;
+    expect(browser.filter(({ code }) => valueImport.test(code)).map(({ file }) => file)).toEqual([]);
   });
 
   it("escapes single quotes in state names inside WIQL", async () => {

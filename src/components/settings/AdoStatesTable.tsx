@@ -5,15 +5,9 @@ import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText } from "@/i18n/error-text";
+import { compareAdoStates, isFinishedCategory, resolveTaskStatus, type TaskStatus } from "@/lib/ado-states";
 import { apiFetch } from "@/lib/client-api";
-import {
-  compareAdoStates,
-  isFinishedCategory,
-  resolveTaskStatus,
-  type AdoKnownState,
-  type AdoStateMap,
-  type TaskStatus,
-} from "@/services/integrations/ado-states";
+import type { AdoKnownState, AdoStateMap } from "@/services/integrations/ado-states";
 import type { PublicIntegrationSettings } from "@/services/integrations/config";
 
 const BUTTON =
@@ -69,10 +63,12 @@ export function AdoStatesTable({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Compared by content: every sync or save on this page sends new objects, which must not drop unsaved edits.
+  const savedKey = JSON.stringify([initialStateMap, initialExcludedStates]);
   useEffect(() => {
     setStateMap(initialStateMap);
     setExcluded([...initialExcludedStates]);
-  }, [initialStateMap, initialExcludedStates]);
+  }, [savedKey]);
 
   const groups = useMemo<StateGroup[]>(() => {
     const byKey = new Map<string, AdoKnownState[]>();
