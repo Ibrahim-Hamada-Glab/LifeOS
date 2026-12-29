@@ -320,14 +320,14 @@ export function TaskEditModal({
             {tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-accent-fg"
+                className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent-fg"
               >
                 <span dir="auto">#{tag}</span>
                 <button
                   type="button"
                   onClick={() => setTags((prev) => prev.filter((item) => item !== tag))}
                   aria-label={t("modal.removeTagAria", { tag })}
-                  className="rounded-full p-0.5 hover:bg-indigo-500/25"
+                  className="rounded-full p-0.5 hover:bg-accent/25"
                 >
                   <X className="size-2.5" aria-hidden="true" />
                 </button>
@@ -350,7 +350,7 @@ export function TaskEditModal({
                 <button
                   type="button"
                   onClick={() => addTag(tagDraft)}
-                  className="inline-flex h-6 items-center gap-0.5 rounded bg-surface px-1.5 text-[11px] font-medium text-accent-fg hover:bg-indigo-500/10"
+                  className="inline-flex h-6 items-center gap-0.5 rounded bg-surface px-1.5 text-[11px] font-medium text-accent-fg hover:bg-accent/10"
                 >
                   <Plus className="size-3" aria-hidden="true" />
                   {t("common:actions.add")}
@@ -415,7 +415,7 @@ export function TaskEditModal({
             <button
               type="submit"
               disabled={saving}
-              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60"
             >
               {saving ? t("modal.saving") : t("modal.saveChanges")}
             </button>

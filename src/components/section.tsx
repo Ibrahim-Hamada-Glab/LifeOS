@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 export function PageHeader({ title, description }: { title: string; description: string }) {
   return (
     <header className="mb-6">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">{title}</h1>
       {/* bdi keeps punctuation in place when the text and layout directions differ. */}
       <p className="mt-1 text-sm text-muted">
         <bdi>{description}</bdi>

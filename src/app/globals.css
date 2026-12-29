@@ -3,43 +3,144 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --bg: #f8fafc;
+  --ground: #cedad2;
+  --bg: #f3f6f0;
   --surface: #ffffff;
-  --line: #e2e8f0;
-  --fg: #0f172a;
-  --muted: #526077;
-  --accent-fg: #4f46e5;
+  --line: #cfdbc8;
+  --fg: #003d2e;
+  --muted: #3f6457;
+  --accent-fg: #a63a00;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #0b0d14;
-  --surface: #121521;
-  --line: #1f2436;
-  --fg: #e6e9f2;
-  --muted: #98a2b8;
-  --accent-fg: #a5b4fc;
+  --ground: #04211a;
+  --bg: #04211a;
+  --surface: #0b3529;
+  --line: #2a5447;
+  --fg: #f3f6f0;
+  --muted: #a9c4b8;
+  --accent-fg: #ff9a6b;
   color-scheme: dark;
 }
 
+/* Every corner token rounds one corner only: the bottom one at the start of the line, like the logo. */
+:root {
+  --corner-md: 0 0 0 8px;
+  --corner-lg: 0 0 0 12px;
+  --corner-xl: 0 0 0 16px;
+  --corner-2xl: 0 0 0 32px;
+}
+:root[dir="rtl"] {
+  --corner-md: 0 0 8px 0;
+  --corner-lg: 0 0 12px 0;
+  --corner-xl: 0 0 16px 0;
+  --corner-2xl: 0 0 32px 0;
+}
+
 @theme inline {
+  --color-ground: var(--ground);
+  --color-sheet: color-mix(in srgb, var(--surface) 55%, var(--ground));
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-line: var(--line);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
-  --color-accent: #5d5fee;
-  --color-accent-hover: #4f46e5;
+  --color-accent: #ff6b2c;
+  --color-accent-hover: #ff8a57;
+  --color-on-accent: #00261d;
   --color-accent-fg: var(--accent-fg);
-  --font-sans: var(--font-inter), var(--font-plex-arabic), system-ui, sans-serif;
+  --radius-md: var(--corner-md);
+  --radius-lg: var(--corner-lg);
+  --radius-xl: var(--corner-xl);
+  --radius-2xl: var(--corner-2xl);
+  --font-sans: var(--font-plex), var(--font-plex-arabic), system-ui, sans-serif;
+  --font-display: var(--font-changa), var(--font-plex-arabic), system-ui, sans-serif;
+}
+
+/*
+ * The areas. `--area` is the color of a tab, and `--page` is the paler color of the page it opens.
+ * The sheet sets the theme variables again, so `bg-bg`, `bg-surface` and the rest keep working inside it.
+ */
+@layer components {
+  [data-area="today"] {
+    --area: #e6ede8;
+    --page: #fbfcfa;
+  }
+  .area-tasks,
+  [data-area="tasks"] {
+    --area: #ffd23f;
+    --page: #fff3c4;
+  }
+  .area-habits,
+  [data-area="habits"] {
+    --area: #ffadd2;
+    --page: #ffe3ef;
+  }
+  .area-notes,
+  [data-area="notes"] {
+    --area: #9cc8ff;
+    --page: #e0edff;
+  }
+  .area-lessons,
+  [data-area="lessons"] {
+    --area: #8fe0b0;
+    --page: #ddf6e6;
+  }
+  .area-journal,
+  [data-area="journal"] {
+    --area: #b9cbb0;
+    --page: #e9f0e4;
+  }
+  [data-area="none"] {
+    --page: #fbfcfa;
+  }
+
+  .sheet {
+    --bg: var(--page);
+    --fg: #00261d;
+    --line: color-mix(in srgb, #00261d 20%, var(--page));
+  }
+  :root[data-theme="dark"] .sheet {
+    --bg: #0b3529;
+    --surface: #114536;
+    --fg: #f3f6f0;
+    --line: #35614f;
+  }
+
+  .area-tab {
+    background: var(--area);
+    color: #00261d;
+    transition: height 200ms var(--ease-stop);
+  }
+  .area-tab[aria-current="page"] {
+    background: var(--page);
+  }
+  :root[data-theme="dark"] .area-tab[data-area="today"] {
+    background: #2a5447;
+    color: #f3f6f0;
+  }
+  :root[data-theme="dark"] .area-tab[aria-current="page"] {
+    background: #0b3529;
+    color: var(--area);
+  }
+
+  /* On the dark theme a heading takes the color of its area. */
+  :root[data-theme="dark"] .area-title {
+    color: var(--area, var(--fg));
+  }
 }
 
 @layer base {
   body {
     @apply bg-bg font-sans text-fg antialiased;
   }
+  h1,
+  h2 {
+    font-family: var(--font-display);
+  }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-accent;
+    @apply outline-2 outline-offset-2 outline-accent-fg;
   }
   button:not(:disabled) {
     cursor: pointer;
@@ -52,6 +153,130 @@
     background-color 200ms,
     border-color 200ms,
     color 200ms !important;
+}
+
+/* Motion. Each one answers something the owner just did, stops cleanly, and is off with reduced motion. */
+:root {
+  --ease-stop: cubic-bezier(0.3, 0, 0.1, 1);
+  --flip-time: 280ms;
+  --stroke-time: 220ms;
+}
+
+/* The flip: the logo turns from L to lam, and the round corners change side with it. */
+.mark-flip:dir(rtl) {
+  scale: -1 1;
+}
+.mark-turn {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+:root[data-direction-switching] * {
+  transition: border-radius var(--flip-time) var(--ease-stop) !important;
+}
+:root[data-direction-switching] :is(.mark-flip, .mark-turn):dir(ltr) {
+  animation: to-l var(--flip-time) var(--ease-stop);
+}
+:root[data-direction-switching] .mark-flip:dir(rtl) {
+  animation: to-lam var(--flip-time) var(--ease-stop);
+}
+@keyframes to-lam {
+  from {
+    scale: 1 1;
+  }
+}
+@keyframes to-l {
+  from {
+    scale: -1 1;
+  }
+}
+
+/* The stroke: a tick draws itself, a line crosses the title, a habit day fills from the bottom. */
+.tick {
+  stroke-dasharray: 127;
+  stroke-dashoffset: 127;
+  transition: stroke-dashoffset var(--stroke-time) var(--ease-stop);
+}
+.tick[data-done] {
+  stroke-dashoffset: 0;
+}
+.strike {
+  background: linear-gradient(currentColor, currentColor) left 55% / 0 1.5px no-repeat;
+  transition: background-size var(--stroke-time) var(--ease-stop);
+}
+.strike:dir(rtl) {
+  background-position-x: right;
+}
+.strike[data-done] {
+  background-size: 100% 1.5px;
+}
+.fill-up {
+  background-image: linear-gradient(var(--fill), var(--fill));
+  background-position: bottom;
+  background-size: 100% 0;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  transition:
+    background-size var(--stroke-time) var(--ease-stop),
+    border-color var(--stroke-time) var(--ease-stop);
+}
+.fill-up[data-done] {
+  background-size: 100% 100%;
+}
+
+/* The capture: a saved note shrinks into the Inbox. src/lib/motion.ts moves it. */
+.capture-note {
+  position: fixed;
+  z-index: 60;
+  overflow: hidden;
+  padding: 12px 16px;
+  border-radius: var(--corner-xl);
+  background: #00261d;
+  color: #f3f6f0;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+:root[data-theme="dark"] .capture-note {
+  background: #f3f6f0;
+  color: #00261d;
+}
+
+/* The focus line: one step a second, joined into a steady line. */
+.progress-line {
+  stroke-dasharray: 168;
+  transition: stroke-dashoffset 1s linear;
+}
+
+/* The day closing: the sun sinks until only its edge shows. */
+.sun {
+  transition: translate 420ms var(--ease-stop);
+}
+.sun[data-set] {
+  translate: 0 27px;
+}
+
+/* The thinking mark: draws itself, waits, then leaves the same way. */
+.thinking-line {
+  stroke-dasharray: 168;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thinking-line {
+    animation: think 1.2s cubic-bezier(0.5, 0, 0.5, 1) infinite;
+  }
+}
+@keyframes think {
+  0% {
+    stroke-dashoffset: 168;
+  }
+  50%,
+  60% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -168;
+  }
 }
 
 dialog::backdrop {
@@ -73,8 +298,13 @@ dialog::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   *,
-  :root[data-theme-switching] * {
+  :root[data-theme-switching] *,
+  :root[data-direction-switching] * {
     transition: none !important;
+  }
+  :root[data-direction-switching] :is(.mark-flip, .mark-turn):dir(ltr),
+  :root[data-direction-switching] .mark-flip:dir(rtl) {
+    animation: none;
   }
 }
 

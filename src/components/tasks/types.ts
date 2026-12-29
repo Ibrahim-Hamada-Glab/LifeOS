@@ -40,7 +40,7 @@ export type PriorityLabelKey = `priority.${TaskPriority}`;
 
 export const KANBAN_COLUMNS: { id: TaskStatus; labelKey: StatusLabelKey; dotClass: string }[] = [
   { id: "todo", labelKey: "status.todo", dotClass: "bg-slate-400" },
-  { id: "in_progress", labelKey: "status.in_progress", dotClass: "bg-indigo-500" },
+  { id: "in_progress", labelKey: "status.in_progress", dotClass: "bg-accent" },
   { id: "done", labelKey: "status.done", dotClass: "bg-emerald-500" },
 ];
 

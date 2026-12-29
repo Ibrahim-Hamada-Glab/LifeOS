@@ -1,11 +1,11 @@
 import type shellEn from "@/i18n/en/shell";
 
-export type ShortcutAction = "palette" | "sidebar" | "note" | "task" | "inbox" | "help";
+export type ShortcutAction = "palette" | "menu" | "note" | "task" | "inbox" | "help";
 export type ShortcutLabelKey = `shortcuts.${keyof typeof shellEn.shortcuts}`;
 
 export const SHORTCUTS: { action: ShortcutAction; keys: string[]; labelKey: ShortcutLabelKey }[] = [
   { action: "palette", keys: ["Ctrl/Cmd", "K"], labelKey: "shortcuts.palette" },
-  { action: "sidebar", keys: ["Ctrl/Cmd", "\\"], labelKey: "shortcuts.sidebar" },
+  { action: "menu", keys: ["Ctrl/Cmd", "\\"], labelKey: "shortcuts.menu" },
   { action: "note", keys: ["Alt", "N"], labelKey: "shortcuts.note" },
   { action: "task", keys: ["Alt", "T"], labelKey: "shortcuts.task" },
   { action: "inbox", keys: ["Alt", "I"], labelKey: "shortcuts.inbox" },
@@ -28,7 +28,7 @@ function isTyping(target: EventTarget | null): boolean {
 export function matchShortcut(event: KeyboardEvent): ShortcutAction | null {
   const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   if (command && isLetter(event, "k")) return "palette";
-  if (command && (event.key === "\\" || event.code === "Backslash")) return "sidebar";
+  if (command && (event.key === "\\" || event.code === "Backslash")) return "menu";
 
   // AltGr reports Ctrl + Alt on Windows, so plain Alt must exclude Ctrl.
   const alt = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;

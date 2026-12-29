@@ -260,7 +260,7 @@ export function ProjectModal({
             <button
               type="submit"
               disabled={saving}
-              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+              className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60"
             >
               {saving ? t("modal.saving") : project ? t("modal.saveChanges") : t("modal.createProject")}
             </button>

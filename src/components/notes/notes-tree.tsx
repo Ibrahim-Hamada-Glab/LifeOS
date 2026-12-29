@@ -104,7 +104,7 @@ export function NotesTree({
         <div
           className={`group flex items-center gap-1 rounded-lg py-1.5 pe-1.5 text-sm transition-colors ${
             isSelected
-              ? "bg-indigo-500/15 font-medium text-accent-fg"
+              ? "bg-accent/15 font-medium text-accent-fg"
               : "text-fg hover:bg-bg"
           }`}
           style={{ paddingInlineStart: `${0.35 + depth * 0.9}rem` }}
@@ -183,7 +183,7 @@ export function NotesTree({
         <button
           type="button"
           onClick={() => onCreatePage(null)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-medium text-on-accent hover:bg-accent-hover"
         >
           <FilePlus className="size-3.5" aria-hidden="true" />
           <span>{t("tree.newPage")}</span>
@@ -210,7 +210,7 @@ export function NotesTree({
         </search>
 
         {activeTag && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs text-accent-fg">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1 text-xs text-accent-fg">
             <span className="truncate" dir="auto">
               {t("tree.tagFilter", { tag: activeTag })}
             </span>
@@ -218,7 +218,7 @@ export function NotesTree({
               type="button"
               onClick={onClearTag}
               aria-label={t("tree.clearTagAria", { tag: activeTag })}
-              className="rounded p-0.5 hover:bg-indigo-500/20"
+              className="rounded p-0.5 hover:bg-accent/20"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -240,7 +240,7 @@ export function NotesTree({
                     onClick={() => onSelect(page.id)}
                     className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm ${
                       page.id === selectedId
-                        ? "bg-indigo-500/15 font-medium text-accent-fg"
+                        ? "bg-accent/15 font-medium text-accent-fg"
                         : "text-fg hover:bg-bg"
                     }`}
                   >

@@ -24,6 +24,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { ThinkingMark } from "@/components/logo";
 import { useTranslation } from "react-i18next";
 import {
   AI_PROVIDER_DEFAULTS,
@@ -647,7 +648,7 @@ export function ChatThreadView({
           </div>
         ) : messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center gap-4 py-8 text-center">
-            <div className="grid size-12 place-items-center rounded-2xl bg-indigo-500/15 text-accent-fg">
+            <div className="shrink-0 grid size-12 place-items-center rounded-2xl bg-accent/15 text-accent-fg">
               <Sparkles className="size-6" aria-hidden="true" />
             </div>
             <div className="space-y-1">
@@ -664,7 +665,7 @@ export function ChatThreadView({
                   disabled={streaming}
                   onClick={() => void sendMessage(prompt)}
                   dir="auto"
-                  className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-fg transition-colors hover:border-accent hover:bg-indigo-500/10"
+                  className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-fg transition-colors hover:border-accent hover:bg-accent/10"
                 >
                   {prompt}
                 </button>
@@ -679,7 +680,7 @@ export function ChatThreadView({
                   <div key={msg.id} className="flex justify-end">
                     <div
                       dir="auto"
-                      className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-4 py-2.5 text-sm leading-relaxed text-white shadow-xs"
+                      className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-4 py-2.5 text-sm leading-relaxed text-on-accent shadow-xs"
                     >
                       {msg.content}
                     </div>
@@ -718,7 +719,7 @@ export function ChatThreadView({
                           <MarkdownContent content={msg.content} />
                         ) : (
                           <span className="inline-flex items-center gap-2 text-xs text-muted">
-                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                            <ThinkingMark className="h-5 text-accent" />
                             <span>{t("thread.thinking")}</span>
                           </span>
                         )}
@@ -793,7 +794,7 @@ export function ChatThreadView({
             </button>
 
             {activeNoteLabel && (
-              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-indigo-500/10 px-2 py-1 text-xs text-accent-fg">
+              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/10 px-2 py-1 text-xs text-accent-fg">
                 <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate" dir="auto">
                   {activeNoteLabel}
@@ -802,7 +803,7 @@ export function ChatThreadView({
                   type="button"
                   aria-label={t("thread.removeNoteContextAria")}
                   onClick={() => setManualContext((c) => ({ ...c, noteId: null, noteTitle: null }))}
-                  className="rounded p-0.5 hover:bg-indigo-500/20"
+                  className="rounded p-0.5 hover:bg-accent/20"
                 >
                   <X className="size-3" aria-hidden="true" />
                 </button>
@@ -810,7 +811,7 @@ export function ChatThreadView({
             )}
 
             {activeProjectLabel && (
-              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-indigo-500/10 px-2 py-1 text-xs text-accent-fg">
+              <span className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/10 px-2 py-1 text-xs text-accent-fg">
                 <FolderKanban className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate" dir="auto">
                   {activeProjectLabel}
@@ -819,7 +820,7 @@ export function ChatThreadView({
                   type="button"
                   aria-label={t("thread.removeProjectContextAria")}
                   onClick={() => setManualContext((c) => ({ ...c, projectId: null, projectTitle: null }))}
-                  className="rounded p-0.5 hover:bg-indigo-500/20"
+                  className="rounded p-0.5 hover:bg-accent/20"
                 >
                   <X className="size-3" aria-hidden="true" />
                 </button>
@@ -831,7 +832,7 @@ export function ChatThreadView({
                 type="button"
                 onClick={onOpenSettings}
                 disabled={!onOpenSettings}
-                className="ms-auto hidden items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted hover:bg-indigo-500/10 hover:text-fg disabled:cursor-default sm:inline-flex"
+                className="ms-auto hidden items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted hover:bg-accent/10 hover:text-fg disabled:cursor-default sm:inline-flex"
               >
                 <span>{AI_PROVIDER_DEFAULTS[aiSettings.provider].shortLabel}</span>
                 <span aria-hidden="true">·</span>
@@ -936,7 +937,7 @@ export function ChatThreadView({
                 type="submit"
                 disabled={!input.trim() || loadingThread}
                 aria-label={t("thread.sendAria")}
-                className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-white hover:bg-accent-hover disabled:opacity-40"
+                className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-40"
               >
                 <ArrowUp className="size-5" aria-hidden="true" />
               </button>

@@ -96,7 +96,7 @@ export function ChatPanelContent({
               selectSession(null);
               setShowSettings(false);
             }}
-            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg"
           >
             <MessageSquarePlus className="size-4" aria-hidden="true" />
           </button>
@@ -107,7 +107,7 @@ export function ChatPanelContent({
             aria-pressed={showSettings}
             title={t("panel.aiSettings")}
             onClick={() => setShowSettings((current) => !current)}
-            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg aria-pressed:bg-indigo-500/15 aria-pressed:text-accent-fg"
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg aria-pressed:bg-accent/15 aria-pressed:text-accent-fg"
           >
             <Settings className="size-4" aria-hidden="true" />
           </button>
@@ -117,7 +117,7 @@ export function ChatPanelContent({
             aria-label={t("panel.openFullPage")}
             title={t("panel.openFullPage")}
             onClick={onClose}
-            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg"
           >
             <ExternalLink className="size-4" aria-hidden="true" />
           </Link>
@@ -127,7 +127,7 @@ export function ChatPanelContent({
             aria-label={t("panel.closeChat")}
             title={closeTitle}
             onClick={onClose}
-            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-indigo-500/10 hover:text-fg"
+            className="grid size-9 place-items-center rounded-lg text-muted hover:bg-accent/10 hover:text-fg"
           >
             <X className="size-5" aria-hidden="true" />
           </button>

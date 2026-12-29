@@ -91,7 +91,7 @@ export function InsightsWorkspace({ insights }: { insights: WorkInsights }) {
         <button
           type="button"
           onClick={() => setLogging(true)}
-          className="mb-6 inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+          className="mb-6 inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
         >
           <Plus className="size-4" aria-hidden="true" />
           {t("logTime")}

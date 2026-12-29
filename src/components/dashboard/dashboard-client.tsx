@@ -3,25 +3,15 @@
 import {
   AlertCircle,
   ArrowRight,
-  BookOpen,
-  Check,
-  CheckCircle2,
-  Circle,
   Clock,
-  FilePlus,
   FileText,
-  FolderKanban,
-  Inbox,
-  ListPlus,
-  Pin,
   Plus,
-  Repeat,
-  Sparkles,
   Timer,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { type CSSProperties, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { TaskCheck, Tick } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { greetingForHour, type GreetingPeriod } from "@/components/dashboard/ui-utils";
 import { useFocusTimer } from "@/components/focus/focus-context";
@@ -34,6 +24,7 @@ import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { currentHour, msUntilNextMinute } from "@/lib/date";
+import { useSlidingRows } from "@/lib/motion";
 
 export type DashboardTask = {
   id: string;
@@ -77,6 +68,8 @@ export type DashboardNote = {
 };
 
 const DAY_CHECK_MS = 60_000;
+/** Long enough to see the 220ms stroke in globals.css before the row moves. */
+const SETTLE_MS = 500;
 
 // Invisible padding that makes small controls about 44px to tap without changing the layout.
 const TEXT_LINK_HIT_AREA = "relative before:absolute before:-inset-x-2 before:-inset-y-3.5";
@@ -128,7 +121,7 @@ export function DashboardClient({
 }: DashboardProps) {
   const { t } = useTranslation(["dashboard", "tasks", "focus", "common"]);
   const fmt = useFormat();
-  const { openOverlay, setQuickTaskDueDate, toggleChat, notify } = useShell();
+  const { openOverlay, setQuickTaskDueDate, notify } = useShell();
   const { syncTodayFocusMinutes, lastCompletedFocus } = useFocusTimer();
   const router = useRouter();
   const quickTaskId = useId();
@@ -142,6 +135,9 @@ export function DashboardClient({
   const [habitLogs, setHabitLogs] = useState(initialHabitLogs);
   const [projects, setProjects] = useState(initialProjects);
   const [notes, setNotes] = useState(initialNotes);
+
+  // A task just toggled keeps its place until its tick has drawn, because moving the row would cut the drawing short.
+  const [settling, setSettling] = useState<Record<string, DashboardTask["status"]>>({});
 
   // Status each task had before it was completed here, so reopening it does not lose "in progress".
   const statusBeforeDone = useRef(new Map<string, DashboardTask["status"]>());
@@ -233,14 +229,9 @@ export function DashboardClient({
     };
   }, [today, fmt.timeZone]);
 
-  function formatLongDate(isoDate: string): string {
+  function formatHeadingDate(isoDate: string): string {
     const [y, m, d] = isoDate.split("-").map(Number);
-    return fmt.date(new Date(y, m - 1, d), {
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    });
+    return fmt.date(new Date(y, m - 1, d), { weekday: "long", month: "long", day: "numeric" });
   }
 
   function formatRelativeTime(isoTimestamp: string): string {
@@ -259,14 +250,15 @@ export function DashboardClient({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const todayTasks = useMemo(() => {
+    const placedAs = (task: DashboardTask) => settling[task.id] ?? task.status;
     const relevant = tasks.filter((task) => {
       if (!task.dueDate) return false;
       if (task.dueDate === today) return true;
-      return task.dueDate < today && task.status !== "done";
+      return task.dueDate < today && placedAs(task) !== "done";
     });
     return [...relevant].sort((a, b) => {
-      const aDone = a.status === "done" ? 1 : 0;
-      const bDone = b.status === "done" ? 1 : 0;
+      const aDone = placedAs(a) === "done" ? 1 : 0;
+      const bDone = placedAs(b) === "done" ? 1 : 0;
       if (aDone !== bDone) return aDone - bDone;
       const aOverdue = a.dueDate! < today ? 0 : 1;
       const bOverdue = b.dueDate! < today ? 0 : 1;
@@ -275,7 +267,10 @@ export function DashboardClient({
       if (pDiff !== 0) return pDiff;
       return a.order - b.order;
     });
-  }, [tasks, today]);
+  }, [tasks, today, settling]);
+
+  const taskListRef = useRef<HTMLUListElement>(null);
+  useSlidingRows(taskListRef, todayTasks.map((task) => task.id).join(" "));
 
   // Single O(logs) pass for all habits
   const habitStats = useMemo(() => {
@@ -326,6 +321,8 @@ export function DashboardClient({
     const nextStatus: DashboardTask["status"] =
       previousStatus === "done" ? (statusBeforeDone.current.get(task.id) ?? "todo") : "done";
     if (previousStatus !== "done") statusBeforeDone.current.set(task.id, previousStatus);
+    setSettling((held) => ({ ...held, [task.id]: held[task.id] ?? previousStatus }));
+    setTimeout(() => setSettling(({ [task.id]: _settled, ...held }) => held), SETTLE_MS);
     setTasks((list) => list.map((item) => (item.id === task.id ? { ...item, status: nextStatus } : item)));
     try {
       const response = await apiFetch<DashboardTaskPatchResponse>(`/api/tasks/${task.id}`, {
@@ -406,83 +403,37 @@ export function DashboardClient({
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Header & Quick Actions */}
-      <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4 sm:px-5">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+      <header>
+        <div>
           <div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium tracking-wide text-muted">
-              <p className="uppercase">{formatLongDate(today)}</p>
-              <span aria-hidden="true" className="text-line">
-                •
-              </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <p>{t(`greeting.${greeting}`)}</p>
               <time
                 dateTime={new Date(nowMs).toISOString()}
-                className="inline-flex items-center gap-1 tabular-nums text-fg/80"
+                className="inline-flex items-center gap-1 tabular-nums text-muted"
               >
-                <Clock className="size-3 text-accent-fg" aria-hidden="true" />
+                <Clock className="size-3.5" aria-hidden="true" />
                 <bdi>{fmt.date(nowMs, { hour: "numeric", minute: "2-digit" })}</bdi>
               </time>
-            </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t(`greeting.${greeting}`)}</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-0.5 text-xs font-medium text-muted">
-                <Timer className="size-3.5 text-accent-fg" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 text-muted">
+                <Timer className="size-3.5" aria-hidden="true" />
                 <bdi>{t("focusTodayStat", { duration: formatFocusDuration(t, displayedFocusMinutes) })}</bdi>
               </span>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openOverlay("inbox")}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
-            >
-              <Inbox className="size-4" aria-hidden="true" />
-              <span>{t("actions.quickCapture")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openOverlay("note")}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
-            >
-              <FilePlus className="size-4" aria-hidden="true" />
-              <span>{t("actions.newNote")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openOverlay("task")}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover"
-            >
-              <ListPlus className="size-4" aria-hidden="true" />
-              <span>{t("actions.quickTask")}</span>
-            </button>
-            <Link
-              href={`/habits?tab=journal&date=${today}`}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-bg px-3.5 text-sm font-medium hover:border-accent hover:text-accent-fg"
-            >
-              <BookOpen className="size-4" aria-hidden="true" />
-              <span>{t("actions.openJournal")}</span>
-            </Link>
-            <button
-              type="button"
-              onClick={toggleChat}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3.5 text-sm font-medium text-accent-fg hover:bg-indigo-500/20"
-            >
-              <Sparkles className="size-4" aria-hidden="true" />
-              <span>{t("actions.askAi")}</span>
-            </button>
+            <h1 className="mt-1 text-3xl leading-tight font-bold sm:text-5xl sm:leading-tight rtl:leading-normal">
+              {formatHeadingDate(today)}
+            </h1>
           </div>
         </div>
       </header>
 
       {/* 2-Column Responsive Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-14 gap-y-8 lg:grid-cols-[3fr_2fr]">
         {/* Card 1 — Today's Tasks */}
-        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+        <section className="area-tasks flex min-w-0 flex-col">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{t("tasksCard.title")}</h2>
+              <h2 className="area-title text-2xl font-bold">{t("tasksCard.title")}</h2>
               <span className="rounded-full bg-bg px-2 py-0.5 text-xs font-medium text-muted">
                 {/* bdi keeps the number first in a right-to-left layout. */}
                 <bdi>{t("tasksLeft", { count: todayTasks.filter((task) => task.status !== "done").length })}</bdi>
@@ -548,7 +499,7 @@ export function DashboardClient({
               <button
                 type="submit"
                 disabled={addingTask || !quickTitle.trim()}
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 <Plus className="size-4" aria-hidden="true" />
                 <span>{t("common:actions.add")}</span>
@@ -562,7 +513,7 @@ export function DashboardClient({
                 <p className="text-sm text-muted">{t("tasksCard.empty")}</p>
               </div>
             ) : (
-              <ul className="space-y-1.5">
+              <ul ref={taskListRef} className="relative">
                 {todayTasks.map((task) => {
                   const done = task.status === "done";
                   const overdue = !done && task.dueDate !== null && task.dueDate < today;
@@ -571,7 +522,7 @@ export function DashboardClient({
                   return (
                     <li
                       key={task.id}
-                      className="group flex items-start gap-3 rounded-xl border border-transparent bg-bg/60 px-3 py-2.5 transition-colors hover:border-line"
+                      className="group relative flex items-start gap-3 border-b border-line bg-bg py-3"
                     >
                       <button
                         type="button"
@@ -584,19 +535,16 @@ export function DashboardClient({
                         aria-pressed={done}
                         className={`${CHECKBOX_HIT_AREA} mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted hover:text-accent-fg`}
                       >
-                        {done ? (
-                          <CheckCircle2 className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                        ) : (
-                          <Circle className="size-5" aria-hidden="true" />
-                        )}
+                        <TaskCheck done={done} className="size-5" />
                       </button>
 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             href={`/tasks?id=${task.id}`}
-                            className={`truncate text-sm font-medium hover:text-accent-fg ${
-                              done ? "text-muted line-through" : "text-fg"
+                            data-done={done || undefined}
+                            className={`strike truncate text-sm font-medium hover:text-accent-fg ${
+                              done ? "text-muted" : "text-fg"
                             }`}
                             dir="auto"
                           >
@@ -611,7 +559,7 @@ export function DashboardClient({
                             </span>
                           )}
                           {task.status === "in_progress" && (
-                            <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg">
+                            <span className="rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-medium text-accent-fg">
                               {t("common:status.in_progress")}
                             </span>
                           )}
@@ -648,11 +596,10 @@ export function DashboardClient({
         </section>
 
         {/* Card 2 — Daily Habits */}
-        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+        <section className="area-habits flex min-w-0 flex-col">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Repeat className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{t("habitsCard.title")}</h2>
+              <h2 className="area-title text-2xl font-bold">{t("habitsCard.title")}</h2>
             </div>
             <Link
               href="/habits"
@@ -665,7 +612,7 @@ export function DashboardClient({
 
           {/* Daily Progress Bar */}
           {habitStats.length > 0 && (
-            <div className="mb-4 rounded-xl bg-bg p-3">
+            <div className="mb-4">
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <span className="font-medium text-muted">{t("habitsCard.progressLabel")}</span>
                 <span dir="ltr" className="font-semibold text-fg">
@@ -716,15 +663,12 @@ export function DashboardClient({
                         }`}
                       >
                         <span
-                          className="grid size-6 shrink-0 place-items-center rounded-lg border transition-colors"
-                          style={
-                            checked
-                              ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }
-                              : { borderColor: habit.color }
-                          }
+                          className="fill-up grid size-6 shrink-0 place-items-center rounded-lg border text-white"
+                          data-done={checked || undefined}
+                          style={{ "--fill": habit.color, borderColor: habit.color } as CSSProperties}
                           aria-hidden="true"
                         >
-                          {checked && <Check className="size-3.5 stroke-[3]" />}
+                          <Tick done={checked} className="size-3.5" />
                         </span>
                         {habit.icon && (
                           <span className="text-base leading-none" aria-hidden="true">
@@ -760,11 +704,10 @@ export function DashboardClient({
         </section>
 
         {/* Card 3 — Active Projects Progress */}
-        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+        <section className="flex min-w-0 flex-col border-t-2 border-line pt-6">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <FolderKanban className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">{t("projectsCard.title")}</h2>
+              <h2 className="area-title text-2xl font-bold">{t("projectsCard.title")}</h2>
             </div>
             <Link
               href="/projects"
@@ -844,11 +787,10 @@ export function DashboardClient({
         </section>
 
         {/* Card 4 — Pinned Notes */}
-        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+        <section className="area-notes flex min-w-0 flex-col border-t-2 border-line pt-6">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Pin className="size-4 text-accent-fg" aria-hidden="true" />
-              <h2 className="text-base font-semibold">
+              <h2 className="area-title text-2xl font-bold">
                 {showingPinned ? t("notesCard.pinnedTitle") : t("notesCard.recentTitle")}
               </h2>
               {!showingPinned && displayedNotes.length > 0 && (
@@ -897,7 +839,7 @@ export function DashboardClient({
                           {note.tags.slice(0, 3).map((tag) => (
                             <span
                               key={tag}
-                              className="rounded bg-indigo-500/10 px-1.5 py-0.2 text-[11px] font-medium text-accent-fg"
+                              className="rounded bg-accent/10 px-1.5 py-0.2 text-[11px] font-medium text-accent-fg"
                               dir="auto"
                             >
                               #{tag}

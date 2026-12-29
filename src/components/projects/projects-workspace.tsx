@@ -2,8 +2,6 @@
 
 import {
   Calendar,
-  CheckCircle2,
-  Circle,
   ExternalLink,
   FilePlus,
   FileText,
@@ -14,6 +12,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
@@ -42,7 +41,7 @@ export type ProjectNoteSummary = {
 const STATUS_CLASSES: Record<ProjectStatus, string> = {
   active: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   on_hold: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  completed: "border-indigo-500/30 bg-indigo-500/10 text-accent-fg",
+  completed: "border-accent/30 bg-accent/10 text-accent-fg",
   archived: "border-line bg-bg text-muted",
 };
 
@@ -274,7 +273,7 @@ export function ProjectsWorkspace({
       {/* Header */}
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">{t("title")}</h1>
           <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
@@ -284,7 +283,7 @@ export function ProjectsWorkspace({
             setEditingProject(null);
             setModalOpen(true);
           }}
-          className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+          className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
         >
           <Plus className="size-4" aria-hidden="true" />
           <span>{t("newProject")}</span>
@@ -303,7 +302,7 @@ export function ProjectsWorkspace({
               aria-pressed={statusFilter === id}
               className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                 statusFilter === id
-                  ? "border-accent bg-indigo-500/15 text-accent-fg"
+                  ? "border-accent bg-accent/15 text-accent-fg"
                   : "border-line bg-surface text-muted hover:text-fg"
               }`}
             >
@@ -325,7 +324,7 @@ export function ProjectsWorkspace({
               setEditingProject(null);
               setModalOpen(true);
             }}
-            className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+            className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
           >
             <Plus className="size-4" aria-hidden="true" />
             <span>{t("createProject")}</span>
@@ -363,7 +362,7 @@ export function ProjectsWorkspace({
                     aria-pressed={isSelected}
                     className={`w-full rounded-2xl border p-4 text-start transition-colors ${
                       isSelected
-                        ? "border-accent bg-indigo-500/[0.06] ring-1 ring-accent/40"
+                        ? "border-accent bg-accent/[0.06] ring-1 ring-accent/40"
                         : "border-line bg-surface hover:border-accent/60"
                     }`}
                   >
@@ -556,11 +555,7 @@ export function ProjectsWorkspace({
                             aria-pressed={done}
                             className="shrink-0 text-muted hover:text-accent-fg"
                           >
-                            {done ? (
-                              <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-                            ) : (
-                              <Circle className="size-4" aria-hidden="true" />
-                            )}
+                            <TaskCheck done={done} className="size-4" />
                           </button>
                           <Link
                             href={`/tasks?id=${task.id}`}
@@ -597,7 +592,7 @@ export function ProjectsWorkspace({
                   <button
                     type="submit"
                     disabled={addingTask || !newTaskTitle.trim()}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                     <span>{t("common:actions.add")}</span>

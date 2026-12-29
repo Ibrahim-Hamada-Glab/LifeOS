@@ -11,7 +11,7 @@ export default function PageError() {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
+        className="h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
       >
         {t("common:actions.retry")}
       </button>

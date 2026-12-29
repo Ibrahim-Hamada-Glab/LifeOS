@@ -1,7 +1,7 @@
 "use client";
 
 import { Inbox, Mic, MicOff, Send, X } from "lucide-react";
-import { useCallback, useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/modal";
 import { useShell } from "@/components/shell/shell-context";
@@ -9,6 +9,7 @@ import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch } from "@/lib/client-api";
 import { MAX_INBOX_CONTENT } from "@/lib/limits";
+import { flyToInbox } from "@/lib/motion";
 import { useSpeechCapture } from "./use-speech-capture";
 
 export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
@@ -17,6 +18,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
   const { notify, adjustInboxCount } = useShell();
   const inputId = useId();
   const hintId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const [content, setContent] = useState("");
   const [source, setSource] = useState<"text" | "voice">("text");
@@ -55,6 +57,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
       });
       adjustInboxCount(1);
       notify(t("quickCapture.savedNotice"));
+      if (inputRef.current) flyToInbox(combined, inputRef.current.getBoundingClientRect());
       onClose();
     } catch (cause) {
       setError(errorText(t, cause, t("quickCapture.saveError")));
@@ -108,6 +111,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
             {t("quickCapture.hint")}
           </p>
           <textarea
+            ref={inputRef}
             id={inputId}
             aria-describedby={hintId}
             rows={3}
@@ -189,7 +193,7 @@ export function QuickCaptureDialog({ onClose }: { onClose: () => void }) {
             <button
               type="submit"
               disabled={saving || (!content.trim() && !speech.interimText.trim())}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
             >
               <Send className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
               <span>{t("quickCapture.save")}</span>

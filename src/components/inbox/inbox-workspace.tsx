@@ -244,8 +244,8 @@ export function InboxWorkspace({
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
-            <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-accent-fg">
+            <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">{t("title")}</h1>
+            <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium text-accent-fg">
               <bdi>{t("unprocessedCount", { count: totalUnprocessed })}</bdi>
             </span>
           </div>
@@ -270,7 +270,7 @@ export function InboxWorkspace({
               aria-pressed={tab === entry.id}
               onClick={() => setTab(entry.id)}
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 ${
-                tab === entry.id ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+                tab === entry.id ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
               }`}
             >
               <span>{entry.label}</span>
@@ -354,7 +354,7 @@ export function InboxWorkspace({
           <button
             type="submit"
             disabled={creating || (!draft.trim() && !speech.interimText.trim())}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
             <Plus className="size-4" aria-hidden="true" />
             <span>{t("quickCapture.save")}</span>
@@ -399,7 +399,7 @@ export function InboxWorkspace({
                         })}
                       </time>
                       {item.source === "voice" && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-fg">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-fg">
                           <Mic className="size-3" aria-hidden="true" />
                           <span>{t("voice.badge")}</span>
                         </span>

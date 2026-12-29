@@ -44,7 +44,7 @@ function toolIcon(name: string): LucideIcon {
 
 export function PendingToolBadge({ tool }: { tool: PendingToolCall }) {
   return (
-    <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-accent/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs text-accent-fg">
+    <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs text-accent-fg">
       <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
       <span className="truncate" dir="auto">
         {tool.label}

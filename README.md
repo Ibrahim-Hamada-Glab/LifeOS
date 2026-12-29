@@ -18,8 +18,8 @@
     </a>
     <img src="https://img.shields.io/badge/Next.js-16-0F172A?logo=nextdotjs&logoColor=white" alt="Next.js 16" />
     <img src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 7" />
-    <img src="https://img.shields.io/badge/SQLite%20%2F%20Turso-Drizzle-5D5FEE" alt="SQLite / Turso with Drizzle" />
-    <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9%20RTL-4F46E5" alt="English and Arabic RTL" />
+    <img src="https://img.shields.io/badge/SQLite%20%2F%20Turso-Drizzle-003D2E" alt="SQLite / Turso with Drizzle" />
+    <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9%20RTL-FF6B2C" alt="English and Arabic RTL" />
   </p>
 
   <p>
@@ -56,7 +56,7 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 ## Tech Stack
 
 - **Framework:** Next.js 16 (App Router, Turbopack), React 19, TypeScript
-- **Styling:** Tailwind CSS v4 (slate + signal indigo tokens; see [DESIGN.md](./DESIGN.md))
+- **Styling:** Tailwind CSS v4 (evergreen + signal orange tokens; see [DESIGN.md](./DESIGN.md))
 - **Database:** SQLite / Turso (`@libsql/client`) with Drizzle ORM migrations (`drizzle/`)
 - **Internationalization:** `i18next` + `react-i18next` (EN + AR with 6-form Arabic plurals)
 - **AI & Agents:** Native SSE chat providers + `@modelcontextprotocol/sdk`
@@ -93,7 +93,7 @@ Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl / Cmd + K` | Open Command Palette & global search |
-| `Ctrl / Cmd + \` | Toggle sidebar |
+| `Ctrl / Cmd + \` | Open or close the menu |
 | `Alt + I` | Open Quick Capture Inbox popup |
 | `Alt + T` | Quick-add a new task |
 | `Alt + N` | Quick-add a new note |

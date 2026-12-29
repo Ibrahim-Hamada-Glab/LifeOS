@@ -20,7 +20,7 @@ function Choice<K extends "theme" | "language">({ name, legend, options }: Choic
         {options.map(({ value, label }) => (
           <label
             key={value}
-            className="cursor-pointer rounded-md px-3 py-1.5 text-sm text-muted has-checked:bg-accent has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
+            className="cursor-pointer rounded-md px-3 py-1.5 text-sm text-muted has-checked:bg-accent has-checked:text-on-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-fg"
           >
             <input
               type="radio"

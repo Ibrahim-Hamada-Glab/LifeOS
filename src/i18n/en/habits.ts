@@ -1,9 +1,9 @@
 export default {
   title: "Habits & Journal",
-  subtitle: "Build daily consistency with streaks and reflect in your guided journal.",
-  tabsAria: "Habits and Journal sections",
-  habitTrackerTab: "Habit Tracker",
-  dailyJournalTab: "Daily Journal",
+  habitsTitle: "Habits",
+  habitsSubtitle: "Mark each day you keep a habit.",
+  journalTitle: "Journal",
+  journalSubtitle: "Write down how the day went.",
   stats: {
     completedToday: "Completed Today",
     topCurrentStreak: "Top Current Streak",

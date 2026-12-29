@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LifeOSLogo } from "@/components/logo";
+import { LifeOSMark } from "@/components/logo";
 import { getServerT } from "@/i18n/server";
 import { isGuestModeEnabled } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
@@ -19,7 +19,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     <main className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-8 shadow-lg">
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
-          <LifeOSLogo className="size-12" />
+          <LifeOSMark className="h-14 text-accent" />
           <h1 className="text-xl font-semibold tracking-tight">{t("heading", { app: APP_NAME })}</h1>
         </div>
         {guestEnded && (

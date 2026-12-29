@@ -1,5 +1,6 @@
 "use client";
 
+import type { AreaIcon } from "@/components/area-icons";
 import {
   BookOpen,
   CircleCheckBig,
@@ -45,7 +46,7 @@ type PaletteItem = {
   title: string;
   subtitle?: string;
   hint: string;
-  icon: LucideIcon;
+  icon: LucideIcon | AreaIcon;
   dotColor?: string;
   run: () => void;
 };
@@ -379,7 +380,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                 onMouseMove={() => index !== activeIndex && setActive(index)}
                 onClick={item.run}
                 className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm ${
-                  selected ? "bg-indigo-500/15 text-accent-fg" : "text-fg hover:bg-bg"
+                  selected ? "bg-accent/15 text-accent-fg" : "text-fg hover:bg-bg"
                 }`}
               >
                 {item.dotColor ? (

@@ -1,9 +1,9 @@
 export default {
   title: "العادات واليوميات",
-  subtitle: "ابنِ استمرارية يومية عبر سلاسل الإنجاز وتأمل في يومياتك الموجّهة.",
-  tabsAria: "أقسام العادات واليوميات",
-  habitTrackerTab: "متابعة العادات",
-  dailyJournalTab: "اليوميات اليومية",
+  habitsTitle: "العادات",
+  habitsSubtitle: "علّم كل يوم تلتزم فيه بعادتك.",
+  journalTitle: "اليوميات",
+  journalSubtitle: "اكتب كيف كان يومك.",
   stats: {
     completedToday: "المكتمل اليوم",
     topCurrentStreak: "أعلى سلسلة حالية",

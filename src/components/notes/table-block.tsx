@@ -184,7 +184,7 @@ export function TableBlock({
                     <Cell
                       key={column}
                       scope={row === 0 ? "col" : undefined}
-                      className={`${CELL_CLASS} focus-within:bg-indigo-500/10 ${row === 0 ? HEADER_CLASS : "text-fg"}`}
+                      className={`${CELL_CLASS} focus-within:bg-accent/10 ${row === 0 ? HEADER_CLASS : "text-fg"}`}
                     >
                       {/* The hidden copy of the text gives the cell its size, so the field never needs to scroll */}
                       <div className="grid min-w-24 max-w-80">

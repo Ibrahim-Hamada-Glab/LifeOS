@@ -25,7 +25,7 @@ type Shell = {
   inboxCount: number;
   setInboxCount: (count: number) => void;
   adjustInboxCount: (delta: number) => void;
-  toggleSidebar: () => void;
+  toggleMenu: () => void;
   chatOpen: boolean;
   toggleChat: () => void;
   notice: string;
@@ -34,8 +34,9 @@ type Shell = {
 
 const ShellContext = createContext<Shell | null>(null);
 
-const DESKTOP_QUERY = "(min-width: 768px)";
 const THEME_FADE_MS = 250;
+/** A little longer than --flip-time in globals.css, so the flip always finishes. */
+const DIRECTION_FLIP_MS = 320;
 const NOTICE_MS = 4000;
 
 export function useShell(): Shell {
@@ -51,6 +52,15 @@ function applyToDocument(theme: AppSettings["theme"]) {
     setTimeout(() => delete root.dataset.themeSwitching, THEME_FADE_MS);
   }
   root.dataset.theme = theme;
+}
+
+/** Turns the page. While it turns, the mark flips and the round corners change side. */
+function applyDirection(dir: ReturnType<typeof directionOf>) {
+  const root = document.documentElement;
+  if (root.dir === dir) return;
+  root.dataset.directionSwitching = "";
+  setTimeout(() => delete root.dataset.directionSwitching, DIRECTION_FLIP_MS);
+  root.dir = dir;
 }
 
 type ShellProviderProps = {
@@ -121,7 +131,7 @@ export function ShellProvider({
       await i18n.changeLanguage(language);
       if (cancelled) return;
       document.documentElement.lang = language;
-      document.documentElement.dir = directionOf(language);
+      applyDirection(directionOf(language));
     })().catch(() => {
       if (!cancelled) notify(i18n.t("shell:languageLoadFailed"));
     });
@@ -130,10 +140,7 @@ export function ShellProvider({
     };
   }, [settings.language, i18n, notify]);
 
-  const toggleSidebar = useCallback(() => {
-    if (matchMedia(DESKTOP_QUERY).matches) saveSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
-    else setOverlay((current) => (current === "drawer" ? null : "drawer"));
-  }, [settings.sidebarCollapsed, saveSettings]);
+  const toggleMenu = useCallback(() => setOverlay((current) => (current === "drawer" ? null : "drawer")), []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -141,12 +148,12 @@ export function ShellProvider({
       if (!action) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (action === "sidebar") toggleSidebar();
+      if (action === "menu") toggleMenu();
       else setOverlay((current) => (current === action ? null : action));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+  }, [toggleMenu]);
 
   const shell = useMemo<Shell>(
     () => ({
@@ -161,7 +168,7 @@ export function ShellProvider({
       inboxCount,
       setInboxCount,
       adjustInboxCount,
-      toggleSidebar,
+      toggleMenu,
       chatOpen,
       toggleChat: () => setChatOpen((open) => !open),
       notice,
@@ -176,7 +183,7 @@ export function ShellProvider({
       inboxCount,
       setInboxCount,
       adjustInboxCount,
-      toggleSidebar,
+      toggleMenu,
       chatOpen,
       notice,
       notify,

@@ -3,16 +3,15 @@
 import {
   BookOpen,
   Calendar as CalendarIcon,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Circle,
   ExternalLink,
   Loader2,
   Plus,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { isDateRangeCovered, mergeDateRanges, type IsoDateRange } from "@/components/calendar/date-ranges";
 import { MOOD_KEY_MAP, type JournalEntryItem } from "@/components/habits/daily-journal";
@@ -445,7 +444,7 @@ export function CalendarWorkspace({
       {/* Header & Controls */}
       <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">{t("title")}</h1>
           <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
@@ -486,7 +485,7 @@ export function CalendarWorkspace({
               onClick={() => setView("month")}
               aria-pressed={view === "month"}
               className={`h-8 rounded-lg px-3 ${
-                view === "month" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+                view === "month" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
               }`}
             >
               {t("monthView")}
@@ -499,7 +498,7 @@ export function CalendarWorkspace({
               }}
               aria-pressed={view === "week"}
               className={`h-8 rounded-lg px-3 ${
-                view === "week" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
+                view === "week" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
               }`}
             >
               {t("weekView")}
@@ -567,14 +566,14 @@ export function CalendarWorkspace({
                         !cell.inMonth ? "bg-bg/40 text-muted/60" : "bg-surface"
                       } ${
                         isSelected
-                          ? "ring-2 ring-inset ring-accent bg-indigo-500/[0.06]"
+                          ? "ring-2 ring-inset ring-accent bg-accent/[0.06]"
                           : "hover:bg-bg/70"
                       }`}
                     >
                       <div className="mb-1 flex items-center justify-between gap-1">
                         <span
                           className={`grid size-6 place-items-center rounded-full text-xs font-medium ${
-                            isToday ? "bg-accent text-white" : ""
+                            isToday ? "bg-accent text-on-accent" : ""
                           }`}
                         >
                           {cell.dayNum}
@@ -582,7 +581,7 @@ export function CalendarWorkspace({
                         {journal && (
                           <span
                             title={t("journalRecordedTitle")}
-                            className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg"
+                            className="inline-flex items-center gap-0.5 rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg"
                           >
                             <BookOpen className="size-2.5" aria-hidden="true" />
                             {journal.mood && <span className="hidden sm:inline">{journal.mood.split(" ")[0]}</span>}
@@ -629,7 +628,7 @@ export function CalendarWorkspace({
                   <div
                     key={day.iso}
                     className={`flex min-h-[260px] min-w-0 flex-col overflow-hidden p-2 transition-colors ${
-                      isSelected ? "bg-indigo-500/[0.06]" : ""
+                      isSelected ? "bg-accent/[0.06]" : ""
                     }`}
                   >
                     <button
@@ -655,7 +654,7 @@ export function CalendarWorkspace({
                       {journal && (
                         <span
                           title={t("journalRecordedTitle")}
-                          className="grid size-6 shrink-0 place-items-center rounded-full bg-indigo-500/15 text-accent-fg"
+                          className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-accent-fg"
                         >
                           <BookOpen className="size-3.5" aria-hidden="true" />
                         </span>
@@ -685,11 +684,7 @@ export function CalendarWorkspace({
                                   }
                                   className="mt-0.5 shrink-0 text-muted hover:text-accent-fg"
                                 >
-                                  {done ? (
-                                    <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" />
-                                  ) : (
-                                    <Circle className="size-3.5" aria-hidden="true" />
-                                  )}
+                                  <TaskCheck done={done} className="size-3.5" />
                                 </button>
                                 <span
                                   dir="auto"
@@ -788,11 +783,7 @@ export function CalendarWorkspace({
                         aria-pressed={done}
                         className="mt-0.5 shrink-0 text-muted hover:text-accent-fg"
                       >
-                        {done ? (
-                          <CheckCircle2 className="size-4 text-emerald-500" aria-hidden="true" />
-                        ) : (
-                          <Circle className="size-4" aria-hidden="true" />
-                        )}
+                        <TaskCheck done={done} className="size-4" />
                       </button>
 
                       <div className="min-w-0 flex-1">
@@ -890,7 +881,7 @@ export function CalendarWorkspace({
             <button
               type="submit"
               disabled={adding || !newTaskTitle.trim()}
-              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               <span>{t("addToDate", { date: fmt.shortDate(selectedDate) })}</span>

@@ -2,7 +2,6 @@
 
 import {
   Award,
-  BookOpen,
   Calendar,
   Check,
   ChevronLeft,
@@ -10,10 +9,10 @@ import {
   Flame,
   Pencil,
   Plus,
-  Repeat,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Tick } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
 import { useFormat } from "@/i18n/use-format";
@@ -234,62 +233,17 @@ export function HabitsWorkspace({
     }
   }
 
-  function switchTab(next: ActiveTab) {
-    setTab(next);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      if (next === "journal") {
-        url.searchParams.set("tab", "journal");
-      } else {
-        url.searchParams.delete("tab");
-        url.searchParams.delete("date");
-      }
-      window.history.replaceState(null, "", url.toString());
-    }
-  }
-
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      {/* Header & Section Tabs */}
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
-          <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label={t("tabsAria")}
-          className="inline-flex self-start rounded-xl border border-line bg-surface p-1 text-sm font-medium"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "habits"}
-            onClick={() => switchTab("habits")}
-            className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              tab === "habits" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
-            }`}
-          >
-            <Repeat className="size-4" aria-hidden="true" />
-            <span>{t("habitTrackerTab")}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "journal"}
-            onClick={() => switchTab("journal")}
-            className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              tab === "journal" ? "bg-indigo-500/15 text-accent-fg" : "text-muted hover:text-fg"
-            }`}
-          >
-            <BookOpen className="size-4" aria-hidden="true" />
-            <span>{t("dailyJournalTab")}</span>
-          </button>
-        </div>
+      {/* The tabs of the app shell switch between the two. */}
+      <header>
+        <h1 className="text-3xl leading-tight font-bold sm:text-4xl sm:leading-tight rtl:leading-normal">
+          {tab === "journal" ? t("journalTitle") : t("habitsTitle")}
+        </h1>
+        <p className="mt-0.5 text-sm text-muted">{tab === "journal" ? t("journalSubtitle") : t("habitsSubtitle")}</p>
       </header>
 
-      <div role="tabpanel" hidden={tab !== "journal"}>
+      <div hidden={tab !== "journal"}>
         <DailyJournal
           today={today}
           initialDate={initialJournalDate}
@@ -301,7 +255,7 @@ export function HabitsWorkspace({
         />
       </div>
 
-      <div role="tabpanel" hidden={tab !== "habits"} className="space-y-5">
+      <div hidden={tab !== "habits"} className="space-y-5">
         {/* Stats Strip */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-line bg-surface p-4">
@@ -405,7 +359,7 @@ export function HabitsWorkspace({
                   setEditingHabit(null);
                   setModalOpen(true);
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-medium text-on-accent hover:bg-accent-hover"
               >
                 <Plus className="size-4" aria-hidden="true" />
                 <span>{t("grid.newHabit")}</span>
@@ -422,7 +376,7 @@ export function HabitsWorkspace({
                   setEditingHabit(null);
                   setModalOpen(true);
                 }}
-                className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover"
+                className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-on-accent hover:bg-accent-hover"
               >
                 <Plus className="size-4" aria-hidden="true" />
                 <span>{t("grid.createFirst")}</span>
@@ -445,7 +399,7 @@ export function HabitsWorkspace({
                           <span className="block text-[11px]">{day.dayShort}</span>
                           <span
                             className={`mt-0.5 inline-grid size-6 place-items-center rounded-full text-xs ${
-                              isToday ? "bg-accent font-semibold text-white" : "text-fg"
+                              isToday ? "bg-accent font-semibold text-on-accent" : "text-fg"
                             }`}
                           >
                             {day.dayNum}
@@ -499,7 +453,7 @@ export function HabitsWorkspace({
                           return (
                             <td
                               key={day.iso}
-                              className={`px-1 py-2 text-center ${isToday ? "bg-indigo-500/[0.05]" : ""}`}
+                              className={`px-1 py-2 text-center ${isToday ? "bg-accent/[0.05]" : ""}`}
                             >
                               <button
                                 type="button"
@@ -513,16 +467,13 @@ export function HabitsWorkspace({
                                       ? t("grid.cellCompletedAria", { title: habit.title, date: day.iso })
                                       : t("grid.cellNotCompletedAria", { title: habit.title, date: day.iso })
                                 }
-                                className={`mx-auto grid size-8 place-items-center rounded-lg border transition-all sm:size-9 sm:rounded-xl ${
-                                  isFuture ? "cursor-not-allowed opacity-35" : "hover:scale-105"
+                                className={`mx-auto grid size-8 place-items-center fill-up rounded-lg border bg-bg text-white sm:size-9 sm:rounded-xl ${
+                                  isFuture ? "cursor-not-allowed opacity-35" : "hover:border-accent"
                                 }`}
-                                style={
-                                  done
-                                    ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }
-                                    : { borderColor: "var(--line)", backgroundColor: "var(--bg)" }
-                                }
+                                data-done={done || undefined}
+                                style={{ "--fill": habit.color, borderColor: done ? habit.color : "var(--line)" } as CSSProperties}
                               >
-                                {done && <Check className="size-4 stroke-[3]" aria-hidden="true" />}
+                                <Tick done={done} className="size-4" />
                               </button>
                             </td>
                           );
@@ -581,7 +532,7 @@ export function HabitsWorkspace({
                           <span className="block text-[10px] opacity-70">{day.weekdayInitial}</span>
                           <span
                             className={`inline-grid size-5 place-items-center rounded-full text-[11px] ${
-                              isToday ? "bg-accent font-semibold text-white" : "text-fg"
+                              isToday ? "bg-accent font-semibold text-on-accent" : "text-fg"
                             }`}
                           >
                             {day.dayNum}
@@ -633,16 +584,13 @@ export function HabitsWorkspace({
                                       ? t("grid.cellCompletedAria", { title: habit.title, date: day.iso })
                                       : t("grid.cellNotCompletedAria", { title: habit.title, date: day.iso })
                                 }
-                                className={`mx-auto grid size-6 place-items-center rounded-md border transition-colors ${
+                                className={`mx-auto grid size-6 place-items-center fill-up rounded-md border bg-bg text-white ${
                                   isFuture ? "cursor-not-allowed opacity-30" : ""
                                 }`}
-                                style={
-                                  done
-                                    ? { backgroundColor: habit.color, borderColor: habit.color, color: "#ffffff" }
-                                    : { borderColor: "var(--line)", backgroundColor: "var(--bg)" }
-                                }
+                                data-done={done || undefined}
+                                style={{ "--fill": habit.color, borderColor: done ? habit.color : "var(--line)" } as CSSProperties}
                               >
-                                {done && <Check className="size-3 stroke-[3]" aria-hidden="true" />}
+                                <Tick done={done} className="size-3" />
                               </button>
                             </td>
                           );

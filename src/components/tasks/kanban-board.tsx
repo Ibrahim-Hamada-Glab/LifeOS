@@ -120,7 +120,7 @@ function KanbanCardContent({
               overdue
                 ? "bg-rose-500/15 text-rose-800 dark:text-rose-300"
                 : task.dueDate === today
-                  ? "bg-indigo-500/15 text-accent-fg"
+                  ? "bg-accent/15 text-accent-fg"
                   : "bg-bg text-muted"
             }`}
           >
@@ -150,7 +150,7 @@ function KanbanCardContent({
           <span
             key={tag}
             dir="auto"
-            className="rounded-md bg-indigo-500/10 px-1.5 py-0.5 font-medium text-accent-fg"
+            className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent-fg"
           >
             #{tag}
           </span>
@@ -245,7 +245,7 @@ function KanbanColumn({
       ref={setNodeRef}
       aria-label={t("kanban.columnAria", { label })}
       className={`flex min-h-[24rem] min-w-0 flex-col rounded-2xl border p-3 transition-colors ${
-        isOver ? "border-accent bg-indigo-500/[0.06]" : "border-line bg-bg/60"
+        isOver ? "border-accent bg-accent/[0.06]" : "border-line bg-bg/60"
       }`}
     >
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
@@ -303,7 +303,7 @@ function KanbanColumn({
               <button
                 type="submit"
                 disabled={busy || !draft.trim()}
-                className="h-8 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                className="h-8 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 {t("common:actions.add")}
               </button>
