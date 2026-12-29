@@ -2,7 +2,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { readMigrationFiles } from "drizzle-orm/migrator";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAllData, exportBackup, importBackup, upgradeBackup } from "@/app/api/backup/backup";
@@ -229,7 +228,8 @@ describe("source links after capture", () => {
     const snapshot = { title: "Sign", status: "todo", priority: "medium", dueDate: null };
     const older = {
       ...backup,
-      schemaVersion: readMigrationFiles({ migrationsFolder: "drizzle" }).length - 2,
+      // Schema 9 is right before 0009_source_links, when links only targeted tasks.
+      schemaVersion: 9,
       data: {
         ...backup.data,
         // Back then every link was a synced work item, which always has a snapshot.

@@ -325,3 +325,27 @@ export const externalLinks = sqliteTable(
     ),
   ],
 );
+
+/**
+ * A local copy of Azure DevOps pull requests waiting on the owner's review, rebuilt by every sync,
+ * so backups leave it out. No tenant, because only the owner can connect Azure DevOps.
+ */
+export const pullRequests = sqliteTable(
+  "pullRequests",
+  {
+    id: id(),
+    /** Organization, repository id and pull request number, such as "contoso/repo-id/42". */
+    externalId: text().notNull(),
+    number: integer().notNull(),
+    title: text().notNull(),
+    repository: text().notNull(),
+    author: text().notNull(),
+    url: text().notNull(),
+    createdAt: text().notNull(),
+    syncedAt: text().notNull(),
+  },
+  (t) => [
+    unique("pullRequests_externalId_unq").on(t.externalId),
+    index("pullRequests_createdAt_idx").on(t.createdAt),
+  ],
+);

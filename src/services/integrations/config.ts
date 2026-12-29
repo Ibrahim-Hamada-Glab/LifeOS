@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { calendarEvents, OWNER_TENANT, settings } from "@/db/schema";
+import { calendarEvents, OWNER_TENANT, pullRequests, settings } from "@/db/schema";
 import { EMPTY_ADO_STATE_MAP } from "@/lib/ado-states";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
@@ -22,6 +22,9 @@ export const ADO_CONNECTION_KEYS = {
   pat: `${INTEGRATION_PREFIX}adoPat`,
   targetProjectId: `${INTEGRATION_PREFIX}adoTargetProjectId`,
   syncedAt: `${INTEGRATION_PREFIX}adoSyncedAt`,
+  /** "denied" or "error" when the last sync could not read pull requests. Absent when it could. */
+  prAccess: `${INTEGRATION_PREFIX}adoPrAccess`,
+  refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
   knownStates: `${INTEGRATION_PREFIX}adoKnownStates`,
 } as const;
 export const ADO_PREFERENCE_KEYS = {
@@ -207,9 +210,12 @@ export async function getAzureDevOpsStatePreferences(
 /** Forgets the connection and cached states. Synced tasks, links, and state mapping stay. */
 export async function disconnectAzureDevOps() {
   const db = await getOwnerDb();
-  await db
-    .delete(settings)
-    .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_CONNECTION_KEYS))));
+  await db.batch([
+    db
+      .delete(settings)
+      .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_CONNECTION_KEYS)))),
+    db.delete(pullRequests),
+  ]);
 }
 
 const HINT_CHARS = 8;
@@ -219,6 +225,7 @@ const SECRET_HINT_CHARS = 4;
 /** What the browser may know. The link itself gives anyone read access to the calendar. */
 export async function getPublicIntegrationSettings() {
   const values = await readValues();
+  const prAccess = values.get(ADO_KEYS.prAccess);
   const url = values.get(ICS_URL_KEY);
   const orgUrl = values.get(ADO_KEYS.orgUrl) ?? null;
   const project = values.get(ADO_KEYS.project) ?? null;
@@ -246,6 +253,7 @@ export async function getPublicIntegrationSettings() {
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
       hint: pat ? `…${pat.slice(-PAT_HINT_CHARS)}` : null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
+      prAccess: prAccess === "denied" || prAccess === "error" ? prAccess : null,
       knownStates: knownStates?.states ?? [],
       stateMap: adoScope ? parseStoredStateMap(values.get(ADO_PREFERENCE_KEYS.stateMap), adoScope) : EMPTY_ADO_STATE_MAP,
       excludedStates: adoScope ? parseStoredExcludedStates(values.get(ADO_PREFERENCE_KEYS.excludedStates), adoScope) : [],

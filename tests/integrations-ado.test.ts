@@ -635,11 +635,14 @@ describe("states, mapping, and metadata", () => {
       2: item("Not linked", { "System.State": "Resolved" }),
     };
     const answer = serve([], resolved);
-    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) =>
-      url.pathname.endsWith("/wiql") && String(init.body).includes("[System.State] IN ('Resolved')")
-        ? Response.json({ workItems: [{ id: 1 }, { id: 2 }] })
-        : answer(url, init),
-    );
+    // More items wait in the excluded state than one query returns, so only a query that names #1 finds it.
+    const others = Array.from({ length: 300 }, (_, index) => ({ id: index + 2 }));
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const body = String(init.body);
+      if (!url.pathname.endsWith("/wiql") || !body.includes("[System.State] IN ('Resolved')")) return answer(url, init);
+      const named = body.includes("[System.Id] IN (1)");
+      return Response.json({ workItems: named ? [{ id: 1 }] : [...others, { id: 1 }] });
+    });
     await syncAzureDevOps();
     expect(await listTasks()).toHaveLength(1);
     expect(await taskTitled("Reopened")).toMatchObject({ status: "in_progress", completedAt: null });
@@ -796,22 +799,22 @@ describe("privacy and backup", () => {
       rev: 2,
     });
 
-    // Upgrade from schema 9 (pre-0010, without externalMetadata column) succeeds with externalMetadata: null.
+    // Upgrade from schema 10 (before 0010_external_metadata) succeeds with externalMetadata: null.
     const [link] = backup.data.externalLinks;
-    const { externalMetadata: _meta, ...schema9Link } = link;
-    const schema9Backup = {
+    const { externalMetadata: _meta, ...schema10Link } = link;
+    const schema10Backup = {
       ...backup,
-      schemaVersion: backup.schemaVersion - 1,
-      data: { ...backup.data, externalLinks: [schema9Link] },
+      schemaVersion: 10,
+      data: { ...backup.data, externalLinks: [schema10Link] },
     };
-    const upgraded = await upgradeBackup(schema9Backup);
+    const upgraded = await upgradeBackup(schema10Backup);
     expect(upgraded.externalLinks).toMatchObject([{ externalMetadata: null }]);
-    await importBackup(schema9Backup);
+    await importBackup(schema10Backup);
     expect(Object.values(await listTaskLinks())[0].metadata).toBeUndefined();
 
-    // A backup from before the links table existed (schema 7 / 8 migrations) leaves no link behind.
+    // A backup from before the links table existed (schema 8, before 0008_external_links) leaves no link behind.
     const { externalLinks: _links, ...noLinksData } = backup.data;
-    await importBackup({ ...backup, schemaVersion: backup.schemaVersion - 3, data: noLinksData });
+    await importBackup({ ...backup, schemaVersion: 8, data: noLinksData });
     expect(await listTaskLinks()).toEqual({});
 
     // A hostile link URL or a bad stateColor in externalMetadata is refused.

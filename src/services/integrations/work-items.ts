@@ -1,6 +1,6 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import { externalLinks, OWNER_TENANT, projects, settings, tasks } from "@/db/schema";
+import { externalLinks, OWNER_TENANT, projects, pullRequests, settings, tasks } from "@/db/schema";
 import { isFinishedState, REMOVED_STATE, resolveTaskStatus } from "@/lib/ado-states";
 import { InvalidInputError } from "@/services/errors";
 import { assertLinked, getOwnerDb, getScope } from "@/services/scope";
@@ -285,11 +285,14 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
   if (!PAT_FORMAT.test(pat)) throw new InvalidInputError("This is not a personal access token", "adoTokenInvalid");
   const { targetProjectId } = input;
   // Reading the settings first refuses guests before anything else happens.
-  const { lastSyncedAt } = await getAzureDevOpsConfig();
+  const { config: previousConfig, lastSyncedAt } = await getAzureDevOpsConfig();
   await assertLinked(await getScope(), projects, targetProjectId);
   const { db, syncedAt, items, stateMap, statements } = await pull({ orgUrl, project, pat, targetProjectId }, lastSyncedAt, {
     refreshStates: true,
   });
+  const connectionChanged =
+    previousConfig !== null &&
+    (previousConfig.orgUrl !== orgUrl || previousConfig.project !== project || previousConfig.pat !== pat);
   try {
     await db.batch([
       saveSetting(db, ADO_KEYS.orgUrl, orgUrl),
@@ -301,6 +304,16 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
             .delete(settings)
             .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.targetProjectId))),
       saveSetting(db, ADO_KEYS.syncedAt, syncedAt),
+      // Reset the PR access status and refresh lock whenever a connection is saved.
+      db
+        .delete(settings)
+        .where(
+          and(
+            eq(settings.tenantId, OWNER_TENANT),
+            inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
+          ),
+        ),
+      ...(connectionChanged ? [db.delete(pullRequests)] : []),
       ...statements,
     ]);
   } catch {

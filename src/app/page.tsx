@@ -7,6 +7,7 @@ import { withRequestTimeZone } from "@/lib/timezone";
 import { getTodayFocusMinutes } from "@/services/focus";
 import { listHabitLogs, listHabits } from "@/services/habits";
 import { listConnectedEvents } from "@/services/integrations/calendar-events";
+import { getAdoSyncStatus, listConnectedPullRequests } from "@/services/integrations/pull-requests";
 import { listTaskLinks } from "@/services/integrations/source-links";
 import { listPages } from "@/services/pages";
 import { listProjects } from "@/services/projects";
@@ -18,16 +19,20 @@ export default async function DashboardPage() {
     const today = todayLocal();
     const initialGreeting = greetingForHour(currentHour(now));
 
-    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes, todayEvents, links] = await Promise.all([
-      listTasks(),
-      listHabits(),
-      listHabitLogs(),
-      listProjects(),
-      listPages(),
-      getTodayFocusMinutes(today),
-      isGuest().then((guest) => (guest ? null : listConnectedEvents(today, today))),
-      isGuest().then((guest) => (guest ? null : listTaskLinks())),
-    ]);
+    const guest = await isGuest();
+    const [allTasks, allHabits, allLogs, allProjects, allPages, todayFocusMinutes, todayEvents, links, pullRequests, adoSync] =
+      await Promise.all([
+        listTasks(),
+        listHabits(),
+        listHabitLogs(),
+        listProjects(),
+        listPages(),
+        getTodayFocusMinutes(today),
+        guest ? null : listConnectedEvents(today, today),
+        guest ? null : listTaskLinks(),
+        guest ? null : listConnectedPullRequests(),
+        guest ? null : getAdoSyncStatus(),
+      ]);
 
     // Project only the columns needed by the Dashboard to minimize SSR serialization payload
     const tasks = allTasks.map(
@@ -75,6 +80,8 @@ export default async function DashboardPage() {
           initialProjects={projects}
           initialNotes={notes}
           todayEvents={todayEvents}
+          pullRequests={pullRequests}
+          adoSync={adoSync}
           initialTodayFocusMinutes={todayFocusMinutes}
         />
       </TaskLinksProvider>
