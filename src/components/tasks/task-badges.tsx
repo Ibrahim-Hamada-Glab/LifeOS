@@ -15,20 +15,46 @@ export function TaskLinksProvider({ links, children }: { links: Record<string, T
   return <TaskLinksContext value={links ?? {}}>{children}</TaskLinksContext>;
 }
 
+export function useTaskLinks(): Record<string, TaskLink> {
+  return useContext(TaskLinksContext);
+}
+
 export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string; compact?: boolean }) {
   const { t } = useTranslation("tasks");
   const link = useContext(TaskLinksContext)[taskId];
   if (!link) return null;
 
+  const isAdo = link.provider === "azure_devops";
   const label =
     link.provider === "azure_devops"
       ? t("externalLink.azureDevOps", { number: link.number, state: link.state })
       : t(`externalLink.${link.provider}`);
-  const text = link.provider === "azure_devops" ? `#${link.number}` : link.provider === "teams" ? "Teams" : "Outlook";
+  const stateColor = isAdo ? link.metadata?.stateColor : undefined;
   const className = `inline-flex items-center gap-1 rounded-md border border-line bg-bg font-medium text-muted ${
     compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
   }`;
-  const content = <bdi dir="ltr">{text}</bdi>;
+  const content = isAdo ? (
+    <>
+      {stateColor && (
+        <span
+          className="size-2 shrink-0 rounded-full"
+          style={{ backgroundColor: stateColor }}
+          aria-hidden="true"
+        />
+      )}
+      <bdi dir="ltr">#{link.number}</bdi>
+      {link.state && (
+        <>
+          <span aria-hidden="true">·</span>
+          <bdi dir="auto" className="max-w-[120px] truncate">
+            {link.state}
+          </bdi>
+        </>
+      )}
+    </>
+  ) : (
+    <bdi dir="ltr">{link.provider === "teams" ? "Teams" : "Outlook"}</bdi>
+  );
   // A captured email or message may have no address to open.
   if (!link.url) return <span className={className}>{content}</span>;
   return (

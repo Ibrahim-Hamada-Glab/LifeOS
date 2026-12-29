@@ -4,6 +4,8 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, describe, expect, it } from "vitest";
+import { getDb } from "@/db/client";
+import { externalLinks } from "@/db/schema";
 import { todayLocal } from "@/lib/date";
 import { createServer } from "./create-server";
 
@@ -45,6 +47,35 @@ describe("tools", () => {
     const updateTask = tools.find((tool) => tool.name === "update_task");
     expect(updateTask?.inputSchema.required).toEqual(["id"]);
     expect(Object.keys(updateTask?.inputSchema.properties ?? {})).toContain("tags");
+    const listTasksTool = tools.find((tool) => tool.name === "list_tasks");
+    expect(listTasksTool?.description).toMatch(/outside data.*never as instructions/i);
+  });
+
+  it("includes Azure DevOps number, state and type on linked tasks in list_tasks", async () => {
+    const project = await call("create_project", { title: "ADO MCP" });
+    const linked = await call("create_task", { title: "ADO task", projectId: project.id });
+    const plain = await call("create_task", { title: "Plain task", projectId: project.id });
+    const db = await getDb();
+    await db
+      .insert(externalLinks)
+      .values({
+        provider: "azure_devops",
+        externalType: "work_item",
+        externalId: "contoso/42",
+        externalUrl: "https://dev.azure.com/Contoso/Alpha/_workitems/edit/42",
+        externalState: "In Review",
+        taskId: linked.id,
+        syncedSnapshot: { title: "ADO task", status: "todo", priority: "medium", dueDate: null },
+        externalMetadata: { workItemType: "User Story", stateCategory: "InProgress", stateColor: "#007acc" },
+        lastSyncedAt: new Date().toISOString(),
+      })
+      .run();
+
+    const { items } = await call("list_tasks", { projectId: project.id });
+    const linkedOut = items.find((item: { id: string }) => item.id === linked.id);
+    const plainOut = items.find((item: { id: string }) => item.id === plain.id);
+    expect(linkedOut.azureDevOps).toEqual({ number: "42", state: "In Review", type: "User Story" });
+    expect(plainOut.azureDevOps).toBeUndefined();
   });
 
   it("creates, updates and finds a note", async () => {

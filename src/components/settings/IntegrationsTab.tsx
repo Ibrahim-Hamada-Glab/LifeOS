@@ -8,6 +8,7 @@ import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import type { PublicIntegrationSettings } from "@/services/integrations/config";
 import type { SyncProvider } from "@/services/integrations/sync";
+import { AdoStatesTable } from "./AdoStatesTable";
 
 const BUTTON =
   "shrink-0 rounded-lg border border-line px-3 py-1.5 text-sm font-medium hover:bg-bg disabled:cursor-not-allowed disabled:opacity-60";
@@ -295,6 +296,15 @@ function AzureDevOpsSection(props: SectionProps) {
           {t("integrations.save")}
         </button>
       </form>
+      {connection?.configured && (
+        <AdoStatesTable
+          key={`${connection.orgUrl}/${connection.project}`}
+          knownStates={connection.knownStates}
+          initialStateMap={connection.stateMap}
+          initialExcludedStates={connection.excludedStates}
+          onSettings={props.onSettings}
+        />
+      )}
       <Feedback status={status} error={error} />
     </section>
   );

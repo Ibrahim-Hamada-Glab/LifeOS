@@ -66,6 +66,9 @@ export default {
     searchPlaceholder: "ابحث في المهام...",
     byStatus: "تصفية حسب الحالة",
     allStatuses: "كل الحالات",
+    byAdoState: "تصفية حسب حالة ADO",
+    allAdoStates: "كل حالات ADO",
+    groupByAdoState: "تجميع حسب حالة ADO",
     byPriority: "تصفية حسب الأولوية",
     allPriorities: "كل الأولويات",
     byProject: "تصفية حسب المشروع",
@@ -81,6 +84,7 @@ export default {
     cycleStatusTitle: "انقر لتغيير الحالة",
     editAria: "تعديل «{{title}}»",
     deleteAria: "حذف «{{title}}»",
+    otherTasks: "مهام أخرى",
   },
   notices: {
     added: "تمت إضافة المهمة",
