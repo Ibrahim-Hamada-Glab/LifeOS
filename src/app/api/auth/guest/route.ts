@@ -1,5 +1,8 @@
+// With its extension, like the other modules that read cookies.
+import { cookies } from "next/headers.js";
 import { z } from "zod";
 import { OWNER_TENANT } from "@/db/schema";
+import { loginLanguageFrom } from "@/i18n/login-language";
 import { handle, readBody } from "@/lib/api";
 import { createGuestSession, guestCookie, hashAddress, isGuestModeEnabled } from "@/lib/auth";
 import { findTenantId } from "@/lib/tenant";
@@ -19,6 +22,6 @@ export const POST = handle(async (request) => {
   const current = await findTenantId();
   if (current === OWNER_TENANT || (current && (await isGuestActive(current)))) return { ok: true };
 
-  const id = await createGuest(hashedAddressOf(request));
+  const id = await createGuest(hashedAddressOf(request), loginLanguageFrom(await cookies()));
   return Response.json({ ok: true }, { headers: { "Set-Cookie": guestCookie(createGuestSession(id)) } });
 });

@@ -10,7 +10,7 @@ const override = new AsyncLocalStorage<string>();
 /** Runs work for one tenant, whatever the current request says. */
 export const runAsTenant = <T>(tenantId: string, work: () => T): T => override.run(tenantId, work);
 
-type CookieReader = { get(name: string): { value: string } | undefined };
+export type CookieReader = { get(name: string): { value: string } | undefined };
 
 /** The owner wins when a browser holds both cookies. Null means nobody is logged in. */
 export function tenantFromCookies(store: CookieReader): string | null {

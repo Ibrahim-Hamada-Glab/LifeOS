@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { LifeOSLogo, LifeOSMark } from "@/components/logo";
-import { LANGUAGE_NAMES } from "@/i18n/languages";
+import { LANGUAGE_NAMES, otherLanguage } from "@/i18n/languages";
 import { APP_NAME } from "@/lib/brand";
 import { morePagesFor } from "@/lib/nav";
 import { logOut } from "./log-out";
@@ -28,7 +28,7 @@ export function TopBar({ canLogOut }: { canLogOut: boolean }) {
     useShell();
   const pathname = usePathname();
   const nextTheme = settings.theme === "dark" ? "light" : "dark";
-  const nextLanguage = settings.language === "en" ? "ar" : "en";
+  const nextLanguage = otherLanguage(settings.language);
   const logOutLabel = isGuest ? t("endGuestSession") : t("logOut");
 
   return (

@@ -285,7 +285,7 @@ Quick, with a clean stop and no bounce. Nothing moves unless the owner did somet
 - **The focus line** (`ProgressMark`): the logo fills while a focus session runs. A full logo means it is done.
 - **The day closing** (420ms, `SunsetIcon`): the sun is up while the journal is being written, and sets once it is saved and the owner has left the text. It does not react to every autosave.
 - **The right answer** (220ms): in a lesson, a correct choice fills from the bottom and a wrong one only gets a thicker outline. The code to copy is in `docs/lesson-blocks.md`, because lessons run in their own sandbox.
-- **The thinking mark** (1.2s loop, `ThinkingMark`): only while the assistant works. Nothing else loops.
+- **The thinking mark** (1.2s loop, `ThinkingMark`): while the assistant works, and on the login card when the server takes longer than 200ms. Never add a delay to show it. Nothing else loops.
 - **Easing:** `--ease-stop`, except for the focus line, which is linear, and the thinking mark.
 - With reduced motion, everything appears in its final state.
 

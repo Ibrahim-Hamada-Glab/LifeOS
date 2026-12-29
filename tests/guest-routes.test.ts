@@ -10,10 +10,14 @@ import { POST as logOutRoute } from "@/app/api/auth/logout/route";
 import { GET as cronRoute } from "@/app/api/cron/guests/route";
 import { GET as listTasksRoute } from "@/app/api/tasks/route";
 import { getDb } from "@/db/client";
-import { tasks, tenants } from "@/db/schema";
+import { OWNER_TENANT, tasks, tenants } from "@/db/schema";
 import { GUEST_COOKIE, SESSION_COOKIE, createSession, readGuestSession } from "@/lib/auth";
+import { LOGIN_LANGUAGE_COOKIE } from "@/i18n/login-language";
+import { getServerSettings } from "@/i18n/server";
 import { MAX_GUESTS_PER_ADDRESS } from "@/lib/limits";
+import { runAsTenant } from "@/lib/tenant";
 import { deleteGuest } from "@/services/guests";
+import { getSettings, updateSettings } from "@/services/settings";
 
 /** Stands in for the cookies of a real request, which only exist inside Next.js. */
 const jar = vi.hoisted(() => new Map<string, string>());
@@ -97,6 +101,37 @@ describe("starting a guest", () => {
     for (let i = 0; i < MAX_GUESTS_PER_ADDRESS; i++) expect((await start("203.0.113.2")).status).toBe(200);
     expect((await start("203.0.113.2")).status).toBe(429);
     expect((await start("203.0.113.3")).status).toBe(200);
+  });
+});
+
+describe("the language picked on the login page", () => {
+  const pageLanguage = async () => (await getServerSettings()).settings.language;
+  const saveOwnerLanguage = (language: "en" | "ar") => runAsTenant(OWNER_TENANT, () => updateSettings({ language }));
+
+  afterEach(() => saveOwnerLanguage("en"));
+
+  it("changes the login page without touching the owner's saved language", async () => {
+    await saveOwnerLanguage("ar");
+    expect(await pageLanguage()).toBe("ar");
+    jar.set(LOGIN_LANGUAGE_COOKIE, "en");
+    expect(await pageLanguage()).toBe("en");
+    jar.set(SESSION_COOKIE, createSession());
+    expect(await pageLanguage()).toBe("ar");
+  });
+
+  it("is ignored when the cookie holds something else", async () => {
+    await saveOwnerLanguage("ar");
+    jar.set(LOGIN_LANGUAGE_COOKIE, "fr");
+    expect(await pageLanguage()).toBe("ar");
+    expect((await runAsTenant(await startGuest(), getSettings)).language).toBe("en");
+  });
+
+  it("is where a new guest starts, and what an ended guest sees", async () => {
+    jar.set(LOGIN_LANGUAGE_COOKIE, "ar");
+    const id = await startGuest();
+    expect((await runAsTenant(id, getSettings)).language).toBe("ar");
+    await deleteGuest(id);
+    expect(await pageLanguage()).toBe("ar");
   });
 });
 

@@ -16,6 +16,7 @@ import {
   tasks,
   tenants,
 } from "@/db/schema";
+import type { Language } from "@/i18n/languages";
 import { MAX_ACTIVE_GUESTS, MAX_GUESTS_PER_ADDRESS } from "@/lib/limits";
 import { GuestEndedError, GuestLimitError } from "./errors";
 import { isActiveGuest, isEndedGuest } from "./guest-lifetime";
@@ -35,8 +36,11 @@ async function deleteGuests(which: SQL | undefined): Promise<void> {
 export const deleteGuest = (id: string) => deleteGuests(eq(tenants.id, id));
 export const purgeEndedGuests = () => deleteGuests(isEndedGuest());
 
-/** Starts a guest with sample data and returns its id. Without a known address only the total limit applies. */
-export async function createGuest(ipHash: string | null): Promise<string> {
+/**
+ * Starts a guest with sample data and returns its id. Without a known address only the total limit applies.
+ * Without a language the guest starts in the default one.
+ */
+export async function createGuest(ipHash: string | null, language?: Language): Promise<string> {
   await purgeEndedGuests();
   const db = await getDb();
   const active = (which?: SQL) => sql`(SELECT count(*) FROM ${tenants} WHERE ${and(isActiveGuest(), which)})`;
@@ -48,7 +52,14 @@ export async function createGuest(ipHash: string | null): Promise<string> {
   try {
     // Checked inside the insert, like insertOwn does, so visitors who arrive together cannot pass the limits.
     const idWithRoom = sql<string>`CASE WHEN ${hasRoom} THEN ${id} END`;
-    await db.batch([db.insert(tenants).values({ id: idWithRoom, ipHash }), ...sampleContent(db, id)]);
+    const savedLanguage = language
+      ? [db.insert(settings).values({ tenantId: id, key: "language", value: JSON.stringify(language) })]
+      : [];
+    await db.batch([
+      db.insert(tenants).values({ id: idWithRoom, ipHash }),
+      ...sampleContent(db, id),
+      ...savedLanguage,
+    ]);
   } catch (error) {
     if (isMissingValue(error, "tenants.id")) throw new GuestLimitError();
     throw error;
