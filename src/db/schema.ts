@@ -1,4 +1,4 @@
-import type { SyncedSnapshot } from "@/services/validation";
+import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
 import { sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
@@ -310,6 +310,8 @@ export const externalLinks = sqliteTable(
      * A task field that still equals it was not edited here, so a sync may change it.
      */
     syncedSnapshot: text({ mode: "json" }).$type<SyncedSnapshot>(),
+    /** Optional work item details (type, sprint, tags, state color/category, rev, finishedAt). */
+    externalMetadata: text({ mode: "json" }).$type<ExternalMetadata>(),
     lastSyncedAt: text().notNull(),
   },
   (t) => [

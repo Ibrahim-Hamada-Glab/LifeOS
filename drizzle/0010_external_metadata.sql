@@ -1,0 +1,1 @@
+ALTER TABLE `externalLinks` ADD `externalMetadata` text;

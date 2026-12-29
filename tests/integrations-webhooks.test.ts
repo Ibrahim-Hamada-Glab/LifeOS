@@ -222,9 +222,9 @@ describe("source links after capture", () => {
     expect(await links()).toHaveLength(2);
     expect(await getWebhookSecret()).not.toBeNull();
 
-    // The layout before this version, which could only link tasks.
+    // The layout before migration 0009, which could only link tasks and had no externalMetadata column.
     const [link] = backup.data.externalLinks.filter((row) => row.taskId);
-    const { taskId, inboxItemId: _inbox, pageId: _page, ...rest } = link;
+    const { taskId, inboxItemId: _inbox, pageId: _page, externalMetadata: _meta, ...rest } = link;
     const snapshot = { title: "Sign", status: "todo", priority: "medium", dueDate: null };
     const older = {
       ...backup,

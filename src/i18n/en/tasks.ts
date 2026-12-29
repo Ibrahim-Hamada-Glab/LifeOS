@@ -54,6 +54,9 @@ export default {
     searchPlaceholder: "Search tasks...",
     byStatus: "Filter by status",
     allStatuses: "All statuses",
+    byAdoState: "Filter by ADO state",
+    allAdoStates: "All ADO states",
+    groupByAdoState: "Group by ADO state",
     byPriority: "Filter by priority",
     allPriorities: "All priorities",
     byProject: "Filter by project",
@@ -69,6 +72,7 @@ export default {
     cycleStatusTitle: "Click to cycle status",
     editAria: 'Edit "{{title}}"',
     deleteAria: 'Delete "{{title}}"',
+    otherTasks: "Other tasks",
   },
   notices: {
     added: "Task added",

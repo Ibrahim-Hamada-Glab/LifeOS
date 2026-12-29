@@ -1,14 +1,22 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { calendarEvents, OWNER_TENANT, pullRequests, settings } from "@/db/schema";
+import { EMPTY_ADO_STATE_MAP } from "@/lib/ado-states";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
+import {
+  parseStoredExcludedStates,
+  parseStoredKnownStates,
+  parseStoredStateMap,
+  type AdoKnownStates,
+  type AdoStateMap,
+} from "./ado-states";
 
 /** Keys under this prefix hold secrets: never exported in a backup, and kept on import. */
 export const INTEGRATION_PREFIX = "integration.";
 export const ICS_URL_KEY = `${INTEGRATION_PREFIX}outlookIcsUrl`;
 export const ICS_SYNCED_KEY = `${INTEGRATION_PREFIX}outlookSyncedAt`;
-export const ADO_KEYS = {
+export const ADO_CONNECTION_KEYS = {
   orgUrl: `${INTEGRATION_PREFIX}adoOrgUrl`,
   project: `${INTEGRATION_PREFIX}adoProject`,
   pat: `${INTEGRATION_PREFIX}adoPat`,
@@ -17,7 +25,13 @@ export const ADO_KEYS = {
   /** "denied" or "error" when the last sync could not read pull requests. Absent when it could. */
   prAccess: `${INTEGRATION_PREFIX}adoPrAccess`,
   refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
+  knownStates: `${INTEGRATION_PREFIX}adoKnownStates`,
 } as const;
+export const ADO_PREFERENCE_KEYS = {
+  stateMap: `${INTEGRATION_PREFIX}adoStateMap`,
+  excludedStates: `${INTEGRATION_PREFIX}adoExcludedStates`,
+} as const;
+export const ADO_KEYS = { ...ADO_CONNECTION_KEYS, ...ADO_PREFERENCE_KEYS } as const;
 export const WEBHOOK_SECRET_KEY = `${INTEGRATION_PREFIX}webhookSecret`;
 export const TEAMS_KEYS = {
   webhookUrl: `${INTEGRATION_PREFIX}teamsWebhookUrl`,
@@ -178,13 +192,28 @@ export async function getAzureDevOpsConfig(): Promise<{ config: AzureDevOpsConfi
   };
 }
 
-/** Forgets the connection. Synced tasks and their links stay, so connecting again adds no copies. */
+/** Reads the saved state mapping, exclusions and cached state list for a given organization and project. */
+export async function getAzureDevOpsStatePreferences(
+  orgUrl: string,
+  project: string,
+): Promise<{ stateMap: AdoStateMap; excludedStates: string[]; knownStates: AdoKnownStates | null }> {
+  const values = await readValues();
+  const { organization } = assertAzureOrgUrl(orgUrl);
+  const scope = { organization, project };
+  return {
+    stateMap: parseStoredStateMap(values.get(ADO_PREFERENCE_KEYS.stateMap), scope),
+    excludedStates: parseStoredExcludedStates(values.get(ADO_PREFERENCE_KEYS.excludedStates), scope),
+    knownStates: parseStoredKnownStates(values.get(ADO_CONNECTION_KEYS.knownStates), scope),
+  };
+}
+
+/** Forgets the connection and cached states. Synced tasks, links, and state mapping stay. */
 export async function disconnectAzureDevOps() {
   const db = await getOwnerDb();
   await db.batch([
     db
       .delete(settings)
-      .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_KEYS)))),
+      .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_CONNECTION_KEYS)))),
     db.delete(pullRequests),
   ]);
 }
@@ -198,9 +227,14 @@ export async function getPublicIntegrationSettings() {
   const values = await readValues();
   const prAccess = values.get(ADO_KEYS.prAccess);
   const url = values.get(ICS_URL_KEY);
+  const orgUrl = values.get(ADO_KEYS.orgUrl) ?? null;
+  const project = values.get(ADO_KEYS.project) ?? null;
   const pat = values.get(ADO_KEYS.pat);
   const secret = values.get(WEBHOOK_SECRET_KEY);
   const teamsUrl = values.get(TEAMS_KEYS.webhookUrl);
+  const adoScope =
+    pat !== undefined && orgUrl && project ? { organization: assertAzureOrgUrl(orgUrl).organization, project } : null;
+  const knownStates = adoScope ? parseStoredKnownStates(values.get(ADO_CONNECTION_KEYS.knownStates), adoScope) : null;
   return {
     webhook: {
       configured: secret !== undefined,
@@ -214,12 +248,15 @@ export async function getPublicIntegrationSettings() {
     },
     azureDevOps: {
       configured: pat !== undefined,
-      orgUrl: values.get(ADO_KEYS.orgUrl) ?? null,
-      project: values.get(ADO_KEYS.project) ?? null,
+      orgUrl,
+      project,
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
       hint: pat ? `…${pat.slice(-PAT_HINT_CHARS)}` : null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
       prAccess: prAccess === "denied" || prAccess === "error" ? prAccess : null,
+      knownStates: knownStates?.states ?? [],
+      stateMap: adoScope ? parseStoredStateMap(values.get(ADO_PREFERENCE_KEYS.stateMap), adoScope) : EMPTY_ADO_STATE_MAP,
+      excludedStates: adoScope ? parseStoredExcludedStates(values.get(ADO_PREFERENCE_KEYS.excludedStates), adoScope) : [],
     },
     outlook: {
       configured: url !== undefined,

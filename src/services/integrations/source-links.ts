@@ -1,6 +1,7 @@
 import { isNotNull } from "drizzle-orm";
 import { externalLinks, type LINK_PROVIDERS } from "@/db/schema";
 import { getOwnerDb } from "@/services/scope";
+import type { ExternalMetadata } from "@/services/validation";
 
 export type TaskLink = {
   provider: (typeof LINK_PROVIDERS)[number];
@@ -8,6 +9,7 @@ export type TaskLink = {
   number: string;
   url: string | null;
   state: string;
+  metadata?: ExternalMetadata;
 };
 
 /** What each synced or captured task came from, by task id. */
@@ -22,6 +24,7 @@ export async function listTaskLinks(): Promise<Record<string, TaskLink>> {
         number: row.provider === "azure_devops" ? row.externalId.slice(row.externalId.lastIndexOf("/") + 1) : "",
         url: row.externalUrl,
         state: row.externalState,
+        ...(row.externalMetadata ? { metadata: row.externalMetadata } : {}),
       },
     ]),
   );
