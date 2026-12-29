@@ -75,6 +75,5 @@ export default {
   },
   pullRequests: {
     title: "طلبات الدمج",
-    openAria: "فتح طلب الدمج #{{number}} في Azure DevOps",
   },
 };

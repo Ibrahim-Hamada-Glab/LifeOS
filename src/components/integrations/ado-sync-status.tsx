@@ -46,6 +46,14 @@ export function AdoSyncStatus({
   const [nowMs, setNowMs] = useState(initialNowMs);
   const [syncing, setSyncing] = useState<"auto" | "manual" | null>(null);
   const autoRanRef = useRef(false);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSyncedAt(adoSync?.lastSyncedAt ?? null);
@@ -82,14 +90,14 @@ export function AdoSyncStatus({
     if (Number.isFinite(lastMs) && Date.now() - lastMs <= STALE_MS) return;
 
     autoRanRef.current = true;
-    let cancelled = false;
     setSyncing("auto");
+    // This runs once, so new props or a Strict Mode rerun must not drop its result: only leaving the page does.
     void apiFetch<AutoSyncResponse>("/api/integrations/sync", {
       method: "POST",
       body: { provider: "azure_devops", ifStale: true },
     })
       .then((result) => {
-        if (cancelled) return;
+        if (!mountedRef.current) return;
         if (!result.skipped) {
           if (result.azureDevOps?.syncedAt) setSyncedAt(result.azureDevOps.syncedAt);
           setNowMs(Date.now());
@@ -102,11 +110,8 @@ export function AdoSyncStatus({
         // A failed automatic refresh stays quiet and keeps the previous "Synced X ago" text.
       })
       .finally(() => {
-        if (!cancelled) setSyncing((current) => (current === "auto" ? null : current));
+        if (mountedRef.current) setSyncing(null);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [adoSync, router]);
 
   if (!adoSync) return null;

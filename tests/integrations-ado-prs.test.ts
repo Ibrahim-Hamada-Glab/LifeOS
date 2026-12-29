@@ -133,7 +133,7 @@ afterAll(async () => {
 });
 
 describe("pull request sync", () => {
-  it("filters to direct vote-0 non-draft PRs by others, builds web URLs, and caches identity", async () => {
+  it("filters to direct vote-0 non-draft PRs by others, builds web URLs, and looks up the identity", async () => {
     const fetched = stubAzure({
       prs: [
         makePr(10, {
@@ -172,12 +172,6 @@ describe("pull request sync", () => {
     expect(prUrl.searchParams.get("$top")).toBe("100");
     expect(prUrl.searchParams.get("$skip")).toBe("0");
 
-    // Second sync reuses cached identity and skips connectionData.
-    fetched.mockClear();
-    await syncPullRequests();
-    expect(fetched.mock.calls.map(([u]) => new URL(String(u)).pathname)).toEqual([
-      "/Contoso/Alpha%20Team/_apis/git/pullrequests",
-    ]);
   });
 
   it("pages with $skip in chunks of 100 and stops at 200", async () => {
@@ -223,28 +217,23 @@ describe("pull request sync", () => {
     expect(await listPullRequests()).toHaveLength(1);
 
     // Now PR access is denied, while work items continue to sync.
-    const fetched = stubAzure({
+    stubAzure({
       workItems: { 1: workItem("Updated task") },
       ...denial,
     });
-    // Reset userId so connectionData denial case exercises connectionData too.
-    if ("connectionDataResponse" in denial) {
-      await (await getDb())
-        .delete(settings)
-        .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.userId)));
-    }
     const synced = await syncIntegrations("azure_devops");
     expect(synced.azureDevOps).toMatchObject({ items: 1, pullRequests: 0 });
     expect((await listTasks())[0]?.title).toBe("Updated task");
     expect(await listPullRequests()).toEqual([]);
     expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBe("denied");
 
-    // Subsequent syncs skip PR API calls while denied and keep work item sync working.
-    fetched.mockClear();
+    // Adding Code (Read) to the same token is enough: the next sync works without reconnecting.
+    stubAzure({ prs: [makePr(10)], workItems: { 1: workItem("Updated task") } });
     await syncIntegrations("azure_devops");
-    expect(fetched.mock.calls.some(([u]) => String(u).includes("/git/pullrequests"))).toBe(false);
+    expect((await listPullRequests()).map((pr) => pr.number)).toEqual([10]);
+    expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBeNull();
 
-    // Connecting via the settings route resets identity and prAccess, so a token with Code (Read) works again.
+    // Reconnecting through the settings route loads the new token's pull requests.
     const newId = "99999999-8888-7777-6666-555555555555";
     stubAzure({
       userId: newId,
@@ -276,7 +265,24 @@ describe("pull request sync", () => {
     const synced = await syncIntegrations("azure_devops");
     expect(synced.azureDevOps).toMatchObject({ items: 1, pullRequests: null });
     expect((await listPullRequests()).map((pr) => pr.number)).toEqual([7]);
+    expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBe("error");
+
+    // The next successful sync clears the message.
+    stubAzure({ prs: [makePr(8)], workItems: { 1: workItem("Task") } });
+    await syncIntegrations("azure_devops");
+    expect((await listPullRequests()).map((pr) => pr.number)).toEqual([8]);
     expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBeNull();
+  });
+
+  it("uses the identity of the current token on every sync", async () => {
+    stubAzure({ prs: [makePr(7)] });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    await syncPullRequests();
+
+    const otherId = "99999999-8888-7777-6666-555555555555";
+    stubAzure({ userId: otherId, prs: [makePr(7), makePr(8, { reviewers: [{ id: otherId, vote: 0 }] })] });
+    await syncPullRequests();
+    expect((await listPullRequests()).map((pr) => pr.number)).toEqual([8]);
   });
 
   it("leaves pull requests out of backups and clears them on disconnect and clearAllData", async () => {
@@ -336,6 +342,9 @@ describe("automatic stale refresh", () => {
       if (url.pathname.endsWith("/workitemsbatch")) {
         const { ids } = JSON.parse(String(init?.body)) as { ids: number[] };
         return Response.json({ value: ids.map((id) => ({ id, fields: workItem("Refreshed") })) });
+      }
+      if (url.pathname.endsWith("/connectionData")) {
+        return Response.json({ authenticatedUser: { id: MY_ID } });
       }
       if (url.pathname.endsWith("/git/pullrequests")) {
         return Response.json({ value: [makePr(2)] });

@@ -63,6 +63,5 @@ export default {
   },
   pullRequests: {
     title: "Pull requests",
-    openAria: "Open pull request #{{number}} in Azure DevOps",
   },
 } as const;

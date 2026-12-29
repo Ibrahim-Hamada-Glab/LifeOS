@@ -251,9 +251,9 @@ function AzureDevOpsSection(props: SectionProps) {
           onDisconnect={disconnect}
         />
       )}
-      {connection?.configured && connection.prAccess === "denied" && (
+      {connection?.configured && connection.prAccess && (
         <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-          {t("integrations.azureDevOps.prAccessDenied")}
+          {t(connection.prAccess === "denied" ? "integrations.azureDevOps.prAccessDenied" : "integrations.azureDevOps.prAccessError")}
         </p>
       )}
       <form onSubmit={submit} className="space-y-2">

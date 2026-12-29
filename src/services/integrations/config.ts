@@ -14,7 +14,7 @@ export const ADO_KEYS = {
   pat: `${INTEGRATION_PREFIX}adoPat`,
   targetProjectId: `${INTEGRATION_PREFIX}adoTargetProjectId`,
   syncedAt: `${INTEGRATION_PREFIX}adoSyncedAt`,
-  userId: `${INTEGRATION_PREFIX}adoUserId`,
+  /** "denied" or "error" when the last sync could not read pull requests. Absent when it could. */
   prAccess: `${INTEGRATION_PREFIX}adoPrAccess`,
   refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
 } as const;
@@ -196,6 +196,7 @@ const SECRET_HINT_CHARS = 4;
 /** What the browser may know. The link itself gives anyone read access to the calendar. */
 export async function getPublicIntegrationSettings() {
   const values = await readValues();
+  const prAccess = values.get(ADO_KEYS.prAccess);
   const url = values.get(ICS_URL_KEY);
   const pat = values.get(ADO_KEYS.pat);
   const secret = values.get(WEBHOOK_SECRET_KEY);
@@ -218,7 +219,7 @@ export async function getPublicIntegrationSettings() {
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
       hint: pat ? `…${pat.slice(-PAT_HINT_CHARS)}` : null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
-      prAccess: values.get(ADO_KEYS.prAccess) === "denied" ? ("denied" as const) : null,
+      prAccess: prAccess === "denied" || prAccess === "error" ? prAccess : null,
     },
     outlook: {
       configured: url !== undefined,

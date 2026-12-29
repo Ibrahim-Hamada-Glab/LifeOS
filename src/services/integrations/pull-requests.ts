@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { OWNER_TENANT, pullRequests, settings } from "@/db/schema";
 import { MAX_TITLE } from "@/lib/limits";
@@ -167,25 +167,17 @@ export type PullRequestSyncResult = {
 
 /**
  * Replaces the cached pull requests waiting on the owner's review in one transaction.
- * Access denial turns only this part off; temporary failures keep the previous cache.
+ * Access denial clears the cache and temporary failures keep it. Both are saved for Settings to show,
+ * and neither fails the work item sync. Every sync tries again, since a token's scopes can be changed in place.
  */
 export async function syncPullRequests(): Promise<PullRequestSyncResult> {
   const db = await getOwnerDb();
   const { config } = await getAzureDevOpsConfig();
   if (!config) throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
 
-  const stored = await db
-    .select()
-    .from(settings)
-    .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, [ADO_KEYS.userId, ADO_KEYS.prAccess])))
-    .all();
-  const map = new Map(stored.map((row) => [row.key, row.value]));
-  if (map.get(ADO_KEYS.prAccess) === "denied") {
-    return { pullRequests: 0, access: "denied" };
-  }
-
   try {
-    const userId = map.get(ADO_KEYS.userId) || (await fetchUserId(config));
+    // Not cached: a sync that outlives a reconnect could save the previous token's identity.
+    const userId = await fetchUserId(config);
     const syncedAt = new Date().toISOString();
     const rows = await fetchWaitingPullRequests(config, userId, syncedAt);
     const upserts = Array.from({ length: Math.ceil(rows.length / INSERT_CHUNK) }, (_, index) =>
@@ -211,7 +203,6 @@ export async function syncPullRequests(): Promise<PullRequestSyncResult> {
         ? db.delete(pullRequests).where(notInArray(pullRequests.externalId, externalIds))
         : db.delete(pullRequests);
     await db.batch([
-      upsertSetting(db, ADO_KEYS.userId, userId),
       db.delete(settings).where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.prAccess))),
       ...upserts,
       prune,
@@ -219,13 +210,10 @@ export async function syncPullRequests(): Promise<PullRequestSyncResult> {
     return { pullRequests: rows.length, access: "ok" };
   } catch (error) {
     if (error instanceof InvalidInputError && error.code === "adoAuthFailed") {
-      await db.batch([
-        db.delete(pullRequests),
-        db.delete(settings).where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.userId))),
-        upsertSetting(db, ADO_KEYS.prAccess, "denied"),
-      ]);
+      await db.batch([db.delete(pullRequests), upsertSetting(db, ADO_KEYS.prAccess, "denied")]);
       return { pullRequests: 0, access: "denied" };
     }
+    await upsertSetting(db, ADO_KEYS.prAccess, "error").run();
     return { pullRequests: null, access: "error" };
   }
 }

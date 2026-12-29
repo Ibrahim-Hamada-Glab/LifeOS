@@ -180,13 +180,13 @@ export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
             .delete(settings)
             .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.targetProjectId))),
       saveSetting(db, ADO_KEYS.syncedAt, syncedAt),
-      // Reset cached identity, PR access status and refresh lock whenever a connection is saved.
+      // Reset the PR access status and refresh lock whenever a connection is saved.
       db
         .delete(settings)
         .where(
           and(
             eq(settings.tenantId, OWNER_TENANT),
-            inArray(settings.key, [ADO_KEYS.userId, ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
+            inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
           ),
         ),
       ...(connectionChanged ? [db.delete(pullRequests)] : []),

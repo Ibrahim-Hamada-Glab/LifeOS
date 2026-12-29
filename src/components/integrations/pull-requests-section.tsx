@@ -46,7 +46,6 @@ export function PullRequestsSection({
                 href={pr.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={t("pullRequests.openAria", { number: pr.number })}
                 className="group inline-flex max-w-full items-baseline gap-1.5 text-sm font-medium text-fg hover:text-accent-fg"
               >
                 <span className="shrink-0 font-mono text-xs text-muted group-hover:text-accent-fg" dir="ltr">
