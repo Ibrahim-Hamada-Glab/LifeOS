@@ -5,6 +5,7 @@ import { getServerT } from "@/i18n/server";
 import { todayLocal } from "@/lib/date";
 import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
+import { getAdoSyncStatus, listConnectedPullRequests } from "@/services/integrations/pull-requests";
 import { listTaskLinks } from "@/services/integrations/source-links";
 import { listProjects } from "@/services/projects";
 import { listTags } from "@/services/tags";
@@ -22,12 +23,16 @@ type TasksPageProps = {
 export default async function TasksPage({ searchParams }: TasksPageProps) {
   return withRequestTimeZone(async () => {
     const params = await searchParams;
+    const now = new Date();
     const today = todayLocal();
-    const [tasks, allProjects, tags, links] = await Promise.all([
+    const guest = await isGuest();
+    const [tasks, allProjects, tags, links, pullRequests, adoSync] = await Promise.all([
       listTasks(),
       listProjects(),
       listTags(),
-      isGuest().then((guest) => (guest ? null : listTaskLinks())),
+      guest ? null : listTaskLinks(),
+      guest ? null : listConnectedPullRequests(),
+      guest ? null : getAdoSyncStatus(),
     ]);
     const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
 
@@ -35,6 +40,7 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
       <TaskLinksProvider links={links}>
         <TasksWorkspace
           today={today}
+          initialNowMs={now.getTime()}
           initialTasks={tasks}
           initialProjects={projects}
           initialTags={tags}
@@ -42,6 +48,8 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
           initialTagFilter={params.tag ?? ""}
           initialProjectFilter={params.project ?? ""}
           initialView={params.view === "kanban" ? "kanban" : "list"}
+          pullRequests={pullRequests}
+          adoSync={adoSync}
         />
       </TaskLinksProvider>
     );

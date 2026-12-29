@@ -16,10 +16,13 @@ import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { registerTag } from "@/components/dashboard/ui-utils";
 import { useFocusTimer } from "@/components/focus/focus-context";
+import { AdoSyncStatus, type AdoSyncInfo } from "@/components/integrations/ado-sync-status";
+import { PullRequestsSection } from "@/components/integrations/pull-requests-section";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
 import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
+import type { PullRequestView } from "@/services/integrations/pull-requests";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
 import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
@@ -42,6 +45,7 @@ type ViewMode = "list" | "kanban";
 
 export function TasksWorkspace({
   today,
+  initialNowMs,
   initialTasks,
   initialProjects,
   initialTags,
@@ -49,8 +53,11 @@ export function TasksWorkspace({
   initialTagFilter,
   initialProjectFilter,
   initialView,
+  pullRequests,
+  adoSync,
 }: {
   today: string;
+  initialNowMs: number;
   initialTasks: TaskItem[];
   initialProjects: TaskProjectOption[];
   initialTags: TaskTagOption[];
@@ -58,6 +65,8 @@ export function TasksWorkspace({
   initialTagFilter: string;
   initialProjectFilter: string;
   initialView: ViewMode;
+  pullRequests: PullRequestView[] | null;
+  adoSync: AdoSyncInfo | null;
 }) {
   const { t } = useTranslation(["tasks", "common"]);
   const tRef = useRef(t);
@@ -395,35 +404,40 @@ export function TasksWorkspace({
           <p className="mt-0.5 text-sm text-muted">{t("subtitle")}</p>
         </div>
 
-        <div
-          role="group"
-          aria-label={t("viewModeAria")}
-          className="inline-flex self-start rounded-xl border border-line bg-surface p-1 text-sm font-medium"
-        >
-          <button
-            type="button"
-            onClick={() => setView("list")}
-            aria-pressed={view === "list"}
-            className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              view === "list" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
-            }`}
+        <div className="flex flex-wrap items-center gap-3 self-start">
+          <AdoSyncStatus adoSync={adoSync} initialNowMs={initialNowMs} />
+          <div
+            role="group"
+            aria-label={t("viewModeAria")}
+            className="inline-flex rounded-xl border border-line bg-surface p-1 text-sm font-medium"
           >
-            <List className="size-4" aria-hidden="true" />
-            <span>{t("views.list")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setView("kanban")}
-            aria-pressed={view === "kanban"}
-            className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
-              view === "kanban" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
-            }`}
-          >
-            <Columns3 className="size-4" aria-hidden="true" />
-            <span>{t("views.kanban")}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              aria-pressed={view === "list"}
+              className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
+                view === "list" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              <List className="size-4" aria-hidden="true" />
+              <span>{t("views.list")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("kanban")}
+              aria-pressed={view === "kanban"}
+              className={`inline-flex h-9 items-center gap-2 rounded-lg px-3.5 ${
+                view === "kanban" ? "bg-accent/15 text-accent-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              <Columns3 className="size-4" aria-hidden="true" />
+              <span>{t("views.kanban")}</span>
+            </button>
+          </div>
         </div>
       </header>
+
+      <PullRequestsSection pullRequests={pullRequests} variant="tasks" />
 
       {/* Quick-Add Bar */}
       <form

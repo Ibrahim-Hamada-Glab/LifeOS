@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { calendarEvents, OWNER_TENANT, settings } from "@/db/schema";
+import { calendarEvents, OWNER_TENANT, pullRequests, settings } from "@/db/schema";
 import { InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 
@@ -14,6 +14,9 @@ export const ADO_KEYS = {
   pat: `${INTEGRATION_PREFIX}adoPat`,
   targetProjectId: `${INTEGRATION_PREFIX}adoTargetProjectId`,
   syncedAt: `${INTEGRATION_PREFIX}adoSyncedAt`,
+  userId: `${INTEGRATION_PREFIX}adoUserId`,
+  prAccess: `${INTEGRATION_PREFIX}adoPrAccess`,
+  refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
 } as const;
 export const WEBHOOK_SECRET_KEY = `${INTEGRATION_PREFIX}webhookSecret`;
 export const TEAMS_KEYS = {
@@ -178,9 +181,12 @@ export async function getAzureDevOpsConfig(): Promise<{ config: AzureDevOpsConfi
 /** Forgets the connection. Synced tasks and their links stay, so connecting again adds no copies. */
 export async function disconnectAzureDevOps() {
   const db = await getOwnerDb();
-  await db
-    .delete(settings)
-    .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_KEYS))));
+  await db.batch([
+    db
+      .delete(settings)
+      .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_KEYS)))),
+    db.delete(pullRequests),
+  ]);
 }
 
 const HINT_CHARS = 8;
@@ -212,6 +218,7 @@ export async function getPublicIntegrationSettings() {
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
       hint: pat ? `…${pat.slice(-PAT_HINT_CHARS)}` : null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
+      prAccess: values.get(ADO_KEYS.prAccess) === "denied" ? ("denied" as const) : null,
     },
     outlook: {
       configured: url !== undefined,

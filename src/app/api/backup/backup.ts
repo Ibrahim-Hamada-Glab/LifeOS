@@ -38,8 +38,8 @@ const ALL_TABLES = Object.values<unknown>(schema)
   .map((table) => ({ name: getTableName(table), table, tenantColumn: getTableColumns(table).tenantId }));
 const TENANTS = getTableName(schema.tenants);
 const TENANT_COLUMN = "tenantId";
-/** A copy of an outside calendar, rebuilt by syncing, with meeting links that should not leave this database. */
-const CACHE_TABLES = new Set<string>([getTableName(schema.calendarEvents)]);
+/** Local copies of outside feeds, rebuilt by syncing, that should not leave this database. */
+const CACHE_TABLES = new Set<string>([getTableName(schema.calendarEvents), getTableName(schema.pullRequests)]);
 /** Everything a backup holds. Tenants are left out, because a backup only covers the owner. */
 const TABLES = ALL_TABLES.filter(({ name }) => name !== TENANTS && !CACHE_TABLES.has(name));
 type BackupTable = (typeof TABLES)[number];
@@ -270,6 +270,7 @@ export async function clearAllData() {
   const { key, tenantId } = schema.settings;
   await replaceContent(db, [
     db.delete(schema.calendarEvents),
+    db.delete(schema.pullRequests),
     db.delete(schema.settings).where(and(eq(tenantId, schema.OWNER_TENANT), ne(key, SEEDED_KEY))),
   ]);
 }

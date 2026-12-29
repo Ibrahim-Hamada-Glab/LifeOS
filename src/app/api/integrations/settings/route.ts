@@ -10,6 +10,7 @@ import {
   saveTeamsConfig,
   setIcsUrl,
 } from "@/services/integrations/config";
+import { syncPullRequests } from "@/services/integrations/pull-requests";
 import { connectAndSyncAzureDevOps } from "@/services/integrations/work-items";
 import { idSchema } from "@/services/validation";
 
@@ -53,7 +54,8 @@ export const PATCH = handle(async (request) => {
       return getPublicIntegrationSettings();
     }
     const { items } = await connectAndSyncAzureDevOps(patch.azureDevOps);
-    return { ...(await getPublicIntegrationSettings()), items };
+    const { pullRequests } = await syncPullRequests();
+    return { ...(await getPublicIntegrationSettings()), items, pullRequests };
   }
   if (patch.icsUrl === null) {
     await setIcsUrl(null);

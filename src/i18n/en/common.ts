@@ -46,4 +46,23 @@ export default {
     none: "None",
     today: "Today",
   },
+  adoSync: {
+    syncedJustNow: "Synced just now",
+    syncedMinutesAgo_one: "Synced {{count}}m ago",
+    syncedMinutesAgo_other: "Synced {{count}}m ago",
+    syncedHoursAgo_one: "Synced {{count}}h ago",
+    syncedHoursAgo_other: "Synced {{count}}h ago",
+    syncedDaysAgo_one: "Synced {{count}}d ago",
+    syncedDaysAgo_other: "Synced {{count}}d ago",
+    syncedOn: "Synced {{date}}",
+    neverSynced: "Not synced yet",
+    refresh: "Refresh",
+    refreshAria: "Refresh Azure DevOps",
+    refreshing: "Syncing…",
+    error: "Could not sync Azure DevOps.",
+  },
+  pullRequests: {
+    title: "Pull requests",
+    openAria: "Open pull request #{{number}} in Azure DevOps",
+  },
 } as const;

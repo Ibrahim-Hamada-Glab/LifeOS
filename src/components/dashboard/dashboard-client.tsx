@@ -12,6 +12,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { EventList } from "@/components/calendar/event-list";
+import { AdoSyncStatus, type AdoSyncInfo } from "@/components/integrations/ado-sync-status";
+import { PullRequestsSection } from "@/components/integrations/pull-requests-section";
 import { TaskCheck, Tick } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
 import { greetingForHour, type GreetingPeriod } from "@/components/dashboard/ui-utils";
@@ -27,6 +29,7 @@ import { apiFetch } from "@/lib/client-api";
 import { currentHour, msUntilNextMinute } from "@/lib/date";
 import { useSlidingRows } from "@/lib/motion";
 import type { CalendarEventView } from "@/services/integrations/calendar-events";
+import type { PullRequestView } from "@/services/integrations/pull-requests";
 
 export type DashboardTask = {
   id: string;
@@ -92,6 +95,10 @@ type DashboardProps = {
   initialTodayFocusMinutes: number;
   /** Null when no calendar is connected, and for guests. */
   todayEvents: CalendarEventView[] | null;
+  /** Null when Azure DevOps is not connected, and for guests. */
+  pullRequests: PullRequestView[] | null;
+  /** Null when Azure DevOps is not connected, and for guests. */
+  adoSync: AdoSyncInfo | null;
 };
 
 const PRIORITY_RANK: Record<DashboardTask["priority"], number> = { high: 0, medium: 1, low: 2 };
@@ -123,6 +130,8 @@ export function DashboardClient({
   initialNotes,
   initialTodayFocusMinutes,
   todayEvents,
+  pullRequests,
+  adoSync,
 }: DashboardProps) {
   const { t } = useTranslation(["dashboard", "tasks", "focus", "common"]);
   const fmt = useFormat();
@@ -424,6 +433,11 @@ export function DashboardClient({
                 <Timer className="size-3.5" aria-hidden="true" />
                 <bdi>{t("focusTodayStat", { duration: formatFocusDuration(t, displayedFocusMinutes) })}</bdi>
               </span>
+              {adoSync && (
+                <div className="ms-auto">
+                  <AdoSyncStatus adoSync={adoSync} initialNowMs={initialNowMs} />
+                </div>
+              )}
             </div>
             <h1 className="mt-1 text-3xl leading-tight font-bold sm:text-5xl sm:leading-tight rtl:leading-normal">
               {formatHeadingDate(today)}
@@ -442,6 +456,8 @@ export function DashboardClient({
           )}
         </section>
       )}
+
+      <PullRequestsSection pullRequests={pullRequests} variant="dashboard" />
 
       {/* 2-Column Responsive Grid */}
       <div className="grid grid-cols-1 gap-x-14 gap-y-8 lg:grid-cols-[3fr_2fr]">

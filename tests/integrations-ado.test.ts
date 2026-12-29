@@ -273,9 +273,9 @@ describe("privacy", () => {
     expect((await getAzureDevOpsConfig()).config?.pat).toBe(PAT);
     expect(Object.keys(await listTaskLinks())).toHaveLength(1);
 
-    // A backup from before the links table existed leaves no link behind.
+    // A backup from before the links table existed (schema 8, before 0008_external_links) leaves no link behind.
     const { externalLinks: _links, ...data } = backup.data;
-    await importBackup({ ...backup, schemaVersion: backup.schemaVersion - 2, data });
+    await importBackup({ ...backup, schemaVersion: 8, data });
     expect(await listTaskLinks()).toEqual({});
 
     const [link] = backup.data.externalLinks;

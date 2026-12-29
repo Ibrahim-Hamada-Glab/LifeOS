@@ -32,7 +32,7 @@ describe("tools", () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
-        "get_today_summary", "search_all", "list_calendar_events", "sync_integrations",
+        "get_today_summary", "search_all", "list_calendar_events", "list_pull_requests", "sync_integrations",
         "list_notes", "get_note", "create_note", "update_note",
         "list_tasks", "create_task", "update_task", "complete_task",
         "list_projects", "create_project", "get_project_progress",
@@ -125,6 +125,7 @@ describe("tools", () => {
     expect(inbox.items.map((item: { id: string }) => item.id)).toContain(captured.id);
     const stats = await call("get_focus_stats");
     expect(stats).toMatchObject({ date: todayLocal(), todayMinutes: 0, weekMinutes: 0 });
+    expect(await call("list_pull_requests")).toEqual([]);
 
     const recurring = await call("create_task", {
       title: "Daily MCP task",
