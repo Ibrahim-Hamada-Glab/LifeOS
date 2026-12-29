@@ -31,27 +31,40 @@ const authFailed = () => new InvalidInputError("Azure DevOps refused the token",
 const notFound = () => new InvalidInputError("The organization or project was not found", "adoNotFound");
 const tooLarge = () => new InvalidInputError("The Azure DevOps answer is too large", "adoTooLarge");
 
+type RequestOptions = {
+  pat: string;
+  orgUrl: string;
+  /** Sent as JSON with POST. Without it the request is a GET. */
+  body?: unknown;
+  /** Some answers, such as the work item types, are larger than the usual limit. */
+  maxBytes?: number;
+};
+
 /**
- * Posts JSON with the token. A redirect is only followed within the same organization prefix, so
+ * Calls Azure DevOps with the token and returns its JSON. A redirect is only followed within the same organization prefix, so
  * the token never reaches another host or organization address. Errors never carry the token.
  */
-async function post(address: string, pat: string, body: unknown, orgUrl: string): Promise<unknown> {
+export async function requestAzure(
+  address: string,
+  { pat, orgUrl, body, maxBytes = MAX_BYTES }: RequestOptions,
+): Promise<unknown> {
+  const hasBody = body !== undefined;
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const allowedPrefix = `${orgUrl.toLowerCase()}/`;
   let url = new URL(address);
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const response = await fetch(url, {
-        method: "POST",
+        method: hasBody ? "POST" : "GET",
         redirect: "manual",
         signal,
         cache: "no-store",
         headers: {
           Accept: "application/json",
-          "Content-Type": "application/json",
+          ...(hasBody ? { "Content-Type": "application/json" } : {}),
           Authorization: `Basic ${Buffer.from(`:${pat}`).toString("base64")}`,
         },
-        body: JSON.stringify(body),
+        body: hasBody ? JSON.stringify(body) : undefined,
       });
       const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
       if (location) {
@@ -71,7 +84,7 @@ async function post(address: string, pat: string, body: unknown, orgUrl: string)
       if (response.status === 401 || response.status === 403 || response.status === 203) throw authFailed();
       if (response.status === 404) throw notFound();
       if (!response.ok) throw fetchFailed();
-      return JSON.parse(await readLimited(response, MAX_BYTES, tooLarge));
+      return JSON.parse(await readLimited(response, maxBytes, tooLarge));
     }
     throw fetchFailed();
   } catch (error) {
@@ -129,11 +142,9 @@ function toWorkItem({ id, fields }: z.infer<typeof itemSchema>, fallbackProject:
 
 /** The open work items assigned to the token's user, and the current state of the already linked ones. */
 export async function fetchWorkItems({ orgUrl, project, pat }: AzureDevOpsConfig, linkedIds: number[]) {
-  const query = await post(
+  const query = await requestAzure(
     `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${MAX_OPEN_ITEMS}&api-version=${API_VERSION}`,
-    pat,
-    { query: OPEN_ITEMS_QUERY },
-    orgUrl,
+    { pat, orgUrl, body: { query: OPEN_ITEMS_QUERY } },
   );
   const openIds = parse(querySchema, query)
     .workItems.slice(0, MAX_OPEN_ITEMS)
@@ -142,16 +153,11 @@ export async function fetchWorkItems({ orgUrl, project, pat }: AzureDevOpsConfig
 
   const items: WorkItem[] = [];
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {
-    const batch = await post(
-      `${orgUrl}/_apis/wit/workitemsbatch?api-version=${API_VERSION}`,
+    const batch = await requestAzure(`${orgUrl}/_apis/wit/workitemsbatch?api-version=${API_VERSION}`, {
       pat,
-      {
-        ids: ids.slice(start, start + BATCH_SIZE),
-        fields: FIELDS,
-        errorPolicy: "omit",
-      },
       orgUrl,
-    );
+      body: { ids: ids.slice(start, start + BATCH_SIZE), fields: FIELDS, errorPolicy: "omit" },
+    });
     for (const item of parse(batchSchema, batch).value) if (item) items.push(toWorkItem(item, project));
   }
   return items;

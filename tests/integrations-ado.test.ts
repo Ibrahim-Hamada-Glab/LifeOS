@@ -16,6 +16,7 @@ import {
   getAzureDevOpsConfig,
   getPublicIntegrationSettings,
 } from "@/services/integrations/config";
+import { requestAzure } from "@/services/integrations/azure-devops";
 import { syncIntegrations } from "@/services/integrations/sync";
 import {
   connectAndSyncAzureDevOps,
@@ -299,5 +300,26 @@ describe("privacy", () => {
       headers: { cookie: `${GUEST_COOKIE}=${createGuestSession("guest-1")}` },
     });
     expect(proxy(request).status).toBe(403);
+  });
+});
+
+describe("a request to Azure DevOps", () => {
+  const orgUrl = "https://dev.azure.com/Contoso";
+
+  it("reads with GET when there is no body, and respects a smaller size limit", async () => {
+    const fetched = vi.fn(async (_url: URL, _init: RequestInit) => Response.json({ value: [1, 2, 3] }));
+    vi.stubGlobal("fetch", fetched);
+    expect(await requestAzure(`${orgUrl}/_apis/x`, { pat: PAT, orgUrl })).toEqual({ value: [1, 2, 3] });
+    const init = fetched.mock.calls[0][1];
+    expect(init).toMatchObject({ method: "GET", redirect: "manual", body: undefined });
+    expect(init.headers).not.toHaveProperty("Content-Type");
+    await expect(requestAzure(`${orgUrl}/_apis/x`, { pat: PAT, orgUrl, maxBytes: 5 })).rejects.toThrow(InvalidInputError);
+  });
+
+  it("does not send the token to another organization on a redirect", async () => {
+    const fetched = vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://dev.azure.com/Other/x" } }));
+    vi.stubGlobal("fetch", fetched);
+    await expect(requestAzure(`${orgUrl}/_apis/x`, { pat: PAT, orgUrl })).rejects.toThrow(InvalidInputError);
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 });
