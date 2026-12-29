@@ -635,11 +635,14 @@ describe("states, mapping, and metadata", () => {
       2: item("Not linked", { "System.State": "Resolved" }),
     };
     const answer = serve([], resolved);
-    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) =>
-      url.pathname.endsWith("/wiql") && String(init.body).includes("[System.State] IN ('Resolved')")
-        ? Response.json({ workItems: [{ id: 1 }, { id: 2 }] })
-        : answer(url, init),
-    );
+    // More items wait in the excluded state than one query returns, so only a query that names #1 finds it.
+    const others = Array.from({ length: 300 }, (_, index) => ({ id: index + 2 }));
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const body = String(init.body);
+      if (!url.pathname.endsWith("/wiql") || !body.includes("[System.State] IN ('Resolved')")) return answer(url, init);
+      const named = body.includes("[System.Id] IN (1)");
+      return Response.json({ workItems: named ? [{ id: 1 }] : [...others, { id: 1 }] });
+    });
     await syncAzureDevOps();
     expect(await listTasks()).toHaveLength(1);
     expect(await taskTitled("Reopened")).toMatchObject({ status: "in_progress", completedAt: null });

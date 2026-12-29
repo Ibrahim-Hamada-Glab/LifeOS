@@ -25,6 +25,8 @@ const MAX_REDIRECTS = 3;
 const STATES_CONCURRENCY = 5;
 /** The most open work items one sync adds. */
 export const MAX_OPEN_ITEMS = 200;
+/** How many finished items one query checks for being reopened. Keeps the query below the 32K characters allowed. */
+const REOPEN_CHUNK = 1000;
 /** The most work items the batch API returns at once. */
 const BATCH_SIZE = 200;
 const FIELDS = [
@@ -227,14 +229,15 @@ export async function discoverWorkItemStates({
   return perType.flat();
 }
 
-function buildItemsQuery(operator: "IN" | "NOT IN", states: readonly string[]): string {
+function buildItemsQuery(operator: "IN" | "NOT IN", states: readonly string[], ids: readonly number[] = []): string {
   const condition =
     states.length > 0
       ? ` AND [System.State] ${operator} (${states.map((name) => `'${escapeWiqlString(name)}'`).join(", ")})`
       : "";
+  const idCondition = ids.length > 0 ? ` AND [System.Id] IN (${ids.join(", ")})` : "";
   return (
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AssignedTo] = @Me` +
-    `${condition} ORDER BY [System.ChangedDate] DESC`
+    `${condition}${idCondition} ORDER BY [System.ChangedDate] DESC`
   );
 }
 
@@ -299,24 +302,33 @@ export async function fetchWorkItems(
   linkedIds: number[],
   { stateMap = EMPTY_ADO_STATE_MAP, excludedStates = [], knownStates = [], finishedIds = [] }: FetchWorkItemsOptions = {},
 ) {
-  const queryIds = async (query: string) => {
+  const queryIds = async (query: string, limit = MAX_OPEN_ITEMS) => {
     const answer = await requestAzure(
-      `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${MAX_OPEN_ITEMS}&api-version=${API_VERSION}`,
+      `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/wiql?$top=${limit}&api-version=${API_VERSION}`,
       { pat, orgUrl, body: { query } },
     );
     return parse(querySchema, answer)
-      .workItems.slice(0, MAX_OPEN_ITEMS)
+      .workItems.slice(0, limit)
       .map((item) => item.id);
   };
   const finishedNames = new Set(wiqlExcludedStates(knownStates, []).map((name) => name.toLowerCase()));
   const openButExcluded = excludedStates.filter((name) => !finishedNames.has(name.toLowerCase()));
   const finished = new Set(finishedIds);
+  const reopenChunks =
+    openButExcluded.length > 0
+      ? Array.from({ length: Math.ceil(finishedIds.length / REOPEN_CHUNK) }, (_, index) =>
+          finishedIds.slice(index * REOPEN_CHUNK, (index + 1) * REOPEN_CHUNK),
+        )
+      : [];
   const [openIds, excludedIds] = await Promise.all([
     queryIds(buildItemsQuery("NOT IN", wiqlExcludedStates(knownStates, excludedStates))),
     // The first query leaves out excluded states, so a finished item reopened into one needs its own.
-    finished.size > 0 && openButExcluded.length > 0 ? queryIds(buildItemsQuery("IN", openButExcluded)) : [],
+    // It names the finished items, so other items in those states cannot push one past the limit.
+    mapLimited(reopenChunks, STATES_CONCURRENCY, (chunk) =>
+      queryIds(buildItemsQuery("IN", openButExcluded, chunk), REOPEN_CHUNK),
+    ),
   ]);
-  const reopenedIds = excludedIds.filter((id) => finished.has(id));
+  const reopenedIds = excludedIds.flat().filter((id) => finished.has(id));
   const ids = [...new Set([...openIds, ...linkedIds, ...reopenedIds])];
 
   const items: WorkItem[] = [];
