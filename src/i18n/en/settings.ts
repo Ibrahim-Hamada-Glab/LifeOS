@@ -108,7 +108,8 @@ export default {
     },
   },
   integrations: {
-    cardTitle: "Outlook calendar",
+    cardTitle: "Integrations",
+    outlookTitle: "Outlook calendar",
     description: "Shows your meetings on the dashboard and calendar. LifeOS only reads them.",
     urlLabel: "Published calendar ICS link",
     urlHelp: "In Outlook on the web: Settings, Calendar, Shared calendars, Publish a calendar, then copy the ICS link. Anyone with the link can read the calendar, so LifeOS keeps it out of backups.",
@@ -119,5 +120,17 @@ export default {
     neverSynced: "Not synced yet",
     synced_one: "Synced {{count}} meeting",
     synced_other: "Synced {{count}} meetings",
+    azureDevOps: {
+      title: "Azure DevOps",
+      description: "Turns the open work items assigned to you into tasks. LifeOS only reads them, and keeps what you edit here.",
+      orgUrlLabel: "Organization URL",
+      projectLabel: "Azure DevOps project name",
+      patLabel: "Personal access token",
+      patHelp: "Create a token with only the Work Items (Read) scope. LifeOS keeps it out of backups.",
+      targetLabel: "Add new tasks to (optional)",
+      noTarget: "No project",
+      synced_one: "Synced {{count}} work item",
+      synced_other: "Synced {{count}} work items",
+    },
   },
 } as const;

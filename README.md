@@ -49,6 +49,7 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 | **Insights (`/insights`)** | Focus time and completed tasks for the last 7 days compared with the 7 before, time per day and project, projects that got no time, and manual time entry. |
 | **Calendar, Habits & Journal** | Month/day schedule view (`/calendar`), daily habit tracker with streaks (`/habits`), and a daily Markdown journal. |
 | **Outlook calendar** | Optional, owner only. Shows meetings from a published ICS link on the dashboard and `/calendar`, with Teams join links and one-click meeting notes. Set it up on the Settings page and sync with **Sync now**. |
+| **Azure DevOps** | Optional, owner only. Syncs the open work items assigned to you into `/tasks` (up to 200), read-only, with a `#123` badge linking back. Needs a personal access token with the Work Items (Read) scope. A new sync keeps the title, status, priority and due date you edited in LifeOS. A deleted synced task comes back while its work item is still open. |
 | **Projects (`/projects`)** | Group related tasks and notes with target dates, custom colors, and live completion progress. |
 | **Built-in AI Chat (`/chat`)** | Full-page chat and slide-over assistant with workspace tool calling and background streaming replies that survive navigation. Supports **Anthropic Claude**, **Google Gemini**, and **OpenAI-compatible / local Ollama**. |
 | **MCP Server (`mcp/`)** | Local stdio and remote HTTP (`/api/mcp`) Model Context Protocol server exposing 26 workspace tools and 3 resources to Claude Code, Claude Desktop, and Antigravity (`agy`). |
@@ -206,6 +207,7 @@ On the **Settings** page you can export all workspace data as a single JSON file
 - **Atomic replace:** Import replaces all current data; if validation fails, nothing is modified.
 - **Schema upgrades:** Backups from older versions of LifeOS are automatically upgraded on import.
 - **Images:** Note images are stored separately (`public/uploads/` locally or your Vercel Blob store) and are not embedded in the JSON export.
+- **Azure DevOps:** The organization, project and token are never exported. Synced tasks and their work item links are.
 - **Calendar:** The Outlook link and the synced meetings are never exported. Importing keeps them; clearing removes them. Meeting notes are ordinary notes and are exported.
 - **Privacy & AI keys:** Exports include chat histories, so keep backup files private. AI provider API keys are never exported (importing preserves existing DB keys; clearing removes them). Keys are stored as plain text in the database, so keep `data/lifeos.db` and Turso credentials private.
 

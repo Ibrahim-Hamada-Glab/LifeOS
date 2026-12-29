@@ -28,3 +28,12 @@ export const pageOf = ({ limit = NO_LIMIT, offset = 0 }: Paging) => ({ limit, of
 export function patchOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
   return schema.partial().refine((patch) => Object.keys(patch).length > 0, "Send at least one field to update");
 }
+
+/** The task fields a sync keeps up to date, as it last saw them. */
+export const syncedSnapshotSchema = z.strictObject({
+  title: z.string(),
+  status: z.enum(["todo", "in_progress", "done"]),
+  priority: z.enum(["low", "medium", "high"]),
+  dueDate: z.string().nullable(),
+});
+export type SyncedSnapshot = z.infer<typeof syncedSnapshotSchema>;

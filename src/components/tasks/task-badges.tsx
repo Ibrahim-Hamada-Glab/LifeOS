@@ -1,10 +1,42 @@
 "use client";
 
-import { Pause, Play, Repeat, Timer } from "lucide-react";
+import { ExternalLink, Pause, Play, Repeat, Timer } from "lucide-react";
+import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTimer } from "@/components/focus/focus-context";
 import { formatFocusDuration } from "@/components/focus/format-duration";
+import type { TaskLink } from "@/services/integrations/work-items";
 import type { TaskRecurrenceRule } from "./types";
+
+const TaskLinksContext = createContext<Record<string, TaskLink>>({});
+
+/** Gives the badges the synced work items. Pages pass null for guests. */
+export function TaskLinksProvider({ links, children }: { links: Record<string, TaskLink> | null; children: ReactNode }) {
+  return <TaskLinksContext value={links ?? {}}>{children}</TaskLinksContext>;
+}
+
+export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string; compact?: boolean }) {
+  const { t } = useTranslation("tasks");
+  const link = useContext(TaskLinksContext)[taskId];
+  if (!link) return null;
+
+  const label = t("externalLink.azureDevOps", { number: link.number, state: link.state });
+  return (
+    <a
+      href={link.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={label}
+      aria-label={label}
+      className={`inline-flex items-center gap-1 rounded-md border border-line bg-bg font-medium text-muted hover:text-accent-fg ${
+        compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
+      }`}
+    >
+      <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+      <bdi dir="ltr">#{link.number}</bdi>
+    </a>
+  );
+}
 
 export function RecurrenceBadge({
   rule,

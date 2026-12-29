@@ -1,6 +1,7 @@
 import ICAL from "ical.js";
 import { InvalidInputError } from "@/services/errors";
 import { assertIcsUrl } from "./config";
+import { readLimited } from "./http";
 
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 5_000_000;
@@ -27,17 +28,6 @@ export type FeedEvent = {
 const fetchFailed = () => new InvalidInputError("Could not download the calendar", "calendarFetchFailed");
 const tooLarge = () => new InvalidInputError("The calendar is too large", "calendarTooLarge");
 
-async function readLimited(response: Response): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for await (const chunk of response.body ?? []) {
-    bytes += chunk.byteLength;
-    if (bytes > MAX_BYTES) throw tooLarge();
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 /** Redirects are followed by hand, so each address is checked. Errors never carry the link, which is a secret. */
 export async function fetchIcs(address: string): Promise<string> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
@@ -51,7 +41,7 @@ export async function fetchIcs(address: string): Promise<string> {
         continue;
       }
       if (!response.ok) throw fetchFailed();
-      return await readLimited(response);
+      return await readLimited(response, MAX_BYTES, tooLarge);
     }
     throw fetchFailed();
   } catch (error) {

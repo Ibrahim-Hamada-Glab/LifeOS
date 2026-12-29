@@ -6,7 +6,7 @@ import { MAX_TITLE } from "@/lib/limits";
 import { found, InvalidInputError } from "@/services/errors";
 import { getOwnerDb } from "@/services/scope";
 import { getSettings } from "@/services/settings";
-import { assertIcsUrl, getIcsConfig, getIcsUrl, ICS_SYNCED_KEY, ICS_URL_KEY } from "./config";
+import { assertIcsUrl, getIcsConfig, getIcsUrl, ICS_SYNCED_KEY, ICS_URL_KEY, nextSyncedAt } from "./config";
 import { fetchIcs, parseIcs, type FeedEvent } from "./outlook-ics";
 
 const PROVIDER = "outlook_ics";
@@ -47,14 +47,6 @@ function buildUpserts(db: Awaited<ReturnType<typeof getOwnerDb>>, events: FeedEv
         },
       }),
   );
-}
-
-/** Ensures each sync gets a strictly newer stamp so back-to-back syncs in the same millisecond still prune removed rows. */
-function nextSyncedAt(previousSyncedAt: string | null): string {
-  const nowMs = Date.now();
-  const prevMs = previousSyncedAt ? Date.parse(previousSyncedAt) : NaN;
-  const nextMs = Number.isFinite(prevMs) && prevMs >= nowMs ? prevMs + 1 : nowMs;
-  return new Date(nextMs).toISOString();
 }
 
 /** Replaces the cached events with what the feed holds now. Links to meeting notes are kept. */

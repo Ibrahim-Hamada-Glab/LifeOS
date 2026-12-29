@@ -22,7 +22,7 @@ import { useFormat } from "@/i18n/use-format";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
-import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
+import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
 import { TaskEditModal } from "./task-modal";
 import {
   PRIORITY_META,
@@ -727,6 +727,7 @@ export function TasksWorkspace({
 
                       <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} />
                       <FocusTimeBadge minutes={task.totalFocusMinutes} />
+                      <ExternalLinkBadge taskId={task.id} />
 
                       <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
                         {t(`common:${priority.labelKey}`)}

@@ -13,7 +13,7 @@ import { InvalidInputError } from "@/services/errors";
 import { INTEGRATION_PREFIX } from "@/services/integrations/config";
 import { getOwnerDb } from "@/services/scope";
 import { parseSettings } from "@/services/settings";
-import { colorSchema, dateSchema, lessonSlugSchema, tagsSchema } from "@/services/validation";
+import { colorSchema, dateSchema, lessonSlugSchema, syncedSnapshotSchema, tagsSchema } from "@/services/validation";
 
 /** Version of the file layout. Changes to the database are covered by schemaVersion. */
 const FORMAT_VERSION = 1;
@@ -67,6 +67,9 @@ const FORMATS: Record<string, z.ZodType> = {
   date: dateSchema,
   dueDate: dateSchema,
   targetDate: dateSchema,
+  // Rendered as a link, so a file cannot bring in another kind of address.
+  externalUrl: z.url({ protocol: /^https$/ }),
+  syncedSnapshot: syncedSnapshotSchema,
 };
 
 const TYPES: Record<string, z.ZodType> = {

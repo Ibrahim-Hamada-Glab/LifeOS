@@ -25,7 +25,7 @@ import { AlertCircle, Calendar, GripVertical, Pencil, Plus } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useFormat } from "@/i18n/use-format";
-import { FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
+import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge } from "./task-badges";
 import {
   KANBAN_COLUMNS,
   PRIORITY_META,
@@ -113,6 +113,7 @@ function KanbanCardContent({
 
         <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} compact />
         <FocusTimeBadge minutes={task.totalFocusMinutes} compact />
+        <ExternalLinkBadge taskId={task.id} compact />
 
         {task.dueDate && (
           <span
