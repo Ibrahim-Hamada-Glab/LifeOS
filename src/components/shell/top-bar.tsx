@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
-import { LifeOSLogo } from "@/components/logo";
+import { LifeOSLogo, LifeOSMark } from "@/components/logo";
 import { LANGUAGE_NAMES } from "@/i18n/languages";
 import { APP_NAME } from "@/lib/brand";
 import { morePagesFor } from "@/lib/nav";
@@ -37,7 +37,14 @@ export function TopBar({ canLogOut }: { canLogOut: boolean }) {
         <Menu />
       </IconButton>
       <Link href="/" className="flex shrink-0 items-center rounded-lg px-1 text-fg xl:px-0">
-        <LifeOSLogo name={APP_NAME} />
+        {/* Below 360px the full logo would push Quick Capture off the screen. */}
+        <span className="contents max-[360px]:hidden">
+          <LifeOSLogo name={APP_NAME} />
+        </span>
+        <span className="hidden max-[360px]:block">
+          <LifeOSMark className="h-7" />
+          <span className="sr-only">{APP_NAME}</span>
+        </span>
       </Link>
       <nav aria-label={t("moreNav")} className="ms-10 hidden items-center gap-1 xl:flex">
         {morePagesFor(isGuest).map(({ href, labelKey }) => (
