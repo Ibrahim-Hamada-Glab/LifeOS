@@ -33,12 +33,11 @@ import { listTasks } from "@/services/tasks";
 vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 const PAT = "secretpat0123456789abcdefWXYZ";
+const ORG_URL = "https://dev.azure.com/Contoso";
 const MY_ID = "11111111-2222-3333-4444-555555555555";
 const OTHER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const CONNECTION = {
-  orgUrl: "https://dev.azure.com/Contoso",
   project: "Alpha Team",
-  pat: PAT,
   targetProjectId: null,
 };
 const ROUTE_CONTEXT = { params: Promise.resolve({}) };
@@ -121,6 +120,8 @@ beforeAll(() => {
   process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-ado-prs-")), "test.db");
 });
 beforeEach(async () => {
+  vi.stubEnv("AZURE_DEVOPS_PAT", PAT);
+  vi.stubEnv("AZURE_DEVOPS_ORG_URL", ORG_URL);
   await clearAllData();
 });
 afterEach(() => {

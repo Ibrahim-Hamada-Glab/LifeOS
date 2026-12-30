@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { clearAllData, exportBackup, importBackup, upgradeBackup } from "@/app/api/backup/backup";
 import { PATCH as patchIntegrationSettings } from "@/app/api/integrations/settings/route";
 import { getDb } from "@/db/client";
-import { externalLinks, settings, tasks } from "@/db/schema";
+import { externalLinks, OWNER_TENANT, settings, tasks } from "@/db/schema";
 import { activeStateFilter, normalizeStateColor } from "@/lib/ado-states";
 import { createGuestSession, GUEST_COOKIE } from "@/lib/auth";
 import { runAsTenant } from "@/lib/tenant";
@@ -17,6 +17,7 @@ import { GuestNotAllowedError, InvalidInputError } from "@/services/errors";
 import { requestAzure } from "@/services/integrations/azure-devops";
 import {
   ADO_CONNECTION_KEYS,
+  ADO_LEGACY_PAT_KEY,
   assertAzureOrgUrl,
   disconnectAzureDevOps,
   getAzureDevOpsConfig,
@@ -36,10 +37,9 @@ import { deleteTask, listTasks, updateTask } from "@/services/tasks";
 vi.mock("next/headers.js", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 const PAT = "secretpat0123456789abcdefWXYZ";
+const ORG_URL = "https://dev.azure.com/Contoso";
 const CONNECTION = {
-  orgUrl: "https://dev.azure.com/Contoso",
   project: "Alpha Team",
-  pat: PAT,
   targetProjectId: null,
 };
 
@@ -115,6 +115,8 @@ beforeAll(() => {
   process.env.LIFEOS_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "lifeos-ado-")), "test.db");
 });
 beforeEach(async () => {
+  vi.stubEnv("AZURE_DEVOPS_PAT", PAT);
+  vi.stubEnv("AZURE_DEVOPS_ORG_URL", ORG_URL);
   await clearAllData();
 });
 afterEach(() => {
@@ -313,7 +315,7 @@ describe("work item sync", () => {
     await connectAndSyncAzureDevOps(CONNECTION);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 404 })));
     await expect(
-      connectAndSyncAzureDevOps({ ...CONNECTION, project: "Beta", pat: "otherpat0123456789" }),
+      connectAndSyncAzureDevOps({ ...CONNECTION, project: "Beta" }),
     ).rejects.toMatchObject({ code: "adoNotFound" });
     expect((await getAzureDevOpsConfig()).config).toMatchObject({ project: "Alpha Team", pat: PAT });
     expect(await listTasks()).toHaveLength(1);
@@ -781,14 +783,19 @@ describe("privacy and backup", () => {
     });
 
     const shown = await getPublicIntegrationSettings();
-    expect(shown.azureDevOps).toMatchObject({ configured: true, hint: "…WXYZ", project: "Alpha Team" });
+    expect(shown.azureDevOps).toMatchObject({
+      configured: true,
+      serverToken: "set",
+      orgUrl: ORG_URL,
+      project: "Alpha Team",
+    });
     expect(JSON.stringify(shown)).not.toContain(PAT);
 
     const backup = await exportBackup();
     expect(JSON.stringify(backup)).not.toContain(PAT);
     expect(backup.data.externalLinks).toHaveLength(1);
     await importBackup(backup);
-    expect((await getAzureDevOpsConfig()).config?.pat).toBe(PAT);
+    expect((await getAzureDevOpsConfig()).config).toMatchObject({ project: "Alpha Team" });
     const restoredLink = Object.values(await listTaskLinks())[0];
     expect(restoredLink.metadata).toMatchObject({
       workItemType: "User Story",
@@ -849,6 +856,109 @@ describe("privacy and backup", () => {
       headers: { cookie: `${GUEST_COOKIE}=${createGuestSession("guest-1")}` },
     });
     expect(proxy(request).status).toBe(403);
+  });
+});
+
+describe("the token on the server", () => {
+  const storedSettings = async () => (await getDb()).select().from(settings).all();
+  const saveLegacyToken = async () =>
+    (await getDb()).insert(settings).values({ tenantId: OWNER_TENANT, key: ADO_LEGACY_PAT_KEY, value: "oldtoken0123456789" });
+  const patch = (azureDevOps: object) =>
+    patchIntegrationSettings(
+      new Request("http://localhost/api/integrations/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ azureDevOps }),
+      }),
+      { params: Promise.resolve({}) },
+    );
+
+  it("is never written to the database", async () => {
+    serve([1], { 1: item("Task") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    expect(JSON.stringify(await storedSettings())).not.toContain(PAT);
+  });
+
+  it.each([
+    ["no token", "", ORG_URL, "missing", "adoServerMissing"],
+    ["no address", PAT, " ", "missing", "adoServerMissing"],
+    ["neither", "", "", "missing", "adoServerMissing"],
+    ["a bad token", "short", ORG_URL, "invalid", "adoTokenInvalid"],
+    ["a bad address", PAT, "https://evil.example/contoso", "invalid", "adoUrlInvalid"],
+    ["swapped values", ORG_URL, PAT, "invalid", "adoUrlInvalid"],
+  ])("makes no request with %s, and says why without the token", async (_label, pat, address, serverToken, code) => {
+    serve([1], { 1: item("Task") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    vi.stubEnv("AZURE_DEVOPS_PAT", pat);
+    vi.stubEnv("AZURE_DEVOPS_ORG_URL", address);
+    const fetched = serve([1], { 1: item("Task") });
+
+    for (const attempt of [() => syncAzureDevOps(), () => connectAndSyncAzureDevOps(CONNECTION)]) {
+      const error = await attempt().catch((cause: Error) => cause);
+      expect(error).toMatchObject({ code });
+      expect((error as Error).message).not.toContain(PAT);
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    const shown = await getPublicIntegrationSettings();
+    expect(shown.azureDevOps).toMatchObject({ configured: false, serverToken, orgUrl: null, project: "Alpha Team" });
+    expect(JSON.stringify(shown)).not.toContain(PAT);
+  });
+
+  it("makes no request after the organization changed, until the project is saved again", async () => {
+    serve([1], { 1: item("Task") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    vi.stubEnv("AZURE_DEVOPS_ORG_URL", "https://dev.azure.com/Fabrikam");
+    const fetched = serve([], {});
+    await expect(syncAzureDevOps()).rejects.toMatchObject({ code: "adoNotConfigured" });
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await getPublicIntegrationSettings()).azureDevOps).toMatchObject({ configured: false, serverToken: "set" });
+
+    await connectAndSyncAzureDevOps(CONNECTION);
+    expect((await getAzureDevOpsConfig()).config).toMatchObject({ orgUrl: "https://dev.azure.com/Fabrikam" });
+  });
+
+  it("stays connected when the same organization is written in another form", async () => {
+    serve([1], { 1: item("Task") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    vi.stubEnv("AZURE_DEVOPS_ORG_URL", "https://contoso.visualstudio.com/");
+    expect((await getAzureDevOpsConfig()).config).toMatchObject({ orgUrl: "https://contoso.visualstudio.com" });
+  });
+
+  it.each([{ pat: "otherpat0123456789" }, { orgUrl: "https://dev.azure.com/Evil" }])(
+    "cannot be set by a request (%o)",
+    async (extra) => {
+      const fetched = serve([], {});
+      expect((await patch({ ...CONNECTION, ...extra })).status).toBe(400);
+      expect(fetched).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ignores a token left in the database, and deletes it only once a sync has worked", async () => {
+    serve([1], { 1: item("Task") });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    await saveLegacyToken();
+    const hasLegacy = async () => (await storedSettings()).some((row) => row.key === ADO_LEGACY_PAT_KEY);
+
+    vi.stubEnv("AZURE_DEVOPS_PAT", "");
+    await expect(syncAzureDevOps()).rejects.toMatchObject({ code: "adoServerMissing" });
+    vi.stubEnv("AZURE_DEVOPS_PAT", PAT);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 401 })));
+    await expect(syncAzureDevOps()).rejects.toMatchObject({ code: "adoAuthFailed" });
+    expect(await hasLegacy()).toBe(true);
+
+    serve([1], { 1: item("Task") });
+    await syncAzureDevOps();
+    expect(await hasLegacy()).toBe(false);
+  });
+
+  it("deletes a token left in the database on connect and on disconnect", async () => {
+    await saveLegacyToken();
+    serve([], {});
+    await connectAndSyncAzureDevOps(CONNECTION);
+    expect(JSON.stringify(await storedSettings())).not.toContain("oldtoken0123456789");
+    await saveLegacyToken();
+    await disconnectAzureDevOps();
+    expect(JSON.stringify(await storedSettings())).not.toContain("oldtoken0123456789");
   });
 });
 

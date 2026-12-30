@@ -135,14 +135,14 @@ function useConnection(provider: SyncProvider, disconnectBody: object, { onSetti
       router.refresh();
     });
 
-  const save = (body: object, describe: (result: { events?: number; items?: number }) => string, done: () => void) =>
+  const save = (body: object, describe: (result: { events?: number; items?: number }) => string, done?: () => void) =>
     void action.run(async () => {
       const result = await apiFetch<PublicIntegrationSettings & { events?: number; items?: number }>(SETTINGS_PATH, {
         method: "PATCH",
         body,
       });
       onSettings(result);
-      done();
+      done?.();
       action.setStatus(describe(result));
       router.refresh();
     });
@@ -207,7 +207,7 @@ function AzureDevOpsSection(props: SectionProps) {
   );
   const targetId = useId();
   const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [form, setForm] = useState({ orgUrl: "", project: "", pat: "", targetProjectId: "" });
+  const [form, setForm] = useState({ project: "", targetProjectId: "" });
   const connection = props.settings?.azureDevOps;
   const synced = ({ items = 0 }: { items?: number }) => t("integrations.azureDevOps.synced", { count: items });
 
@@ -217,17 +217,8 @@ function AzureDevOpsSection(props: SectionProps) {
 
   useEffect(() => {
     if (!connection) return;
-    setForm(
-      connection.configured
-        ? {
-            orgUrl: connection.orgUrl ?? "",
-            project: connection.project ?? "",
-            pat: "",
-            targetProjectId: connection.targetProjectId ?? "",
-          }
-        : { orgUrl: "", project: "", pat: "", targetProjectId: "" },
-    );
-  }, [connection?.configured, connection?.orgUrl, connection?.project, connection?.targetProjectId]);
+    setForm({ project: connection.project ?? "", targetProjectId: connection.targetProjectId ?? "" });
+  }, [connection?.project, connection?.targetProjectId]);
 
   const set = (field: keyof typeof form) => (event: { target: { value: string } }) =>
     setForm((current) => ({ ...current, [field]: event.target.value }));
@@ -236,16 +227,30 @@ function AzureDevOpsSection(props: SectionProps) {
     event.preventDefault();
     // A target project that no longer exists is not in the list, so it is not sent.
     const targetProjectId = projects.some(({ id }) => id === form.targetProjectId) ? form.targetProjectId : null;
-    save({ azureDevOps: { ...form, targetProjectId } }, synced, () => setForm((current) => ({ ...current, pat: "" })));
+    save({ azureDevOps: { ...form, targetProjectId } }, synced);
   };
 
   return (
     <section className="space-y-3 border-t border-line pt-4">
       <h3 className="text-sm font-semibold">{t("integrations.azureDevOps.title")}</h3>
       <p className="text-sm text-muted">{t("integrations.azureDevOps.description")}</p>
-      {connection?.configured && (
+      {connection && (
+        <p className="text-sm text-muted">
+          <bdi>
+            {connection.serverToken === "set"
+              ? t("integrations.azureDevOps.serverSet", { address: connection.orgUrl ?? "" })
+              : t(`integrations.azureDevOps.${connection.serverToken === "missing" ? "serverMissing" : "serverInvalid"}`)}
+          </bdi>
+        </p>
+      )}
+      {connection?.project && connection.serverToken === "set" && !connection.configured && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          {t("integrations.azureDevOps.organizationChanged")}
+        </p>
+      )}
+      {connection?.project && (
         <Connection
-          details={`${connection.orgUrl}/${connection.project} · ${connection.hint}`}
+          details={connection.project}
           lastSyncedAt={connection.lastSyncedAt}
           busy={busy}
           onSync={() => sync(synced)}
@@ -259,31 +264,12 @@ function AzureDevOpsSection(props: SectionProps) {
       )}
       <form onSubmit={submit} className="space-y-2">
         <Field
-          label={t("integrations.azureDevOps.orgUrlLabel")}
-          type="url"
-          dir="ltr"
-          required
-          value={form.orgUrl}
-          onChange={set("orgUrl")}
-          placeholder="https://dev.azure.com/organization"
-        />
-        <Field
           label={t("integrations.azureDevOps.projectLabel")}
           dir="auto"
           required
           value={form.project}
           onChange={set("project")}
         />
-        <Field
-          label={t("integrations.azureDevOps.patLabel")}
-          type="password"
-          autoComplete="off"
-          dir="ltr"
-          required
-          value={form.pat}
-          onChange={set("pat")}
-        />
-        <p className="text-xs text-muted">{t("integrations.azureDevOps.patHelp")}</p>
         <div className="space-y-1">
           <label htmlFor={targetId} className="block text-sm font-medium">
             {t("integrations.azureDevOps.targetLabel")}
@@ -297,10 +283,13 @@ function AzureDevOpsSection(props: SectionProps) {
             ))}
           </select>
         </div>
-        <button type="submit" className={BUTTON} disabled={busy}>
+        <button type="submit" className={BUTTON} disabled={busy || connection?.serverToken !== "set"}>
           {t("integrations.save")}
         </button>
       </form>
+      {connection?.project && (
+        <p className="text-xs text-muted">{t("integrations.azureDevOps.disconnectHelp")}</p>
+      )}
       {connection?.configured && (
         <AdoStatesTable
           key={`${connection.orgUrl}/${connection.project}`}
