@@ -275,6 +275,26 @@ describe("pull request sync", () => {
     expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBeNull();
   });
 
+  it("clears cached pull requests on every reconnect, even for the same project when the PR call fails with 500", async () => {
+    stubAzure({ prs: [makePr(7)], workItems: { 1: workItem("Task") } });
+    await connectAndSyncAzureDevOps(CONNECTION);
+    await syncPullRequests();
+    expect((await listPullRequests()).map((pr) => pr.number)).toEqual([7]);
+
+    // Reconnect with the same project while the pull request endpoint returns 500.
+    stubAzure({
+      workItems: { 1: workItem("Task") },
+      prResponse: () => new Response("server error", { status: 500 }),
+    });
+    const res = await patchSettings(
+      jsonRequest("http://localhost/api/integrations/settings", "PATCH", { azureDevOps: CONNECTION }),
+      ROUTE_CONTEXT,
+    );
+    expect(res.status).toBe(200);
+    expect(await listPullRequests()).toEqual([]);
+    expect((await getPublicIntegrationSettings()).azureDevOps.prAccess).toBe("error");
+  });
+
   it("uses the identity of the current token on every sync", async () => {
     stubAzure({ prs: [makePr(7)] });
     await connectAndSyncAzureDevOps(CONNECTION);

@@ -20,8 +20,21 @@ export default {
   },
   externalLink: {
     azureDevOps: "Azure DevOps work item {{number}}: {{state}}",
+    azureDevOpsOpen: "Open Azure DevOps work item {{number}}",
     outlook: "Open the source email in Outlook",
     teams: "Open the source message in Teams",
+  },
+  adoState: {
+    buttonAria: "Change Azure DevOps state for work item {{number}} (currently {{state}})",
+    menuAria: "Choose new Azure DevOps state for work item {{number}}",
+    current: "Current: {{state}}",
+    loading: "Loading states…",
+    saving: "Updating state…",
+    empty: "No other states available",
+    retry: "Try again",
+    loadError: "Could not load available states.",
+    updateError: "Could not update Azure DevOps state.",
+    updated: "Updated #{{number}} to {{state}}",
   },
   recurrence: {
     label: "Repeat",

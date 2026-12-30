@@ -20,8 +20,21 @@ export default {
   },
   externalLink: {
     azureDevOps: "عنصر العمل {{number}} في Azure DevOps: {{state}}",
+    azureDevOpsOpen: "فتح عنصر العمل {{number}} في Azure DevOps",
     outlook: "فتح رسالة البريد الأصلية في Outlook",
     teams: "فتح الرسالة الأصلية في Teams",
+  },
+  adoState: {
+    buttonAria: "تغيير حالة عنصر العمل {{number}} في Azure DevOps (الحالية: {{state}})",
+    menuAria: "اختر حالة جديدة لعنصر العمل {{number}} في Azure DevOps",
+    current: "الحالية: {{state}}",
+    loading: "جارٍ تحميل الحالات…",
+    saving: "جارٍ تحديث الحالة…",
+    empty: "لا توجد حالات أخرى متاحة",
+    retry: "حاول مرة أخرى",
+    loadError: "تعذّر تحميل الحالات المتاحة.",
+    updateError: "تعذّر تحديث حالة Azure DevOps.",
+    updated: "تم تحديث #{{number}} إلى {{state}}",
   },
   recurrence: {
     label: "التكرار",

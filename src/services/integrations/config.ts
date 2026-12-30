@@ -26,6 +26,7 @@ export const ADO_CONNECTION_KEYS = {
   prAccess: `${INTEGRATION_PREFIX}adoPrAccess`,
   refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
   knownStates: `${INTEGRATION_PREFIX}adoKnownStates`,
+  writeBackEnabled: `${INTEGRATION_PREFIX}adoWriteBackEnabled`,
 } as const;
 /** Where the token was kept before it moved to the server's environment. Never read, only deleted. */
 export const ADO_LEGACY_PAT_KEY = `${INTEGRATION_PREFIX}adoPat`;
@@ -224,12 +225,33 @@ function connectionOf(values: Map<string, string>, server: AzureServer | null): 
   };
 }
 
-export async function getAzureDevOpsConfig(): Promise<{ config: AzureDevOpsConfig | null; lastSyncedAt: string | null }> {
+export async function getAzureDevOpsConfig(): Promise<{
+  config: AzureDevOpsConfig | null;
+  lastSyncedAt: string | null;
+  writeBackEnabled: boolean;
+}> {
   const values = await readValues();
+  const config = connectionOf(values, readAzureServer().server);
   return {
-    config: connectionOf(values, readAzureServer().server),
+    config,
     lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
+    writeBackEnabled: config !== null && values.get(ADO_CONNECTION_KEYS.writeBackEnabled) === "1",
   };
+}
+
+/** Whether Azure DevOps state write-back is turned on for the active connection. */
+export async function isAzureDevOpsWriteBackEnabled(): Promise<boolean> {
+  return (await getAzureDevOpsConfig()).writeBackEnabled;
+}
+
+/** Turns Azure DevOps state write-back on or off. Refused when Azure DevOps is not connected. */
+export async function setAzureDevOpsWriteBackEnabled(enabled: boolean) {
+  const { config } = await getAzureDevOpsConfig();
+  if (!config) {
+    throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
+  }
+  const db = await getOwnerDb();
+  await upsertSetting(db, ADO_CONNECTION_KEYS.writeBackEnabled, enabled ? "1" : "0").run();
 }
 
 /** Reads the saved state mapping, exclusions and cached state list for a given organization and project. */
@@ -290,6 +312,7 @@ export async function getPublicIntegrationSettings() {
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
       prAccess: prAccess === "denied" || prAccess === "error" ? prAccess : null,
+      writeBackEnabled: ado !== null && values.get(ADO_CONNECTION_KEYS.writeBackEnabled) === "1",
       knownStates: knownStates?.states ?? [],
       stateMap: adoScope ? parseStoredStateMap(values.get(ADO_PREFERENCE_KEYS.stateMap), adoScope) : EMPTY_ADO_STATE_MAP,
       excludedStates: adoScope ? parseStoredExcludedStates(values.get(ADO_PREFERENCE_KEYS.excludedStates), adoScope) : [],

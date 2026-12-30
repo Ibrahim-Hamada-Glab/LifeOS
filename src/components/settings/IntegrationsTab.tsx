@@ -291,6 +291,32 @@ function AzureDevOpsSection(props: SectionProps) {
         <p className="text-xs text-muted">{t("integrations.azureDevOps.disconnectHelp")}</p>
       )}
       {connection?.configured && (
+        <div className="space-y-1.5 rounded-xl border border-line bg-bg/40 p-3">
+          <label className="flex items-start gap-2.5 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="mt-0.5 shrink-0"
+              checked={connection.writeBackEnabled}
+              disabled={busy}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                save(
+                  { azureDevOpsWriteBack: enabled },
+                  () =>
+                    t(
+                      enabled
+                        ? "integrations.azureDevOps.writeBackEnabled"
+                        : "integrations.azureDevOps.writeBackDisabled",
+                    ),
+                );
+              }}
+            />
+            <span>{t("integrations.azureDevOps.writeBackLabel")}</span>
+          </label>
+          <p className="ps-6 text-xs text-muted">{t("integrations.azureDevOps.writeBackHelp")}</p>
+        </div>
+      )}
+      {connection?.configured && (
         <AdoStatesTable
           key={`${connection.orgUrl}/${connection.project}`}
           knownStates={connection.knownStates}

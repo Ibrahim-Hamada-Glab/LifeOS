@@ -8,6 +8,7 @@ import {
   revokeWebhookSecret,
   rotateWebhookSecret,
   saveTeamsConfig,
+  setAzureDevOpsWriteBackEnabled,
   setIcsUrl,
 } from "@/services/integrations/config";
 import { adoStateSettingsSchema } from "@/services/integrations/ado-states";
@@ -28,6 +29,7 @@ const patchSchema = z.union([
   z.strictObject({ icsUrl: z.string().max(2000).nullable() }),
   z.strictObject({ azureDevOps: azureDevOpsSchema.nullable() }),
   z.strictObject({ azureDevOpsStates: adoStateSettingsSchema }),
+  z.strictObject({ azureDevOpsWriteBack: z.boolean() }),
   /** "rotate" generates a new inbound webhook secret, null revokes it. */
   z.strictObject({ webhookSecret: z.literal("rotate").nullable() }),
   z.strictObject({ teams: teamsSchema.nullable() }),
@@ -51,6 +53,10 @@ export const PATCH = handle(async (request) => {
   }
   if ("azureDevOpsStates" in patch) {
     await saveAzureDevOpsStateSettings(patch.azureDevOpsStates);
+    return getPublicIntegrationSettings();
+  }
+  if ("azureDevOpsWriteBack" in patch) {
+    await setAzureDevOpsWriteBackEnabled(patch.azureDevOpsWriteBack);
     return getPublicIntegrationSettings();
   }
   if ("azureDevOps" in patch) {

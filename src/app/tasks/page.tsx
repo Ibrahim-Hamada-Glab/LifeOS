@@ -5,6 +5,7 @@ import { getServerT } from "@/i18n/server";
 import { todayLocal } from "@/lib/date";
 import { isGuest } from "@/lib/tenant";
 import { withRequestTimeZone } from "@/lib/timezone";
+import { isAzureDevOpsWriteBackEnabled } from "@/services/integrations/config";
 import { getAdoSyncStatus, listConnectedPullRequests } from "@/services/integrations/pull-requests";
 import { listTaskLinks } from "@/services/integrations/source-links";
 import { listProjects } from "@/services/projects";
@@ -26,13 +27,14 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
     const now = new Date();
     const today = todayLocal();
     const guest = await isGuest();
-    const [tasks, allProjects, tags, links, pullRequests, adoSync] = await Promise.all([
+    const [tasks, allProjects, tags, links, pullRequests, adoSync, adoWriteBackEnabled] = await Promise.all([
       listTasks(),
       listProjects(),
       listTags(),
       guest ? null : listTaskLinks(),
       guest ? null : listConnectedPullRequests(),
       guest ? null : getAdoSyncStatus(),
+      guest ? null : isAzureDevOpsWriteBackEnabled(),
     ]);
     const projects = allProjects.map(({ id, title, color }) => ({ id, title, color }));
 
@@ -50,6 +52,7 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
           initialView={params.view === "kanban" ? "kanban" : "list"}
           pullRequests={pullRequests}
           adoSync={adoSync}
+          adoWriteBackEnabled={adoWriteBackEnabled}
         />
       </TaskLinksProvider>
     );
