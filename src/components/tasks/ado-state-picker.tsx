@@ -9,14 +9,36 @@ import { errorText } from "@/i18n/error-text";
 import { ApiError, apiFetch } from "@/lib/client-api";
 import type { WorkItemStateOption } from "@/services/integrations/azure-devops";
 import type { TaskLink } from "@/services/integrations/source-links";
-import type { WorkItemStateTransitions } from "@/services/integrations/work-items";
+import type {
+  AdoRequiredField,
+  AdoUnsupportedField,
+  WorkItemStateTransitions,
+} from "@/services/integrations/work-items";
+import {
+  AdoRequiredFieldsForm,
+  mergeRequiredFields,
+  type RequiredFieldsDialogState,
+  type SubmittedFieldValue,
+} from "./ado-required-fields-form";
 import type { TaskItem } from "./types";
 
 export type AdoStatePatchResponse = {
+  outcome: "updated";
   task: TaskItem;
   nextOccurrence?: TaskItem;
   link: TaskLink;
 };
+
+type AdoFieldsRequiredResponse = {
+  outcome: "fields_required";
+  rev: number;
+  state: string;
+  fields: AdoRequiredField[];
+  unsupported: AdoUnsupportedField[];
+  url: string;
+};
+
+type AdoStateApiResponse = AdoStatePatchResponse | AdoFieldsRequiredResponse;
 
 /** Space kept between the menu and the sides of the screen, in pixels. */
 const VIEWPORT_MARGIN = 8;
@@ -54,16 +76,18 @@ export function AdoStatePicker({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadedCurrentState, setLoadedCurrentState] = useState<string | null>(null);
   const [transitions, setTransitions] = useState<WorkItemStateOption[] | null>(null);
+  const [fieldsRequired, setFieldsRequired] = useState<RequiredFieldsDialogState | null>(null);
 
-  // The button can sit anywhere in a wrapped row, so move the menu back when it would leave the screen.
+  // The button can sit anywhere in a wrapped row, so move the popover back when it would leave the screen.
   useLayoutEffect(() => {
-    const menu = menuRef.current;
-    if (!open || !menu) return;
-    const { left, right } = menu.getBoundingClientRect();
+    const popover = menuRef.current;
+    if (!open || !popover) return;
+    popover.style.transform = "";
+    const { left, right } = popover.getBoundingClientRect();
     const maxRight = document.documentElement.clientWidth - VIEWPORT_MARGIN;
     const shift = left < VIEWPORT_MARGIN ? VIEWPORT_MARGIN - left : Math.min(0, maxRight - right);
-    menu.style.transform = shift ? `translateX(${shift}px)` : "";
-  }, [open]);
+    popover.style.transform = shift ? `translateX(${shift}px)` : "";
+  }, [open, fieldsRequired?.version, loading, loadError, saveError, transitions]);
 
   // Load valid transitions whenever the picker opens. Aborting in cleanup keeps React Strict Mode from sticking in loading.
   useEffect(() => {
@@ -75,6 +99,7 @@ export function AdoStatePicker({
     setSaveError(null);
     setTransitions(null);
     setLoadedCurrentState(null);
+    setFieldsRequired(null);
 
     apiFetch<WorkItemStateTransitions>(`/api/integrations/work-items/${encodeURIComponent(taskId)}/state`, {
       method: "GET",
@@ -99,25 +124,27 @@ export function AdoStatePicker({
 
   // Move focus into the menu once choices finish loading so keyboard users can arrow through immediately.
   useEffect(() => {
-    if (!open || loading || !transitions || transitions.length === 0) return;
+    if (!open || loading || fieldsRequired || !transitions || transitions.length === 0) return;
     menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-  }, [open, loading, transitions]);
+  }, [open, loading, fieldsRequired, transitions]);
 
-  // Close when clicking outside the picker (unless a write is currently in flight).
+  // Close when clicking outside the menu (never while saving or while the required-fields form is open).
   useEffect(() => {
     if (!open) return;
     function handlePointerDown(event: PointerEvent) {
-      if (saving) return;
+      if (saving || fieldsRequired) return;
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
     }
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [open, saving]);
+  }, [open, saving, fieldsRequired]);
 
   function closeAndFocusButton() {
     setOpen(false);
+    setFieldsRequired(null);
+    setSaveError(null);
     buttonRef.current?.focus();
   }
 
@@ -126,6 +153,14 @@ export function AdoStatePicker({
       event.preventDefault();
       setOpen(true);
     } else if (event.key === "Escape" && open && !saving) {
+      event.preventDefault();
+      closeAndFocusButton();
+    }
+  }
+
+  function handleDialogKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      if (saving) return;
       event.preventDefault();
       closeAndFocusButton();
     }
@@ -156,39 +191,72 @@ export function AdoStatePicker({
     items[nextIndex]?.focus();
   }
 
-  async function handleSelect(targetState: string) {
+  async function sendStatePatch(
+    targetState: string,
+    extra?: { fields: SubmittedFieldValue[]; expectedRev: number },
+  ) {
     if (saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const result = await apiFetch<AdoStatePatchResponse>(
+      const result = await apiFetch<AdoStateApiResponse>(
         `/api/integrations/work-items/${encodeURIComponent(taskId)}/state`,
         {
           method: "PATCH",
           body: {
             state: targetState,
             expectedState: loadedCurrentState ?? link.state,
+            ...(extra ? { fields: extra.fields, expectedRev: extra.expectedRev } : {}),
           },
         },
       );
+      if (result.outcome === "fields_required") {
+        if (!containerRef.current) {
+          notify(
+            tRef.current("adoState.fieldsRequiredUnmounted", {
+              number: link.number,
+              state: result.state,
+            }),
+          );
+          return;
+        }
+        setFieldsRequired((prev) => mergeRequiredFields(prev, result));
+        return;
+      }
       // The row may be gone by now (another view or filter), but the page still needs the result.
       onUpdated(result);
       closeAndFocusButton();
     } catch (cause) {
-      const message = errorText(t, cause, t("adoState.updateError"));
-      if (cause instanceof ApiError && (cause.code === "adoStateChanged" || cause.code === "adoWrittenLocalFailed")) {
+      const message = errorText(tRef.current, cause, tRef.current("adoState.updateError"));
+      if (
+        cause instanceof ApiError &&
+        (cause.code === "adoStateChanged" ||
+          cause.code === "adoItemChanged" ||
+          cause.code === "adoWrittenLocalFailed")
+      ) {
         notify(message);
         closeAndFocusButton();
         router.refresh();
       } else if (containerRef.current) {
         setSaveError(message);
       } else {
-        // The row is gone, so its menu cannot show the error.
+        // The row is gone, so its popover cannot show the error.
         notify(message);
       }
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleFieldValueChange(referenceName: string, value: string) {
+    setFieldsRequired((prev) =>
+      prev ? { ...prev, values: { ...prev.values, [referenceName]: value } } : prev,
+    );
+  }
+
+  function handleFieldsSubmit(fields: SubmittedFieldValue[]) {
+    if (!fieldsRequired) return;
+    void sendStatePatch(fieldsRequired.state, { fields, expectedRev: fieldsRequired.rev });
   }
 
   const stateColor = link.metadata?.stateColor;
@@ -199,7 +267,7 @@ export function AdoStatePicker({
       <button
         ref={buttonRef}
         type="button"
-        aria-haspopup="menu"
+        aria-haspopup={fieldsRequired ? "dialog" : "menu"}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={t("adoState.buttonAria", { number: link.number, state: displayState })}
@@ -207,7 +275,14 @@ export function AdoStatePicker({
         // Not `disabled`, which would drop the keyboard focus while saving.
         aria-disabled={saving}
         onClick={() => {
-          if (!saving) setOpen((current) => !current);
+          if (saving) return;
+          if (open) {
+            setOpen(false);
+            setFieldsRequired(null);
+            setSaveError(null);
+          } else {
+            setOpen(true);
+          }
         }}
         onKeyDown={handleTriggerKeyDown}
         className="inline-flex items-center gap-1 rounded-md border border-line bg-bg px-2 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
@@ -229,73 +304,95 @@ export function AdoStatePicker({
         <div
           id={menuId}
           ref={menuRef}
-          role="menu"
-          aria-label={t("adoState.menuAria", { number: link.number })}
+          role={fieldsRequired ? "dialog" : "menu"}
+          aria-label={
+            fieldsRequired
+              ? t("adoState.fieldsDialogAria", { number: link.number, state: fieldsRequired.state })
+              : t("adoState.menuAria", { number: link.number })
+          }
           aria-busy={loading || saving}
-          onKeyDown={handleMenuKeyDown}
-          className="absolute top-full start-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-1.5 shadow-lg sm:start-auto sm:end-0"
+          onKeyDown={fieldsRequired ? handleDialogKeyDown : handleMenuKeyDown}
+          className={
+            fieldsRequired
+              ? "absolute top-full start-0 z-30 mt-1 max-h-[min(70vh,28rem)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-surface p-2.5 shadow-lg sm:start-auto sm:end-0"
+              : "absolute top-full start-0 z-30 mt-1 max-h-[min(70vh,28rem)] w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg sm:start-auto sm:end-0"
+          }
         >
-          <p className="border-b border-line px-2 py-1 text-[11px] text-muted">
-            <bdi dir="auto">{t("adoState.current", { state: loadedCurrentState ?? displayState })}</bdi>
-          </p>
-
-          {loading ? (
-            <div role="status" className="flex items-center gap-2 px-2 py-2.5 text-xs text-muted">
-              <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-              <span>{t("adoState.loading")}</span>
-            </div>
-          ) : loadError ? (
-            <div className="space-y-1.5 px-2 py-2">
-              <p role="alert" className="text-xs text-red-700 dark:text-red-400">
-                <bdi>{loadError}</bdi>
-              </p>
-              <button
-                type="button"
-                onClick={() => setReloadTick((tick) => tick + 1)}
-                className="rounded-md border border-line px-2 py-1 text-xs font-medium text-fg hover:bg-bg"
-              >
-                {t("adoState.retry")}
-              </button>
-            </div>
-          ) : !transitions || transitions.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-muted">{t("adoState.empty")}</p>
+          {fieldsRequired ? (
+            <AdoRequiredFieldsForm
+              workItemNumber={link.number}
+              state={fieldsRequired}
+              saving={saving}
+              saveError={saveError}
+              onValueChange={handleFieldValueChange}
+              onSubmit={handleFieldsSubmit}
+              onCancel={closeAndFocusButton}
+            />
           ) : (
-            <div className="mt-1 space-y-0.5">
-              {transitions.map((option) => (
-                <button
-                  key={option.state}
-                  type="button"
-                  role="menuitem"
-                  aria-disabled={saving}
-                  onClick={() => void handleSelect(option.state)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-fg hover:bg-bg focus:bg-bg focus:outline-none aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                >
-                  {option.color && (
-                    <span
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: option.color }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <bdi dir="auto" className="truncate">
-                    {option.state}
-                  </bdi>
-                </button>
-              ))}
-            </div>
-          )}
+            <>
+              <p className="border-b border-line px-2 py-1 text-[11px] text-muted">
+                <bdi dir="auto">{t("adoState.current", { state: loadedCurrentState ?? displayState })}</bdi>
+              </p>
 
-          {saving && (
-            <p role="status" className="flex items-center gap-1.5 px-2 pt-1.5 text-[11px] text-muted">
-              <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
-              <span>{t("adoState.saving")}</span>
-            </p>
-          )}
+              {loading ? (
+                <div role="status" className="flex items-center gap-2 px-2 py-2.5 text-xs text-muted">
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  <span>{t("adoState.loading")}</span>
+                </div>
+              ) : loadError ? (
+                <div className="space-y-1.5 px-2 py-2">
+                  <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+                    <bdi>{loadError}</bdi>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setReloadTick((tick) => tick + 1)}
+                    className="rounded-md border border-line px-2 py-1 text-xs font-medium text-fg hover:bg-bg"
+                  >
+                    {t("adoState.retry")}
+                  </button>
+                </div>
+              ) : !transitions || transitions.length === 0 ? (
+                <p className="px-2 py-2 text-xs text-muted">{t("adoState.empty")}</p>
+              ) : (
+                <div className="mt-1 space-y-0.5">
+                  {transitions.map((option) => (
+                    <button
+                      key={option.state}
+                      type="button"
+                      role="menuitem"
+                      aria-disabled={saving}
+                      onClick={() => void sendStatePatch(option.state)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-fg hover:bg-bg focus:bg-bg focus:outline-none aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                    >
+                      {option.color && (
+                        <span
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: option.color }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <bdi dir="auto" className="truncate">
+                        {option.state}
+                      </bdi>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          {saveError && (
-            <p role="alert" className="mt-1 rounded-md bg-red-500/10 px-2 py-1.5 text-xs text-red-700 dark:text-red-400">
-              <bdi>{saveError}</bdi>
-            </p>
+              {saving && (
+                <p role="status" className="flex items-center gap-1.5 px-2 pt-1.5 text-[11px] text-muted">
+                  <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+                  <span>{t("adoState.saving")}</span>
+                </p>
+              )}
+
+              {saveError && (
+                <p role="alert" className="mt-1 rounded-md bg-red-500/10 px-2 py-1.5 text-xs text-red-700 dark:text-red-400">
+                  <bdi>{saveError}</bdi>
+                </p>
+              )}
+            </>
           )}
         </div>
       )}

@@ -19,12 +19,22 @@ import {
   type AdoStateSettingsInput,
 } from "./ado-states";
 import {
+  classifyFieldDefinition,
   discoverWorkItemStates,
+  extractCurrentFieldValue,
   fetchWorkItem,
+  fetchWorkItemFieldDefinition,
+  fetchWorkItemFields,
   fetchWorkItems,
   fetchWorkItemStateOptions,
+  findFieldValue,
+  isRawFieldValueEmpty,
+  isValidFieldReferenceName,
   patchWorkItemState,
+  validateSubmittedFieldValue,
+  type AdoRequiredFieldKind,
   type WorkItem,
+  type WorkItemFieldPatch,
   type WorkItemStateOption,
 } from "./azure-devops";
 import {
@@ -442,10 +452,56 @@ export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput)
   ]);
 }
 
-export const updateWorkItemStateSchema = z.strictObject({
-  state: adoStateNameSchema,
-  expectedState: adoStateNameSchema,
+const fieldValueSchema = z.union([
+  z.string(),
+  z.custom<number>((value) => typeof value === "number", "Expected a string or number"),
+]);
+
+const fieldEntrySchema = z.strictObject({
+  referenceName: z.string().refine(isValidFieldReferenceName, "Invalid Azure DevOps field reference name"),
+  value: fieldValueSchema,
 });
+
+export const updateWorkItemStateSchema = z
+  .strictObject({
+    state: adoStateNameSchema,
+    expectedState: adoStateNameSchema,
+    fields: z.array(fieldEntrySchema).min(1).max(10).optional(),
+    expectedRev: z.number().int().min(0).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasFields = data.fields !== undefined;
+    const hasExpectedRev = data.expectedRev !== undefined;
+    if (hasFields && !hasExpectedRev) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectedRev"],
+        message: "expectedRev is required when fields are provided",
+      });
+    }
+    if (!hasFields && hasExpectedRev) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectedRev"],
+        message: "expectedRev is only allowed when fields are provided",
+      });
+    }
+    if (data.fields) {
+      const seen = new Set<string>();
+      for (let i = 0; i < data.fields.length; i += 1) {
+        const key = data.fields[i].referenceName.toLowerCase();
+        if (seen.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["fields", i, "referenceName"],
+            message: "Duplicate field reference name",
+          });
+          break;
+        }
+        seen.add(key);
+      }
+    }
+  });
 export type UpdateWorkItemStateInput = z.infer<typeof updateWorkItemStateSchema>;
 
 export type WorkItemStateTransitions = {
@@ -456,11 +512,35 @@ export type WorkItemStateTransitions = {
   transitions: WorkItemStateOption[];
 };
 
-export type UpdateWorkItemStateResult = {
-  task: TaskRow;
-  nextOccurrence?: TaskRow;
-  link: TaskLink;
+export type AdoRequiredField = {
+  referenceName: string;
+  name: string;
+  kind: AdoRequiredFieldKind;
+  allowedValues?: (string | number)[];
+  currentValue?: string | number;
+  problem: "required" | "invalid";
 };
+
+export type AdoUnsupportedField = {
+  referenceName: string;
+  name: string;
+};
+
+export type UpdateWorkItemStateResult =
+  | {
+      outcome: "updated";
+      task: TaskRow;
+      nextOccurrence?: TaskRow;
+      link: TaskLink;
+    }
+  | {
+      outcome: "fields_required";
+      rev: number;
+      state: string;
+      fields: AdoRequiredField[];
+      unsupported: AdoUnsupportedField[];
+      url: string;
+    };
 
 const sameState = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -469,6 +549,12 @@ const stateChangedError = () =>
     "This work item's state already changed in Azure DevOps. LifeOS has been refreshed.",
     "adoStateChanged",
   );
+
+const itemChangedError = () =>
+  new InvalidInputError("This work item changed in Azure DevOps. LifeOS has been refreshed.", "adoItemChanged");
+
+const fieldInvalidError = () =>
+  new InvalidInputError("One or more field values are not valid for Azure DevOps.", "adoFieldInvalid");
 
 async function requireWriteBackTarget(rawTaskId: string) {
   const taskId = idSchema.parse(rawTaskId);
@@ -586,6 +672,7 @@ export async function updateWorkItemState(
       throw new Error("Updated task or link missing");
     }
     return {
+      outcome: "updated",
       task: savedTask,
       ...(nextOccurrence ? { nextOccurrence } : {}),
       link: toTaskLink(savedLink),
@@ -597,16 +684,58 @@ export async function updateWorkItemState(
     await applyRefreshed(fresh);
     throw stateChangedError();
   }
+
+  const rev = fresh.metadata.rev;
+  if (input.fields !== undefined) {
+    if (rev === undefined) {
+      throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
+    }
+    if (rev !== input.expectedRev) {
+      await applyRefreshed(fresh);
+      throw itemChangedError();
+    }
+  }
+
   if (sameState(fresh.state, input.state)) {
     return applyAccepted(fresh);
   }
 
-  const rev = fresh.metadata.rev;
   if (rev === undefined) {
     throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
   }
 
-  const patchResult = await patchWorkItemState(config, workItemId, rev, input.state, resolveCtx);
+  let patchFields: WorkItemFieldPatch[] = [];
+  if (input.fields !== undefined) {
+    for (const entry of input.fields) {
+      if (entry.referenceName.toLowerCase().startsWith("system.")) {
+        throw fieldInvalidError();
+      }
+    }
+    const definitions = await Promise.all(
+      input.fields.map((entry) =>
+        fetchWorkItemFieldDefinition(config, fresh.project, fresh.metadata.workItemType, entry.referenceName),
+      ),
+    );
+    patchFields = input.fields.map((entry, index) => {
+      const def = definitions[index]!;
+      if (!def.typeField || !def.orgField) {
+        throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
+      }
+      const classified = classifyFieldDefinition(entry.referenceName, def);
+      if (!classified.fillable) {
+        throw fieldInvalidError();
+      }
+      return {
+        referenceName: entry.referenceName,
+        value: validateSubmittedFieldValue(classified, entry.value),
+      };
+    });
+  }
+
+  const patchResult = await patchWorkItemState(config, workItemId, rev, input.state, {
+    ...resolveCtx,
+    fields: patchFields,
+  });
   let acceptedItem: WorkItem;
   if (patchResult.ok) {
     acceptedItem = patchResult.item;
@@ -615,6 +744,55 @@ export async function updateWorkItemState(
     if (reread.metadata.rev !== undefined && reread.metadata.rev !== rev) {
       await applyRefreshed(reread);
       throw stateChangedError();
+    }
+    const fieldErrors = patchResult.fieldErrors;
+    if (fieldErrors.length > 0 && !fieldErrors.some((entry) => entry.referenceName.toLowerCase() === "system.state")) {
+      const refs = fieldErrors.map((entry) => entry.referenceName);
+      const [currentValues, definitions] = await Promise.all([
+        fetchWorkItemFields(config, workItemId, refs),
+        Promise.all(
+          refs.map((ref) => fetchWorkItemFieldDefinition(config, reread.project, reread.metadata.workItemType, ref)),
+        ),
+      ]);
+      const expectedRereadRev = reread.metadata.rev ?? rev;
+      if (currentValues.rev !== undefined && currentValues.rev !== expectedRereadRev) {
+        const latest = await fetchWorkItem(config, workItemId, resolveCtx);
+        await applyRefreshed(latest);
+        throw itemChangedError();
+      }
+      const submittedKeys = new Set((input.fields ?? []).map((entry) => entry.referenceName.toLowerCase()));
+      const fields: AdoRequiredField[] = [];
+      const unsupported: AdoUnsupportedField[] = [];
+      for (let i = 0; i < fieldErrors.length; i += 1) {
+        const err = fieldErrors[i]!;
+        const classified = classifyFieldDefinition(err.referenceName, definitions[i]!, err.flags);
+        if (!classified.fillable) {
+          unsupported.push({ referenceName: classified.referenceName, name: classified.name });
+          continue;
+        }
+        const rawCurrent = findFieldValue(currentValues.fields, err.referenceName);
+        const currentValue = extractCurrentFieldValue(classified, rawCurrent);
+        const wasSent = submittedKeys.has(err.referenceName.toLowerCase());
+        const valueIsEmpty = wasSent ? false : isRawFieldValueEmpty(rawCurrent);
+        const problem: "required" | "invalid" =
+          err.flags.includes("invalidEmpty") || valueIsEmpty ? "required" : "invalid";
+        fields.push({
+          referenceName: classified.referenceName,
+          name: classified.name,
+          kind: classified.kind,
+          ...(classified.allowedValues ? { allowedValues: classified.allowedValues } : {}),
+          ...(currentValue !== undefined ? { currentValue } : {}),
+          problem,
+        });
+      }
+      return {
+        outcome: "fields_required",
+        rev: expectedRereadRev,
+        state: input.state,
+        fields,
+        unsupported,
+        url: itemUrl(reread),
+      };
     }
     throw new InvalidInputError(
       "Azure DevOps does not allow changing this work item to that state.",
