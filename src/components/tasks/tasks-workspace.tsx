@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { TaskCheck } from "@/components/check-mark";
 import { useTranslation } from "react-i18next";
@@ -24,9 +25,17 @@ import { useFormat } from "@/i18n/use-format";
 import { activeStateFilter, compareAdoStates, sprintNameOf } from "@/lib/ado-states";
 import { apiFetch, fetchAll } from "@/lib/client-api";
 import type { PullRequestView } from "@/services/integrations/pull-requests";
+import { AdoStatePicker, type AdoStatePatchResponse } from "./ado-state-picker";
 import { KanbanBoard } from "./kanban-board";
 import { reorderKanbanColumn } from "./kanban-order";
-import { ExternalLinkBadge, FocusTaskButton, FocusTimeBadge, RecurrenceBadge, useTaskLinks } from "./task-badges";
+import {
+  ExternalLinkBadge,
+  FocusTaskButton,
+  FocusTimeBadge,
+  RecurrenceBadge,
+  useTaskLinks,
+  useUpdateTaskLink,
+} from "./task-badges";
 import { TaskEditModal } from "./task-modal";
 import {
   PRIORITY_META,
@@ -56,6 +65,7 @@ export function TasksWorkspace({
   initialView,
   pullRequests,
   adoSync,
+  adoWriteBackEnabled,
 }: {
   today: string;
   initialNowMs: number;
@@ -68,8 +78,10 @@ export function TasksWorkspace({
   initialView: ViewMode;
   pullRequests: PullRequestView[] | null;
   adoSync: AdoSyncInfo | null;
+  adoWriteBackEnabled: boolean | null;
 }) {
   const { t } = useTranslation(["tasks", "common"]);
+  const router = useRouter();
   const tRef = useRef(t);
   tRef.current = t;
   const fmt = useFormat();
@@ -95,6 +107,7 @@ export function TasksWorkspace({
   const [tagFilter, setTagFilter] = useState<string>(initialTagFilter);
   const [searchQuery, setSearchQuery] = useState("");
   const taskLinks = useTaskLinks();
+  const updateTaskLink = useUpdateTaskLink();
 
   // Quick-add bar state
   const [newTitle, setNewTitle] = useState("");
@@ -332,6 +345,18 @@ export function TasksWorkspace({
     });
     applyPatchedTask(response);
     if (!response.nextOccurrence) notify(t("notices.updated"));
+  }
+
+  function handleAdoStateUpdated(result: AdoStatePatchResponse) {
+    applyPatchedTask({
+      ...result.task,
+      ...(result.nextOccurrence ? { nextOccurrence: result.nextOccurrence } : {}),
+    });
+    updateTaskLink(result.task.id, result.link);
+    if (!result.nextOccurrence) {
+      notify(t("adoState.updated", { number: result.link.number, state: result.link.state }));
+    }
+    router.refresh();
   }
 
   async function handleDeleteTask(id: string) {
@@ -747,7 +772,8 @@ export function TasksWorkspace({
           onQuickAdd={handleColumnQuickAdd}
         />
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+        // Not clipped, so the state menu can open past the edge. The first and last rows round their own corners.
+        <section className="rounded-2xl border border-line bg-surface">
           {filteredTasks.length === 0 ? (
             <div className="p-10 text-center">
               <p className="text-sm text-muted">
@@ -852,7 +878,14 @@ export function TasksWorkspace({
 
                     <RecurrenceBadge rule={task.recurrenceRule} interval={task.recurrenceInterval} />
                     <FocusTimeBadge minutes={task.totalFocusMinutes} />
-                    <ExternalLinkBadge taskId={task.id} />
+                    {adoWriteBackEnabled && link?.provider === "azure_devops" ? (
+                      <span className="inline-flex items-center gap-1">
+                        <ExternalLinkBadge taskId={task.id} hideState />
+                        <AdoStatePicker taskId={task.id} link={link} onUpdated={handleAdoStateUpdated} />
+                      </span>
+                    ) : (
+                      <ExternalLinkBadge taskId={task.id} />
+                    )}
 
                     <span className={`rounded-md border px-2 py-0.5 font-medium ${priority.badgeClass}`}>
                       {t(`common:${priority.labelKey}`)}
@@ -917,11 +950,15 @@ export function TasksWorkspace({
             };
 
             if (!groupedListTasks) {
-              return <ul className="divide-y divide-line">{filteredTasks.map(renderTaskRow)}</ul>;
+              return (
+                <ul className="divide-y divide-line [&>li:first-child]:rounded-t-2xl [&>li:last-child]:rounded-b-2xl">
+                  {filteredTasks.map(renderTaskRow)}
+                </ul>
+              );
             }
 
             return (
-              <div className="divide-y divide-line">
+              <div className="divide-y divide-line [&>div:first-child>div]:rounded-t-2xl [&>div:last-child>ul>li:last-child]:rounded-b-2xl">
                 {groupedListTasks.groups.map((group) => (
                   <div key={group.state}>
                     <div className="flex items-center gap-2 bg-bg/70 px-4 py-2 text-xs font-semibold text-fg">

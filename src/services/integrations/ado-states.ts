@@ -12,12 +12,14 @@ const MAX_STATE_NAME = 128;
 const MAX_STATE_ENTRIES = 500;
 const MAX_TYPE_ENTRIES = 100;
 
-const stateNameSchema = z
+export const adoStateNameSchema = z
   .string()
   .trim()
   .min(1)
   .max(MAX_STATE_NAME)
   .refine((value) => !/[\r\n\0]/.test(value), "Invalid state name");
+
+const stateNameSchema = adoStateNameSchema;
 
 const statusEnum = z.enum(TASK_STATUSES);
 

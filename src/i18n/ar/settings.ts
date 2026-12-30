@@ -126,10 +126,10 @@ export default {
     synced_other: "تمت مزامنة {{count}} اجتماع",
     azureDevOps: {
       title: "Azure DevOps",
-      description: "يحوّل عناصر العمل المفتوحة المسندة إليك إلى مهام. يقرأها LifeOS فقط، ويحتفظ بما تعدّله هنا.",
+      description: "يحوّل عناصر العمل المفتوحة المسندة إليك إلى مهام. يعمل LifeOS للقراءة فقط ما لم يتم تفعيل تحديث الحالة، ويحتفظ بما تعدّله هنا.",
       projectLabel: "اسم مشروع Azure DevOps",
       serverSet: "المؤسسة {{address}}. الرمز محفوظ على الخادم.",
-      serverMissing: "أضف AZURE_DEVOPS_PAT و AZURE_DEVOPS_ORG_URL على الخادم، ثم أعد النشر أو التشغيل. يحتاج الرمز إلى صلاحية Work Items (Read)، وإلى Code (Read) لعرض طلبات الدمج بانتظار مراجعتك.",
+      serverMissing: "أضف AZURE_DEVOPS_PAT و AZURE_DEVOPS_ORG_URL على الخادم، ثم أعد النشر أو التشغيل. يحتاج الرمز إلى صلاحية Work Items (Read) للمزامنة، وإلى Work Items (Read & Write) إذا فعّلت تحديث الحالة، وإلى Code (Read) لعرض طلبات الدمج بانتظار مراجعتك.",
       serverInvalid: "قيمة AZURE_DEVOPS_PAT أو AZURE_DEVOPS_ORG_URL على الخادم غير صالحة. يكون الرابط مثل https://dev.azure.com/your-organization.",
       organizationChanged: "تغيّرت المؤسسة على الخادم. لن تتم المزامنة حتى تحفظ المشروع مرة أخرى.",
       disconnectHelp: "قطع الاتصال لا يحذف الرمز. احذفه من الخادم وألغِه في Azure DevOps.",
@@ -156,6 +156,10 @@ export default {
       excludeForState: "عدم استيراد العناصر الجديدة في حالة {{state}}",
       saveStates: "حفظ ربط الحالات",
       statesSaved: "تم حفظ ربط الحالات",
+      writeBackLabel: "السماح بتغيير حالات عناصر العمل في Azure DevOps",
+      writeBackHelp: "متوقف افتراضيًا. يتيح لك اختيار حالة Azure DevOps جديدة من قائمة المهام؛ وضع علامة مكتمل على مهمة لا يكتب أبدًا إلى Azure DevOps. يتطلب رمزًا على الخادم بصلاحية Work Items (Read & Write) — يبقى الرمز على الخادم فقط.",
+      writeBackEnabled: "تم تفعيل تحديث حالة Azure DevOps",
+      writeBackDisabled: "تم إيقاف تحديث حالة Azure DevOps",
     },
     webhook: {
       title: "Teams و Power Automate",

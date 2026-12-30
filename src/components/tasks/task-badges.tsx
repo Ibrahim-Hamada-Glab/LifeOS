@@ -1,35 +1,73 @@
 "use client";
 
 import { ExternalLink, Pause, Play, Repeat, Timer } from "lucide-react";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTimer } from "@/components/focus/focus-context";
 import { formatFocusDuration } from "@/components/focus/format-duration";
 import type { TaskLink } from "@/services/integrations/source-links";
 import type { TaskRecurrenceRule } from "./types";
 
-const TaskLinksContext = createContext<Record<string, TaskLink>>({});
+type TaskLinksContextValue = {
+  links: Record<string, TaskLink>;
+  updateLink: (taskId: string, link: TaskLink) => void;
+};
+
+const TaskLinksContext = createContext<TaskLinksContextValue>({
+  links: {},
+  updateLink: () => {},
+});
 
 /** Gives the badges the synced work items. Pages pass null for guests. */
 export function TaskLinksProvider({ links, children }: { links: Record<string, TaskLink> | null; children: ReactNode }) {
-  return <TaskLinksContext value={links ?? {}}>{children}</TaskLinksContext>;
+  const [overrides, setOverrides] = useState<Record<string, TaskLink>>({});
+
+  useEffect(() => {
+    setOverrides({});
+  }, [links]);
+
+  const updateLink = useCallback((taskId: string, link: TaskLink) => {
+    setOverrides((prev) => ({ ...prev, [taskId]: link }));
+  }, []);
+
+  const value = useMemo<TaskLinksContextValue>(
+    () => ({ links: { ...(links ?? {}), ...overrides }, updateLink }),
+    [links, overrides, updateLink],
+  );
+
+  return <TaskLinksContext value={value}>{children}</TaskLinksContext>;
 }
 
 export function useTaskLinks(): Record<string, TaskLink> {
-  return useContext(TaskLinksContext);
+  return useContext(TaskLinksContext).links;
 }
 
-export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string; compact?: boolean }) {
+export function useUpdateTaskLink(): (taskId: string, link: TaskLink) => void {
+  return useContext(TaskLinksContext).updateLink;
+}
+
+export function ExternalLinkBadge({
+  taskId,
+  compact = false,
+  hideState = false,
+}: {
+  taskId: string;
+  compact?: boolean;
+  hideState?: boolean;
+}) {
   const { t } = useTranslation("tasks");
-  const link = useContext(TaskLinksContext)[taskId];
+  const link = useContext(TaskLinksContext).links[taskId];
   if (!link) return null;
 
   const isAdo = link.provider === "azure_devops";
+  const showState = isAdo && !hideState && Boolean(link.state);
   const label =
     link.provider === "azure_devops"
-      ? t("externalLink.azureDevOps", { number: link.number, state: link.state })
+      ? hideState
+        ? t("externalLink.azureDevOpsOpen", { number: link.number })
+        : t("externalLink.azureDevOps", { number: link.number, state: link.state })
       : t(`externalLink.${link.provider}`);
-  const stateColor = isAdo ? link.metadata?.stateColor : undefined;
+  const stateColor = isAdo && !hideState ? link.metadata?.stateColor : undefined;
   const className = `inline-flex items-center gap-1 rounded-md border border-line bg-bg font-medium text-muted ${
     compact ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-0.5 text-xs"
   }`;
@@ -43,7 +81,7 @@ export function ExternalLinkBadge({ taskId, compact = false }: { taskId: string;
         />
       )}
       <bdi dir="ltr">#{link.number}</bdi>
-      {link.state && (
+      {showState && (
         <>
           <span aria-hidden="true">·</span>
           <bdi dir="auto" className="max-w-[120px] truncate">

@@ -1,11 +1,14 @@
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { z } from "zod";
 import { externalLinks, OWNER_TENANT, projects, pullRequests, settings, tasks } from "@/db/schema";
 import { isFinishedState, REMOVED_STATE, resolveTaskStatus } from "@/lib/ado-states";
-import { InvalidInputError } from "@/services/errors";
+import { InvalidInputError, NotFoundError } from "@/services/errors";
 import { assertLinked, getOwnerDb, getScope } from "@/services/scope";
-import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
+import { updateTask, type TaskRow } from "@/services/tasks";
+import { idSchema, type ExternalMetadata, type SyncedSnapshot } from "@/services/validation";
 import {
+  adoStateNameSchema,
   adoStateSettingsSchema,
   isKnownStatesFresh,
   serializeScopedExcludedStates,
@@ -15,7 +18,15 @@ import {
   type AdoStateMap,
   type AdoStateSettingsInput,
 } from "./ado-states";
-import { discoverWorkItemStates, fetchWorkItems, type WorkItem } from "./azure-devops";
+import {
+  discoverWorkItemStates,
+  fetchWorkItem,
+  fetchWorkItems,
+  fetchWorkItemStateOptions,
+  patchWorkItemState,
+  type WorkItem,
+  type WorkItemStateOption,
+} from "./azure-devops";
 import {
   ADO_CONNECTION_KEYS,
   ADO_KEYS,
@@ -28,6 +39,7 @@ import {
   nextSyncedAt,
   type AzureDevOpsConfig,
 } from "./config";
+import { toTaskLink, type TaskLink } from "./source-links";
 
 const PROVIDER = "azure_devops";
 const EXTERNAL_TYPE = "work_item";
@@ -132,6 +144,41 @@ function updateTaskFields(
     .where(and(eq(tasks.id, link.taskId!), eq(tasks.tenantId, OWNER_TENANT), revGuard, syncedAtGuard));
 }
 
+/**
+ * Statements that merge an incoming work item into its linked task and update the link together,
+ * honoring the rev guard so stale data never overwrites newer writes.
+ */
+function updateLinkStatements(
+  db: Db,
+  link: Link,
+  next: SyncedSnapshot,
+  state: string,
+  url: string,
+  metadata: ExternalMetadata,
+  syncedAt: string,
+  checkRev: boolean,
+): [Statement, Statement] {
+  const minRev = checkRev ? metadata.rev : undefined;
+  const revGuard =
+    minRev !== undefined
+      ? sql`(json_extract(${externalLinks.externalMetadata}, '$.rev') IS NULL OR json_extract(${externalLinks.externalMetadata}, '$.rev') <= ${minRev})`
+      : undefined;
+  return [
+    // Before the link is updated, because the task update reads the old snapshot and rev.
+    updateTaskFields(db, link, next, syncedAt, { finishedAt: metadata.finishedAt, minRev }),
+    db
+      .update(externalLinks)
+      .set({
+        syncedSnapshot: next,
+        externalState: state,
+        externalUrl: url,
+        externalMetadata: metadata,
+        lastSyncedAt: syncedAt,
+      })
+      .where(and(eq(externalLinks.id, link.id), revGuard)),
+  ];
+}
+
 /** Downloads first and writes once, so a failure leaves tasks and settings as they were. */
 async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, { refreshStates }: { refreshStates: boolean }) {
   const { orgUrl, organization } = assertAzureOrgUrl(config.orgUrl);
@@ -191,27 +238,7 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
     url: string,
     metadata: ExternalMetadata,
     checkRev: boolean,
-  ): Statement[] => {
-    const minRev = checkRev ? metadata.rev : undefined;
-    const revGuard =
-      minRev !== undefined
-        ? sql`(json_extract(${externalLinks.externalMetadata}, '$.rev') IS NULL OR json_extract(${externalLinks.externalMetadata}, '$.rev') <= ${minRev})`
-        : undefined;
-    return [
-      // Before the link is updated, because the task update reads the old snapshot and rev.
-      updateTaskFields(db, link, next, syncedAt, { finishedAt: metadata.finishedAt, minRev }),
-      db
-        .update(externalLinks)
-        .set({
-          syncedSnapshot: next,
-          externalState: state,
-          externalUrl: url,
-          externalMetadata: metadata,
-          lastSyncedAt: syncedAt,
-        })
-        .where(and(eq(externalLinks.id, link.id), revGuard)),
-    ];
-  };
+  ): Statement[] => updateLinkStatements(db, link, next, state, url, metadata, syncedAt, checkRev);
 
   const missingActive = new Map(activeLinked);
   const missingBackfill = new Map(backfillLinked);
@@ -289,14 +316,12 @@ export async function connectAndSyncAzureDevOps(input: Pick<AzureDevOpsConfig, "
   }
   const { targetProjectId } = input;
   // Reading the settings first refuses guests before anything else happens.
-  const { config: previousConfig, lastSyncedAt } = await getAzureDevOpsConfig();
+  const { lastSyncedAt } = await getAzureDevOpsConfig();
   const { orgUrl, pat } = getAzureServer();
   await assertLinked(await getScope(), projects, targetProjectId);
   const { db, syncedAt, items, stateMap, statements } = await pull({ orgUrl, project, pat, targetProjectId }, lastSyncedAt, {
     refreshStates: true,
   });
-  // Without a previous connection there is no organization to compare, so its pull requests go too.
-  const connectionChanged = previousConfig?.project !== project;
   await db.batch([
     saveSetting(db, ADO_KEYS.orgUrl, orgUrl),
     saveSetting(db, ADO_KEYS.project, project),
@@ -307,16 +332,17 @@ export async function connectAndSyncAzureDevOps(input: Pick<AzureDevOpsConfig, "
           .delete(settings)
           .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.targetProjectId))),
     saveSetting(db, ADO_KEYS.syncedAt, syncedAt),
-    // Reset the PR access status and refresh lock whenever a connection is saved.
+    // Reset PR status, refresh lock and write-back opt-in whenever a connection is saved.
     db
       .delete(settings)
       .where(
         and(
           eq(settings.tenantId, OWNER_TENANT),
-          inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
+          inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim, ADO_KEYS.writeBackEnabled]),
         ),
       ),
-    ...(connectionChanged ? [db.delete(pullRequests)] : []),
+    // The server token may now belong to another user even for the same project, so always clear cached PRs.
+    db.delete(pullRequests),
     ...statements,
   ]);
   await applyNewerMapping(db, { orgUrl, project }, stateMap);
@@ -414,4 +440,206 @@ export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput)
     saveSetting(db, ADO_PREFERENCE_KEYS.stateMap, serializeScopedStateMap(scope, parsed.stateMap)),
     saveSetting(db, ADO_PREFERENCE_KEYS.excludedStates, serializeScopedExcludedStates(scope, parsed.excludedStates)),
   ]);
+}
+
+export const updateWorkItemStateSchema = z.strictObject({
+  state: adoStateNameSchema,
+  expectedState: adoStateNameSchema,
+});
+export type UpdateWorkItemStateInput = z.infer<typeof updateWorkItemStateSchema>;
+
+export type WorkItemStateTransitions = {
+  currentState: string;
+  stateColor?: string;
+  stateCategory?: string;
+  workItemType?: string;
+  transitions: WorkItemStateOption[];
+};
+
+export type UpdateWorkItemStateResult = {
+  task: TaskRow;
+  nextOccurrence?: TaskRow;
+  link: TaskLink;
+};
+
+const sameState = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+const stateChangedError = () =>
+  new InvalidInputError(
+    "This work item's state already changed in Azure DevOps. LifeOS has been refreshed.",
+    "adoStateChanged",
+  );
+
+async function requireWriteBackTarget(rawTaskId: string) {
+  const taskId = idSchema.parse(rawTaskId);
+  const { config, lastSyncedAt, writeBackEnabled } = await getAzureDevOpsConfig();
+  if (!config) {
+    getAzureServer();
+    throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
+  }
+  if (!writeBackEnabled) {
+    throw new InvalidInputError(
+      "Azure DevOps state write-back is turned off. Turn it on in Settings first.",
+      "adoWriteBackDisabled",
+    );
+  }
+  const { orgUrl, organization } = assertAzureOrgUrl(config.orgUrl);
+  const prefix = `${organization}/`;
+  const db = await getOwnerDb();
+  const [link, task] = await Promise.all([
+    db
+      .select()
+      .from(externalLinks)
+      .where(
+        and(
+          eq(externalLinks.taskId, taskId),
+          eq(externalLinks.provider, PROVIDER),
+          eq(externalLinks.externalType, EXTERNAL_TYPE),
+        ),
+      )
+      .get(),
+    db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.tenantId, OWNER_TENANT)))
+      .get(),
+  ]);
+  if (!link || !task || !link.externalId.startsWith(prefix)) {
+    throw new NotFoundError("Work item");
+  }
+  const rawId = link.externalId.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(rawId)) {
+    throw new NotFoundError("Work item");
+  }
+  const prefs = await getAzureDevOpsStatePreferences(orgUrl, config.project);
+  return {
+    db,
+    taskId,
+    task,
+    link,
+    workItemId: Number(rawId),
+    config: { ...config, orgUrl },
+    lastSyncedAt,
+    prefs,
+  };
+}
+
+/** Reads the linked work item fresh and returns its current ADO state and available target states. */
+export async function getWorkItemStateTransitions(taskId: string): Promise<WorkItemStateTransitions> {
+  const { config, workItemId, prefs } = await requireWriteBackTarget(taskId);
+  const knownStates = prefs.knownStates?.states ?? [];
+  const fresh = await fetchWorkItem(config, workItemId, { stateMap: prefs.stateMap, knownStates });
+  const { transitions, currentColor, currentCategory } = await fetchWorkItemStateOptions(
+    config,
+    fresh.project,
+    fresh.metadata.workItemType,
+    fresh.state,
+    knownStates,
+  );
+  const stateColor = fresh.metadata.stateColor ?? currentColor;
+  const stateCategory = fresh.metadata.stateCategory ?? currentCategory;
+  return {
+    currentState: fresh.state,
+    ...(stateColor ? { stateColor } : {}),
+    ...(stateCategory ? { stateCategory } : {}),
+    ...(fresh.metadata.workItemType ? { workItemType: fresh.metadata.workItemType } : {}),
+    transitions,
+  };
+}
+
+/**
+ * Changes the linked Azure DevOps work item's state when write-back is enabled.
+ * Reads fresh first, guards PATCH with a /rev test, then applies status via updateTask and the full
+ * returned item through the normal sync merge rules so local edits stay intact.
+ */
+export async function updateWorkItemState(
+  rawTaskId: string,
+  rawInput: UpdateWorkItemStateInput,
+): Promise<UpdateWorkItemStateResult> {
+  const input = updateWorkItemStateSchema.parse(rawInput);
+  const { db, taskId, task, link, workItemId, config, lastSyncedAt, prefs } = await requireWriteBackTarget(rawTaskId);
+  const knownStates = prefs.knownStates?.states ?? [];
+  const resolveCtx = { stateMap: prefs.stateMap, knownStates };
+
+  const itemUrl = (item: WorkItem) => `${config.orgUrl}/${encodeURIComponent(item.project)}/_workitems/edit/${item.id}`;
+
+  const applyRefreshed = async (item: WorkItem) => {
+    const syncedAt = nextSyncedAt(lastSyncedAt);
+    await db.batch(updateLinkStatements(db, link, item.snapshot, item.state, itemUrl(item), item.metadata, syncedAt, true));
+  };
+
+  const applyAccepted = async (item: WorkItem): Promise<UpdateWorkItemStateResult> => {
+    let nextOccurrence: TaskRow | undefined;
+    if (item.snapshot.status !== task.status) {
+      const updated = await updateTask(taskId, { status: item.snapshot.status });
+      nextOccurrence = updated.nextOccurrence;
+    }
+    const syncedAt = nextSyncedAt(lastSyncedAt);
+    const [, , taskRows, linkRows] = await db.batch([
+      ...updateLinkStatements(db, link, item.snapshot, item.state, itemUrl(item), item.metadata, syncedAt, true),
+      db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.tenantId, OWNER_TENANT))),
+      db.select().from(externalLinks).where(eq(externalLinks.id, link.id)),
+    ]);
+    const savedTask = taskRows[0];
+    const savedLink = linkRows[0];
+    if (!savedTask || !savedLink) {
+      throw new Error("Updated task or link missing");
+    }
+    return {
+      task: savedTask,
+      ...(nextOccurrence ? { nextOccurrence } : {}),
+      link: toTaskLink(savedLink),
+    };
+  };
+
+  const fresh = await fetchWorkItem(config, workItemId, resolveCtx);
+  if (!sameState(fresh.state, input.expectedState)) {
+    await applyRefreshed(fresh);
+    throw stateChangedError();
+  }
+  if (sameState(fresh.state, input.state)) {
+    return applyAccepted(fresh);
+  }
+
+  const rev = fresh.metadata.rev;
+  if (rev === undefined) {
+    throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
+  }
+
+  const patchResult = await patchWorkItemState(config, workItemId, rev, input.state, resolveCtx);
+  let acceptedItem: WorkItem;
+  if (patchResult.ok) {
+    acceptedItem = patchResult.item;
+  } else if (patchResult.reason === "rejected") {
+    const reread = await fetchWorkItem(config, workItemId, resolveCtx);
+    if (reread.metadata.rev !== undefined && reread.metadata.rev !== rev) {
+      await applyRefreshed(reread);
+      throw stateChangedError();
+    }
+    throw new InvalidInputError(
+      "Azure DevOps does not allow changing this work item to that state.",
+      "adoTransitionInvalid",
+    );
+  } else {
+    // No usable answer: read once more to see if ADO accepted the change. Never retry PATCH.
+    let reread: WorkItem;
+    try {
+      reread = await fetchWorkItem(config, workItemId, resolveCtx);
+    } catch {
+      throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
+    }
+    if (!sameState(reread.state, input.state)) {
+      throw new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
+    }
+    acceptedItem = reread;
+  }
+
+  try {
+    return await applyAccepted(acceptedItem);
+  } catch {
+    throw new InvalidInputError(
+      "Azure DevOps was updated, but LifeOS could not save the change locally. The next sync will repair it.",
+      "adoWrittenLocalFailed",
+    );
+  }
 }

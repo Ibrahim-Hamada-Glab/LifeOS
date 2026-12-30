@@ -122,10 +122,10 @@ export default {
     synced_other: "Synced {{count}} meetings",
     azureDevOps: {
       title: "Azure DevOps",
-      description: "Turns the open work items assigned to you into tasks. LifeOS only reads them, and keeps what you edit here.",
+      description: "Turns the open work items assigned to you into tasks. LifeOS is read-only unless state write-back is turned on, and keeps what you edit here.",
       projectLabel: "Azure DevOps project name",
       serverSet: "Organization {{address}}. The token is set on the server.",
-      serverMissing: "Set AZURE_DEVOPS_PAT and AZURE_DEVOPS_ORG_URL on the server, then redeploy or restart. The token needs Work Items (Read), and Code (Read) to also show pull requests waiting on your review.",
+      serverMissing: "Set AZURE_DEVOPS_PAT and AZURE_DEVOPS_ORG_URL on the server, then redeploy or restart. The token needs Work Items (Read) for sync, Work Items (Read & Write) if you turn on state write-back, and Code (Read) to show pull requests waiting on your review.",
       serverInvalid: "AZURE_DEVOPS_PAT or AZURE_DEVOPS_ORG_URL on the server is not valid. The address looks like https://dev.azure.com/your-organization.",
       organizationChanged: "The organization on the server has changed. Nothing syncs until you save the project again.",
       disconnectHelp: "Disconnecting does not remove the token. Delete it from the server and revoke it in Azure DevOps.",
@@ -148,6 +148,10 @@ export default {
       excludeForState: "Don't import new items in {{state}}",
       saveStates: "Save state mapping",
       statesSaved: "State mapping saved",
+      writeBackLabel: "Allow changing work item states in Azure DevOps",
+      writeBackHelp: "Off by default. Lets you pick a new Azure DevOps state from the Tasks list; ticking a task done never writes to Azure DevOps. Needs a server token with Work Items (Read & Write) — the token lives only on the server.",
+      writeBackEnabled: "Azure DevOps state write-back turned on",
+      writeBackDisabled: "Azure DevOps state write-back turned off",
     },
     webhook: {
       title: "Teams & Power Automate",

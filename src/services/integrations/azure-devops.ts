@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { ErrorCode } from "@/i18n/error-text";
 import {
+  compareAdoStates,
   EMPTY_ADO_STATE_MAP,
   escapeWiqlString,
   findKnownState,
@@ -45,63 +47,111 @@ const FIELDS = [
 ];
 
 const fetchFailed = () => new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
-const authFailed = () => new InvalidInputError("Azure DevOps refused the token", "adoAuthFailed");
-const notFound = () => new InvalidInputError("The organization or project was not found", "adoNotFound");
 const tooLarge = () => new InvalidInputError("The Azure DevOps answer is too large", "adoTooLarge");
+const writeForbidden = () =>
+  new InvalidInputError(
+    "Azure DevOps refused the state change. Check that the server token has Work Items (Read & Write) permission.",
+    "adoWriteForbidden",
+  );
+
+/** Carries the HTTP status inside this module without exposing raw ADO text. */
+class AzureResponseError extends InvalidInputError {
+  constructor(
+    message: string,
+    code: ErrorCode,
+    readonly httpStatus: number,
+  ) {
+    super(message, code);
+  }
+}
 
 type RequestOptions = {
   pat: string;
   orgUrl: string;
-  /** Sent as JSON with POST. Without it the request is a GET. */
+  method?: "GET" | "POST" | "PATCH";
+  contentType?: string;
+  /** Sent as JSON with POST (or the given method). Without it the request is a GET. */
   body?: unknown;
   /** Some answers, such as the work item types, are larger than the usual limit. */
   maxBytes?: number;
+  /** Whether to follow redirects within the same organization prefix. Defaults to true. */
+  allowRedirects?: boolean;
 };
 
 /**
- * Calls Azure DevOps with the token and returns its JSON. A redirect is only followed within the same organization prefix, so
- * the token never reaches another host or organization address. Errors never carry the token.
+ * Calls Azure DevOps with the token and returns its JSON. A redirect is only followed within the same organization prefix
+ * (when allowed), so the token never reaches another host or organization address. Errors never carry the token.
  */
 export async function requestAzure(
   address: string,
-  { pat, orgUrl, body, maxBytes = MAX_BYTES }: RequestOptions,
+  { pat, orgUrl, method, contentType, body, maxBytes = MAX_BYTES, allowRedirects = true }: RequestOptions,
 ): Promise<unknown> {
   const hasBody = body !== undefined;
+  const httpMethod = method ?? (hasBody ? "POST" : "GET");
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const allowedPrefix = `${orgUrl.toLowerCase()}/`;
-  let url = new URL(address);
+  let baseOrg: URL;
+  let url: URL;
+  try {
+    baseOrg = new URL(orgUrl);
+    url = new URL(address);
+  } catch {
+    throw fetchFailed();
+  }
+  if (
+    url.origin !== baseOrg.origin ||
+    !url.href.toLowerCase().startsWith(allowedPrefix) ||
+    url.username ||
+    url.password
+  ) {
+    throw fetchFailed();
+  }
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const response = await fetch(url, {
-        method: hasBody ? "POST" : "GET",
+        method: httpMethod,
         redirect: "manual",
         signal,
         cache: "no-store",
         headers: {
           Accept: "application/json",
-          ...(hasBody ? { "Content-Type": "application/json" } : {}),
+          ...(hasBody ? { "Content-Type": contentType ?? "application/json" } : {}),
           Authorization: `Basic ${Buffer.from(`:${pat}`).toString("base64")}`,
         },
         body: hasBody ? JSON.stringify(body) : undefined,
       });
-      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
-      if (location) {
-        const next = new URL(location, url);
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!allowRedirects || !location) {
+          throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", response.status);
+        }
+        let next: URL;
+        try {
+          next = new URL(location, url);
+        } catch {
+          throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", response.status);
+        }
         if (
           next.origin !== url.origin ||
           !next.href.toLowerCase().startsWith(allowedPrefix) ||
           next.username ||
           next.password
         ) {
-          throw fetchFailed();
+          throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", response.status);
         }
         url = next;
         continue;
       }
       // A bad token is answered with 401, or with a sign-in page and status 203.
-      if (response.status === 401 || response.status === 403 || response.status === 203) throw authFailed();
-      if (response.status === 404) throw notFound();
-      if (!response.ok) throw fetchFailed();
+      if (response.status === 401 || response.status === 403 || response.status === 203) {
+        throw new AzureResponseError("Azure DevOps refused the token", "adoAuthFailed", response.status);
+      }
+      if (response.status === 404) {
+        throw new AzureResponseError("The organization or project was not found", "adoNotFound", 404);
+      }
+      if (!response.ok) {
+        throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", response.status);
+      }
       return JSON.parse(await readLimited(response, maxBytes, tooLarge));
     }
     throw fetchFailed();
@@ -343,4 +393,178 @@ export async function fetchWorkItems(
     }
   }
   return items;
+}
+
+/** Reads a single work item fresh from Azure DevOps with all synced fields and rev. */
+export async function fetchWorkItem(
+  { orgUrl, project, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "project" | "pat">,
+  id: number,
+  { stateMap = EMPTY_ADO_STATE_MAP, knownStates = [] }: Partial<ResolveContext> = {},
+): Promise<WorkItem> {
+  const params = new URLSearchParams({
+    fields: FIELDS.join(","),
+    "api-version": API_VERSION,
+  });
+  const raw = await requestAzure(`${orgUrl}/_apis/wit/workitems/${id}?${params}`, { pat, orgUrl });
+  return toWorkItem(parse(itemSchema, raw), project, { stateMap, knownStates });
+}
+
+export type WorkItemStateOption = {
+  state: string;
+  color?: string;
+  category?: string;
+};
+
+const workItemTypeDetailSchema = z.object({
+  transitions: z
+    .record(z.string(), z.array(z.object({ to: z.string() })))
+    .nullable()
+    .optional(),
+  states: z
+    .array(
+      z.object({
+        name: z.string(),
+        color: z.string().nullable().optional(),
+        category: z.string().nullable().optional(),
+      }),
+    )
+    .nullable()
+    .optional(),
+});
+
+function fallbackStateOptions(
+  workItemType: string | undefined,
+  currentState: string,
+  knownStates: readonly AdoKnownState[],
+): WorkItemStateOption[] {
+  if (!workItemType) return [];
+  const typeKey = workItemType.trim().toLowerCase();
+  const currentKey = currentState.trim().toLowerCase();
+  const seen = new Set<string>();
+  const options: WorkItemStateOption[] = [];
+  for (const entry of knownStates) {
+    if (entry.type.trim().toLowerCase() !== typeKey) continue;
+    const state = entry.state.trim();
+    const key = state.toLowerCase();
+    if (!state || key === currentKey || seen.has(key)) continue;
+    seen.add(key);
+    const color = normalizeStateColor(entry.color);
+    options.push({
+      state,
+      ...(color ? { color } : {}),
+      ...(entry.category ? { category: entry.category } : {}),
+    });
+  }
+  return options.sort(compareAdoStates);
+}
+
+/**
+ * Lists the states a work item can move to from `currentState` using the type's transition table,
+ * falling back to the saved known states of that type if transitions are missing or the lookup fails.
+ */
+export async function fetchWorkItemStateOptions(
+  { orgUrl, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "pat">,
+  project: string,
+  workItemType: string | undefined,
+  currentState: string,
+  knownStates: readonly AdoKnownState[],
+): Promise<{ transitions: WorkItemStateOption[]; currentColor?: string; currentCategory?: string }> {
+  if (!workItemType) {
+    return { transitions: fallbackStateOptions(workItemType, currentState, knownStates) };
+  }
+  try {
+    const raw = await requestAzure(
+      `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(workItemType)}?api-version=${API_VERSION}`,
+      { pat, orgUrl, maxBytes: WORK_ITEM_TYPES_MAX_BYTES },
+    );
+    const parsed = parse(workItemTypeDetailSchema, raw);
+    const stateMetaByKey = new Map<string, { color?: string; category?: string }>();
+    for (const entry of parsed.states ?? []) {
+      const key = entry.name.trim().toLowerCase();
+      if (!key) continue;
+      const color = normalizeStateColor(entry.color);
+      const category = textOf(entry.category).slice(0, 64) || undefined;
+      stateMetaByKey.set(key, { ...(color ? { color } : {}), ...(category ? { category } : {}) });
+    }
+    const currentKey = currentState.trim().toLowerCase();
+    const currentMeta = stateMetaByKey.get(currentKey);
+    const transitionMap = parsed.transitions;
+    const transitionEntry = transitionMap
+      ? Object.entries(transitionMap).find(([from]) => from.trim().toLowerCase() === currentKey)
+      : undefined;
+    if (!transitionEntry) {
+      return {
+        transitions: fallbackStateOptions(workItemType, currentState, knownStates),
+        currentColor: currentMeta?.color,
+        currentCategory: currentMeta?.category,
+      };
+    }
+    const seen = new Set<string>();
+    const options: WorkItemStateOption[] = [];
+    for (const target of transitionEntry[1]) {
+      const state = target.to.trim().slice(0, 128);
+      const key = state.toLowerCase();
+      if (!state || key === currentKey || seen.has(key)) continue;
+      seen.add(key);
+      const fromType = stateMetaByKey.get(key);
+      const fromKnown = findKnownState(knownStates, state, workItemType);
+      const color = fromType?.color ?? normalizeStateColor(fromKnown?.color);
+      const category = fromType?.category ?? (fromKnown?.category || undefined);
+      options.push({
+        state,
+        ...(color ? { color } : {}),
+        ...(category ? { category } : {}),
+      });
+    }
+    return {
+      transitions: options.sort(compareAdoStates),
+      currentColor: currentMeta?.color,
+      currentCategory: currentMeta?.category,
+    };
+  } catch {
+    return { transitions: fallbackStateOptions(workItemType, currentState, knownStates) };
+  }
+}
+
+export type PatchWorkItemStateResult =
+  | { ok: true; item: WorkItem }
+  /** `unconfirmed`: no usable answer arrived, so the change may or may not have been saved. */
+  | { ok: false; reason: "rejected" | "unconfirmed" };
+
+/**
+ * Patches only System.State guarded by a /rev test. Never sends bypassRules and refuses every redirect.
+ */
+export async function patchWorkItemState(
+  { orgUrl, project, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "project" | "pat">,
+  id: number,
+  rev: number,
+  state: string,
+  { stateMap = EMPTY_ADO_STATE_MAP, knownStates = [] }: Partial<ResolveContext> = {},
+): Promise<PatchWorkItemStateResult> {
+  try {
+    const raw = await requestAzure(`${orgUrl}/_apis/wit/workitems/${id}?api-version=${API_VERSION}`, {
+      pat,
+      orgUrl,
+      method: "PATCH",
+      contentType: "application/json-patch+json",
+      allowRedirects: false,
+      body: [
+        { op: "test", path: "/rev", value: rev },
+        { op: "add", path: "/fields/System.State", value: state },
+      ],
+    });
+    return { ok: true, item: toWorkItem(parse(itemSchema, raw), project, { stateMap, knownStates }) };
+  } catch (error) {
+    // A timeout, a dropped connection, a server error or an unreadable answer does not say whether the change was saved.
+    if (!(error instanceof AzureResponseError) || error.httpStatus >= 500) {
+      return { ok: false, reason: "unconfirmed" };
+    }
+    if (error.httpStatus === 401 || error.httpStatus === 403 || error.httpStatus === 203) {
+      throw writeForbidden();
+    }
+    if (error.httpStatus === 400 || error.httpStatus === 409 || error.httpStatus === 412) {
+      return { ok: false, reason: "rejected" };
+    }
+    throw error;
+  }
 }

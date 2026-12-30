@@ -28,6 +28,7 @@ export type ApiFetchInit = {
   method: string;
   /** Sent as JSON, except FormData, which is sent as is. */
   body?: unknown;
+  signal?: AbortSignal;
   originPath?: string | null;
   forceRefresh?: boolean;
 };
@@ -50,6 +51,7 @@ export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T>
       method: init.method,
       headers: hasJson ? { "Content-Type": "application/json" } : undefined,
       body: hasJson ? JSON.stringify(init.body) : form,
+      signal: init.signal,
     },
   );
   if (!response.ok) {
