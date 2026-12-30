@@ -25,10 +25,15 @@ export type SubmittedFieldValue = {
   value: string | number;
 };
 
+/** The position of a value in a list. ADO can send choices as text ("2") and the item's own value as a number (2). */
+function indexOfOption(options: readonly (string | number)[] | undefined, value: string | number): number {
+  return (options ?? []).findIndex((option) => String(option) === String(value));
+}
+
 function initialFieldInputValue(field: AdoRequiredField): string {
   if (field.currentValue === undefined) return "";
   if (field.kind === "list") {
-    const index = (field.allowedValues ?? []).findIndex((opt) => opt === field.currentValue);
+    const index = indexOfOption(field.allowedValues, field.currentValue);
     return index >= 0 ? String(index) : "";
   }
   return String(field.currentValue);
@@ -83,10 +88,7 @@ export function mergeRequiredFields(
       mergedFields.push(incoming);
       if (existing.kind === "list" && incoming.kind === "list") {
         const prevChosen = prevRaw !== "" ? existing.allowedValues?.[Number(prevRaw)] : undefined;
-        const nextIdx =
-          prevChosen !== undefined
-            ? (incoming.allowedValues ?? []).findIndex((opt) => opt === prevChosen)
-            : -1;
+        const nextIdx = prevChosen !== undefined ? indexOfOption(incoming.allowedValues, prevChosen) : -1;
         mergedValues[incoming.referenceName] = nextIdx >= 0 ? String(nextIdx) : "";
       } else {
         mergedValues[incoming.referenceName] = prevRaw;

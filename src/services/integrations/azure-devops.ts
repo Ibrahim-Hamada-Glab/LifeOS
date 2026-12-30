@@ -54,7 +54,7 @@ const FIELDS = [
 
 const fetchFailed = () => new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
 const tooLarge = () => new InvalidInputError("The Azure DevOps answer is too large", "adoTooLarge");
-const fieldInvalid = () =>
+export const fieldInvalid = () =>
   new InvalidInputError("One or more field values are not valid for Azure DevOps.", "adoFieldInvalid");
 const writeForbidden = () =>
   new InvalidInputError(

@@ -30,6 +30,7 @@ import {
   getWorkItemStateTransitions,
   syncAzureDevOps,
   updateWorkItemState,
+  updateWorkItemStateSchema,
 } from "@/services/integrations/work-items";
 import { listTasks, updateTask } from "@/services/tasks";
 
@@ -1408,12 +1409,12 @@ describe("required fields on state change", () => {
       { state: "Active", expectedState: "New", fields: [{ referenceName: "Custom.A", value: 1 }] },
       // empty fields array
       { state: "Active", expectedState: "New", expectedRev: 4, fields: [] },
-      // > 10 fields
+      // More fields than one form can collect
       {
         state: "Active",
         expectedState: "New",
         expectedRev: 4,
-        fields: Array.from({ length: 11 }, (_, i) => ({ referenceName: `Custom.F${i}`, value: i })),
+        fields: Array.from({ length: 31 }, (_, i) => ({ referenceName: `Custom.F${i}`, value: i })),
       },
       // duplicate referenceName ignoring case
       {
@@ -1443,6 +1444,12 @@ describe("required fields on state change", () => {
       expect(res.status).toBe(400);
     }
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("accepts more fields than one refusal can name, because a form keeps the fields of earlier refusals", () => {
+    const fields = Array.from({ length: 11 }, (_, i) => ({ referenceName: `Custom.F${i}`, value: i }));
+    const body = { state: "Active", expectedState: "New", expectedRev: 4, fields };
+    expect(updateWorkItemStateSchema.safeParse(body).success).toBe(true);
   });
 
   it("throws adoItemChanged, refreshes the task, and writes nothing when expectedRev differs from fresh rev or current-values read rev", async () => {
@@ -1561,6 +1568,26 @@ describe("required fields on state change", () => {
     expect(offRes.status).toBe(400);
     expect(await offRes.json()).toMatchObject({ code: "adoWriteBackDisabled" });
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("preselects the current value of a number list whose choices Azure DevOps sends as text", () => {
+    const form = mergeRequiredFields(null, {
+      rev: 4,
+      state: "Active",
+      url: "https://dev.azure.com/Contoso/Alpha/_workitems/edit/1",
+      fields: [
+        {
+          referenceName: "Microsoft.VSTS.Common.Priority",
+          name: "Priority",
+          kind: "list",
+          allowedValues: ["1", "2", "3"],
+          currentValue: 2,
+          problem: "invalid",
+        },
+      ],
+      unsupported: [],
+    });
+    expect(form.values).toEqual({ "Microsoft.VSTS.Common.Priority": "1" });
   });
 
   it("merges second refusal form state keeping earlier fields and typed values while adding new fields and updating problems", () => {

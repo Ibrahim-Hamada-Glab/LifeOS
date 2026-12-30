@@ -27,6 +27,7 @@ import {
   fetchWorkItemFields,
   fetchWorkItems,
   fetchWorkItemStateOptions,
+  fieldInvalid,
   findFieldValue,
   isRawFieldValueEmpty,
   isValidFieldReferenceName,
@@ -452,6 +453,9 @@ export async function saveAzureDevOpsStateSettings(input: AdoStateSettingsInput)
   ]);
 }
 
+/** One refusal names at most 10 fields, and the form keeps those of earlier refusals. */
+const MAX_SUBMITTED_FIELDS = 30;
+
 const fieldValueSchema = z.union([
   z.string(),
   z.custom<number>((value) => typeof value === "number", "Expected a string or number"),
@@ -466,7 +470,7 @@ export const updateWorkItemStateSchema = z
   .strictObject({
     state: adoStateNameSchema,
     expectedState: adoStateNameSchema,
-    fields: z.array(fieldEntrySchema).min(1).max(10).optional(),
+    fields: z.array(fieldEntrySchema).min(1).max(MAX_SUBMITTED_FIELDS).optional(),
     expectedRev: z.number().int().min(0).optional(),
   })
   .superRefine((data, ctx) => {
@@ -552,9 +556,6 @@ const stateChangedError = () =>
 
 const itemChangedError = () =>
   new InvalidInputError("This work item changed in Azure DevOps. LifeOS has been refreshed.", "adoItemChanged");
-
-const fieldInvalidError = () =>
-  new InvalidInputError("One or more field values are not valid for Azure DevOps.", "adoFieldInvalid");
 
 async function requireWriteBackTarget(rawTaskId: string) {
   const taskId = idSchema.parse(rawTaskId);
@@ -708,7 +709,7 @@ export async function updateWorkItemState(
   if (input.fields !== undefined) {
     for (const entry of input.fields) {
       if (entry.referenceName.toLowerCase().startsWith("system.")) {
-        throw fieldInvalidError();
+        throw fieldInvalid();
       }
     }
     const definitions = await Promise.all(
@@ -723,7 +724,7 @@ export async function updateWorkItemState(
       }
       const classified = classifyFieldDefinition(entry.referenceName, def);
       if (!classified.fillable) {
-        throw fieldInvalidError();
+        throw fieldInvalid();
       }
       return {
         referenceName: entry.referenceName,
