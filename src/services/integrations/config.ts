@@ -17,9 +17,9 @@ export const INTEGRATION_PREFIX = "integration.";
 export const ICS_URL_KEY = `${INTEGRATION_PREFIX}outlookIcsUrl`;
 export const ICS_SYNCED_KEY = `${INTEGRATION_PREFIX}outlookSyncedAt`;
 export const ADO_CONNECTION_KEYS = {
+  /** The organization that was last connected. The address in use comes from the server's environment. */
   orgUrl: `${INTEGRATION_PREFIX}adoOrgUrl`,
   project: `${INTEGRATION_PREFIX}adoProject`,
-  pat: `${INTEGRATION_PREFIX}adoPat`,
   targetProjectId: `${INTEGRATION_PREFIX}adoTargetProjectId`,
   syncedAt: `${INTEGRATION_PREFIX}adoSyncedAt`,
   /** "denied" or "error" when the last sync could not read pull requests. Absent when it could. */
@@ -27,6 +27,8 @@ export const ADO_CONNECTION_KEYS = {
   refreshClaim: `${INTEGRATION_PREFIX}adoRefreshClaim`,
   knownStates: `${INTEGRATION_PREFIX}adoKnownStates`,
 } as const;
+/** Where the token was kept before it moved to the server's environment. Never read, only deleted. */
+export const ADO_LEGACY_PAT_KEY = `${INTEGRATION_PREFIX}adoPat`;
 export const ADO_PREFERENCE_KEYS = {
   stateMap: `${INTEGRATION_PREFIX}adoStateMap`,
   excludedStates: `${INTEGRATION_PREFIX}adoExcludedStates`,
@@ -77,6 +79,36 @@ export function assertAzureOrgUrl(value: string): { orgUrl: string; organization
     "Use an organization address such as https://dev.azure.com/your-organization",
     "adoUrlInvalid",
   );
+}
+
+/** Personal access tokens are printable ASCII. Anything else could end up inside a header error. */
+const PAT_FORMAT = /^[\x21-\x7e]{10,500}$/;
+
+type AzureServer = { orgUrl: string; organization: string; pat: string };
+
+/**
+ * The token and the organization it belongs to. Both come only from the server's environment,
+ * so no request can read the token or send it to another organization.
+ */
+export function getAzureServer(): AzureServer {
+  const pat = process.env.AZURE_DEVOPS_PAT?.trim();
+  const address = process.env.AZURE_DEVOPS_ORG_URL?.trim();
+  if (!pat || !address) {
+    throw new InvalidInputError("Set AZURE_DEVOPS_PAT and AZURE_DEVOPS_ORG_URL on the server", "adoServerMissing");
+  }
+  if (!PAT_FORMAT.test(pat)) {
+    throw new InvalidInputError("AZURE_DEVOPS_PAT is not a personal access token", "adoTokenInvalid");
+  }
+  return { ...assertAzureOrgUrl(address), pat };
+}
+
+function readAzureServer(): { server: AzureServer | null; status: "set" | "missing" | "invalid" } {
+  try {
+    return { server: getAzureServer(), status: "set" };
+  } catch (error) {
+    if (!(error instanceof InvalidInputError)) throw error;
+    return { server: null, status: error.code === "adoServerMissing" ? "missing" : "invalid" };
+  }
 }
 
 /** Hosts that receive a Teams Workflows (Power Automate / Logic Apps) or Teams webhook request. */
@@ -178,16 +210,24 @@ export async function getIcsUrl(): Promise<string | null> {
 
 export type AzureDevOpsConfig = { orgUrl: string; project: string; pat: string; targetProjectId: string | null };
 
+/** Connected means the server has a token, a project is saved, and it was saved for the server's organization. */
+function connectionOf(values: Map<string, string>, server: AzureServer | null): AzureDevOpsConfig | null {
+  const savedOrgUrl = values.get(ADO_KEYS.orgUrl);
+  const project = values.get(ADO_KEYS.project);
+  if (!server || !savedOrgUrl || !project) return null;
+  if (assertAzureOrgUrl(savedOrgUrl).organization !== server.organization) return null;
+  return {
+    orgUrl: server.orgUrl,
+    project,
+    pat: server.pat,
+    targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
+  };
+}
+
 export async function getAzureDevOpsConfig(): Promise<{ config: AzureDevOpsConfig | null; lastSyncedAt: string | null }> {
   const values = await readValues();
-  const orgUrl = values.get(ADO_KEYS.orgUrl);
-  const project = values.get(ADO_KEYS.project);
-  const pat = values.get(ADO_KEYS.pat);
   return {
-    config:
-      orgUrl && project && pat
-        ? { orgUrl, project, pat, targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null }
-        : null,
+    config: connectionOf(values, readAzureServer().server),
     lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
   };
 }
@@ -207,19 +247,16 @@ export async function getAzureDevOpsStatePreferences(
   };
 }
 
-/** Forgets the connection and cached states. Synced tasks, links, and state mapping stay. */
+/** Forgets the connection and cached states. Synced tasks, links, state mapping and the server's token stay. */
 export async function disconnectAzureDevOps() {
   const db = await getOwnerDb();
   await db.batch([
-    db
-      .delete(settings)
-      .where(and(eq(settings.tenantId, OWNER_TENANT), inArray(settings.key, Object.values(ADO_CONNECTION_KEYS)))),
+    deleteSettings(db, [...Object.values(ADO_CONNECTION_KEYS), ADO_LEGACY_PAT_KEY]),
     db.delete(pullRequests),
   ]);
 }
 
 const HINT_CHARS = 8;
-const PAT_HINT_CHARS = 4;
 const SECRET_HINT_CHARS = 4;
 
 /** What the browser may know. The link itself gives anyone read access to the calendar. */
@@ -227,13 +264,11 @@ export async function getPublicIntegrationSettings() {
   const values = await readValues();
   const prAccess = values.get(ADO_KEYS.prAccess);
   const url = values.get(ICS_URL_KEY);
-  const orgUrl = values.get(ADO_KEYS.orgUrl) ?? null;
-  const project = values.get(ADO_KEYS.project) ?? null;
-  const pat = values.get(ADO_KEYS.pat);
+  const { server, status: serverToken } = readAzureServer();
+  const ado = connectionOf(values, server);
   const secret = values.get(WEBHOOK_SECRET_KEY);
   const teamsUrl = values.get(TEAMS_KEYS.webhookUrl);
-  const adoScope =
-    pat !== undefined && orgUrl && project ? { organization: assertAzureOrgUrl(orgUrl).organization, project } : null;
+  const adoScope = server && ado ? { organization: server.organization, project: ado.project } : null;
   const knownStates = adoScope ? parseStoredKnownStates(values.get(ADO_CONNECTION_KEYS.knownStates), adoScope) : null;
   return {
     webhook: {
@@ -247,11 +282,12 @@ export async function getPublicIntegrationSettings() {
       briefingEnabled: values.get(TEAMS_KEYS.briefingEnabled) === "1",
     },
     azureDevOps: {
-      configured: pat !== undefined,
-      orgUrl,
-      project,
+      configured: ado !== null,
+      /** Whether the server has a usable token and address. No part of the token is ever sent. */
+      serverToken,
+      orgUrl: server?.orgUrl ?? null,
+      project: values.get(ADO_KEYS.project) ?? null,
       targetProjectId: values.get(ADO_KEYS.targetProjectId) ?? null,
-      hint: pat ? `…${pat.slice(-PAT_HINT_CHARS)}` : null,
       lastSyncedAt: values.get(ADO_KEYS.syncedAt) ?? null,
       prAccess: prAccess === "denied" || prAccess === "error" ? prAccess : null,
       knownStates: knownStates?.states ?? [],

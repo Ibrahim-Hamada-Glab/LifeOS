@@ -49,7 +49,7 @@ By default everything stays on your computer in `data/lifeos.db` (SQLite) with n
 | **Insights (`/insights`)** | Focus time and completed tasks for the last 7 days compared with the 7 before, time per day and project, projects that got no time, and manual time entry. |
 | **Calendar, Habits & Journal** | Month/day schedule view (`/calendar`), daily habit tracker with streaks (`/habits`), and a daily Markdown journal. |
 | **Outlook calendar** | Optional, owner only. Shows meetings from a published ICS link on the dashboard and `/calendar`, with Teams join links and one-click meeting notes. Set it up on the Settings page and sync with **Sync now**. |
-| **Azure DevOps** | Optional, owner only. Syncs the open work items assigned to you into `/tasks` (up to 200), read-only, with a `#123` badge linking back. Needs a personal access token with the Work Items (Read) scope. A new sync keeps the title, status, priority and due date you edited in LifeOS. A deleted synced task comes back while its work item is still open. |
+| **Azure DevOps** | Optional, owner only. Syncs the open work items assigned to you into `/tasks` (up to 200), read-only, with a `#123` badge linking back. Needs `AZURE_DEVOPS_PAT` and `AZURE_DEVOPS_ORG_URL` on the server; the project is chosen in Settings. A new sync keeps the title, status, priority and due date you edited in LifeOS. A deleted synced task comes back while its work item is still open. |
 | **Power Automate → Inbox** | Optional, owner only. A flow posts flagged Outlook emails and Teams messages to `/api/integrations/webhook`; they land in `/inbox` with an **Open source** link, and repeat deliveries are ignored. |
 | **Teams daily briefing** | Optional, owner only. Posts today's tasks, meetings and habits to a Teams workflow webhook, on demand or every morning. |
 | **Projects (`/projects`)** | Group related tasks and notes with target dates, custom colors, and live completion progress. |
@@ -119,6 +119,8 @@ Shortcuts work on both Latin and non-Latin (including Arabic) keyboard layouts:
 | `LIFEOS_TIMEZONE` | Optional | Fallback IANA timezone (e.g., `Africa/Cairo`, `Europe/London`) for MCP, cron, and first-visit SSR. Browser sessions automatically detect and sync their own local timezone via the `lifeos_tz` cookie (defaults to `Africa/Cairo` on Vercel). |
 | `GUEST_MODE` | Optional | Set to `1` to add **Continue as guest** on `/login` (requires `APP_PASSWORD`). Guests get isolated sample data automatically cleaned up after inactivity; AI chat, uploads, lessons, backups, and MCP stay owner-only. |
 | `CRON_SECRET` | Optional | Secret authorizing Vercel's daily cron jobs: guest cleanup (`/api/cron/guests`) and the Teams briefing (`/api/cron/integrations`). |
+| `AZURE_DEVOPS_PAT` | Optional | Azure DevOps personal access token with Work Items (Read), and Code (Read) to show pull requests. Kept only on the server, never in the database. Add it to Production only. |
+| `AZURE_DEVOPS_ORG_URL` | Optional | The organization the token belongs to, such as `https://dev.azure.com/your-organization`. Set both `AZURE_DEVOPS_*` vars or neither, and redeploy after changing them. |
 | `LIFEOS_MIGRATE_ON_START` | Optional | Set to `1` to run migrations on serverless cold start (normally handled at build time; leave unset). |
 
 3. Deploy, open the site, and sign in. The build applies migrations and starter data automatically. If you change `TURSO_*` variables later, redeploy so the new database is initialized.
@@ -190,7 +192,7 @@ npm run build:mcp
 | Claude Code | `.mcp.json` in a project, or `claude mcp add lifeos --scope user -- "C:\Program Files\nodejs\node.exe" "C:\path\to\LifeOS\mcp\server.mjs"` |
 | Antigravity (`agy`) | `~/.gemini/config/mcp_config.json` |
 
-3. **Restart the client.** Do not use `npm run mcp` as the client command—npm prints extra output that breaks stdio framing. If you override `LIFEOS_DB_PATH` for the web app, pass the same absolute path in an `env` object alongside `args`.
+3. **Restart the client.** Do not use `npm run mcp` as the client command—npm prints extra output that breaks stdio framing. If you override `LIFEOS_DB_PATH` for the web app, pass the same absolute path in an `env` object alongside `args`. The local server does not read `.env.local`, so to sync Azure DevOps from it, add both `AZURE_DEVOPS_*` variables there too.
 
 ### Available MCP Tools & Resources
 
@@ -216,7 +218,7 @@ On the **Settings** page you can export all workspace data as a single JSON file
 - **Atomic replace:** Import replaces all current data; if validation fails, nothing is modified.
 - **Schema upgrades:** Backups from older versions of LifeOS are automatically upgraded on import.
 - **Images:** Note images are stored separately (`public/uploads/` locally or your Vercel Blob store) and are not embedded in the JSON export.
-- **Azure DevOps:** The organization, project and token are never exported. Synced tasks and their work item links are.
+- **Azure DevOps:** The organization and project are never exported, and the token is not in the database. Synced tasks and their work item links are.
 - **Webhooks:** The webhook secret, Teams webhook URL and schedule are never exported. Source links of inbox items, tasks and notes are.
 - **Calendar:** The Outlook link and the synced meetings are never exported. Importing keeps them; clearing removes them. Meeting notes are ordinary notes and are exported.
 - **Privacy & AI keys:** Exports include chat histories, so keep backup files private. AI provider API keys are never exported (importing preserves existing DB keys; clearing removes them). Keys are stored as plain text in the database, so keep `data/lifeos.db` and Turso credentials private.

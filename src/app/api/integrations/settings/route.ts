@@ -15,10 +15,9 @@ import { syncPullRequests } from "@/services/integrations/pull-requests";
 import { connectAndSyncAzureDevOps, saveAzureDevOpsStateSettings } from "@/services/integrations/work-items";
 import { idSchema } from "@/services/validation";
 
+/** The token and the organization come from the server's environment, so a request that sends them is refused. */
 const azureDevOpsSchema = z.strictObject({
-  orgUrl: z.string().max(500),
   project: z.string().max(200),
-  pat: z.string().max(600),
   targetProjectId: idSchema.nullable(),
 });
 const teamsSchema = z.strictObject({

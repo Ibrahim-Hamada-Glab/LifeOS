@@ -19,10 +19,12 @@ import { discoverWorkItemStates, fetchWorkItems, type WorkItem } from "./azure-d
 import {
   ADO_CONNECTION_KEYS,
   ADO_KEYS,
+  ADO_LEGACY_PAT_KEY,
   ADO_PREFERENCE_KEYS,
   assertAzureOrgUrl,
   getAzureDevOpsConfig,
   getAzureDevOpsStatePreferences,
+  getAzureServer,
   nextSyncedAt,
   type AzureDevOpsConfig,
 } from "./config";
@@ -33,8 +35,6 @@ const SYNC_TAG = "azure-devops";
 const MAX_PROJECT_NAME = 64;
 /** How often a new mapping is applied again to links that a sync changed at the same moment. */
 const MAX_REMAP_ATTEMPTS = 3;
-/** Personal access tokens are printable ASCII. Anything else could end up inside a header error. */
-const PAT_FORMAT = /^[\x21-\x7e]{10,500}$/;
 
 type Db = Awaited<ReturnType<typeof getOwnerDb>>;
 type Link = typeof externalLinks.$inferSelect;
@@ -45,6 +45,10 @@ const saveSetting = (db: Db, key: string, value: string) =>
     .insert(settings)
     .values({ tenantId: OWNER_TENANT, key, value })
     .onConflictDoUpdate({ target: [settings.tenantId, settings.key], set: { value: sql`excluded.value` } });
+
+/** The server's token has just worked, so the copy that older versions kept in the database can go. */
+const deleteLegacyToken = (db: Db) =>
+  db.delete(settings).where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_LEGACY_PAT_KEY)));
 
 /** Adds the task and its link, unless another sync linked the work item in the meantime. */
 function createLinked(
@@ -264,62 +268,57 @@ async function pull(config: AzureDevOpsConfig, previousSyncedAt: string | null, 
 
 export async function syncAzureDevOps() {
   const { config, lastSyncedAt } = await getAzureDevOpsConfig();
-  if (!config) throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
+  if (!config) {
+    getAzureServer(); // Says what is wrong when the server's variables are the reason.
+    throw new InvalidInputError("Azure DevOps is not connected yet", "adoNotConfigured");
+  }
   const { db, syncedAt, items, stateMap, statements } = await pull(config, lastSyncedAt, { refreshStates: false });
-  await db.batch([saveSetting(db, ADO_KEYS.syncedAt, syncedAt), ...statements]);
+  await db.batch([saveSetting(db, ADO_KEYS.syncedAt, syncedAt), deleteLegacyToken(db), ...statements]);
   await applyNewerMapping(db, config, stateMap);
   return { items, syncedAt };
 }
 
 /**
- * Verifies a new connection by syncing with it, and saves it only then.
+ * Verifies a project by syncing it with the server's token, and saves it only then.
  * If anything fails, an existing connection stays untouched.
  */
-export async function connectAndSyncAzureDevOps(input: AzureDevOpsConfig) {
-  const { orgUrl } = assertAzureOrgUrl(input.orgUrl);
+export async function connectAndSyncAzureDevOps(input: Pick<AzureDevOpsConfig, "project" | "targetProjectId">) {
   const project = input.project.trim();
   if (!project || project.length > MAX_PROJECT_NAME || /[/\\?#%]/.test(project) || /^\.+$/.test(project)) {
     throw new InvalidInputError("Enter the Azure DevOps project name", "adoProjectInvalid");
   }
-  const pat = input.pat.trim();
-  if (!PAT_FORMAT.test(pat)) throw new InvalidInputError("This is not a personal access token", "adoTokenInvalid");
   const { targetProjectId } = input;
   // Reading the settings first refuses guests before anything else happens.
   const { config: previousConfig, lastSyncedAt } = await getAzureDevOpsConfig();
+  const { orgUrl, pat } = getAzureServer();
   await assertLinked(await getScope(), projects, targetProjectId);
   const { db, syncedAt, items, stateMap, statements } = await pull({ orgUrl, project, pat, targetProjectId }, lastSyncedAt, {
     refreshStates: true,
   });
-  const connectionChanged =
-    previousConfig !== null &&
-    (previousConfig.orgUrl !== orgUrl || previousConfig.project !== project || previousConfig.pat !== pat);
-  try {
-    await db.batch([
-      saveSetting(db, ADO_KEYS.orgUrl, orgUrl),
-      saveSetting(db, ADO_KEYS.project, project),
-      saveSetting(db, ADO_KEYS.pat, pat),
-      targetProjectId
-        ? saveSetting(db, ADO_KEYS.targetProjectId, targetProjectId)
-        : db
-            .delete(settings)
-            .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.targetProjectId))),
-      saveSetting(db, ADO_KEYS.syncedAt, syncedAt),
-      // Reset the PR access status and refresh lock whenever a connection is saved.
-      db
-        .delete(settings)
-        .where(
-          and(
-            eq(settings.tenantId, OWNER_TENANT),
-            inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
-          ),
+  // Without a previous connection there is no organization to compare, so its pull requests go too.
+  const connectionChanged = previousConfig?.project !== project;
+  await db.batch([
+    saveSetting(db, ADO_KEYS.orgUrl, orgUrl),
+    saveSetting(db, ADO_KEYS.project, project),
+    deleteLegacyToken(db),
+    targetProjectId
+      ? saveSetting(db, ADO_KEYS.targetProjectId, targetProjectId)
+      : db
+          .delete(settings)
+          .where(and(eq(settings.tenantId, OWNER_TENANT), eq(settings.key, ADO_KEYS.targetProjectId))),
+    saveSetting(db, ADO_KEYS.syncedAt, syncedAt),
+    // Reset the PR access status and refresh lock whenever a connection is saved.
+    db
+      .delete(settings)
+      .where(
+        and(
+          eq(settings.tenantId, OWNER_TENANT),
+          inArray(settings.key, [ADO_KEYS.prAccess, ADO_KEYS.refreshClaim]),
         ),
-      ...(connectionChanged ? [db.delete(pullRequests)] : []),
-      ...statements,
-    ]);
-  } catch {
-    // Database errors quote the values they were given, which here include the token.
-    throw new Error("Could not save the Azure DevOps connection");
-  }
+      ),
+    ...(connectionChanged ? [db.delete(pullRequests)] : []),
+    ...statements,
+  ]);
   await applyNewerMapping(db, { orgUrl, project }, stateMap);
   return { items, syncedAt };
 }
