@@ -726,7 +726,7 @@ function mockFieldLookups(
   if (url.pathname.startsWith(orgPrefix)) {
     const ref = decodeURIComponent(url.pathname.slice(orgPrefix.length));
     const def = defs[ref];
-    if (!def || def.failOrgLookup) return new Response("boom", { status: 500 });
+    if (!def || def.failOrgLookup) return new Response("not found", { status: 404 });
     return Response.json({
       name: def.name,
       referenceName: ref,
@@ -1167,7 +1167,7 @@ describe("required fields on state change", () => {
     });
   });
 
-  it("handles field definition lookup failures on both refusal path (unsupported) and submit path (adoFetchFailed, no PATCH)", async () => {
+  it("handles field definition lookup failures of unknown fields on both refusal path (unsupported) and submit path (adoFetchFailed, no PATCH)", async () => {
     const task = await connectAndSeed({ 1: item("Lookup fail", { _rev: 4, "System.State": "New" }) });
     const defs: Record<string, StubFieldDef> = {
       "Custom.NoType": { name: "No Type", type: "string", failTypeLookup: true },
@@ -1226,6 +1226,46 @@ describe("required fields on state change", () => {
     expect(submitNoOrg.status).toBe(400);
     expect(await submitNoOrg.json()).toMatchObject({ code: "adoFetchFailed" });
     expect(fetched.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(0);
+  });
+
+  describe.each(["type", "organization"] as const)("when the %s field lookup fails for a moment", (lookupKind) => {
+    it.each([
+      ["a server error", async () => new Response("busy", { status: 503 })],
+      ["too many requests", async () => new Response("slow down", { status: 429 })],
+      ["a timeout", async () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
+    ])("answers adoFetchFailed for %s, and the form appears on the next try", async (_name, failure) => {
+      const task = await connectAndSeed({ 1: item("Busy server", { _rev: 4, "System.State": "New" }) });
+      const defs: Record<string, StubFieldDef> = { "Custom.Estimate": { name: "Estimate", type: "double" } };
+      const failingPath =
+        lookupKind === "type" ? "/workitemtypes/User%20Story/fields/Custom.Estimate" : "/Contoso/_apis/wit/fields/Custom.Estimate";
+      let busy = true;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: URL, init?: RequestInit) => {
+          if (busy && url.pathname.endsWith(failingPath)) return failure();
+          const lookup = mockFieldLookups(url, defs);
+          if (lookup) return lookup;
+          if (init?.method === "PATCH") {
+            return ruleError400([{ fieldReferenceName: "Custom.Estimate", fieldStatusFlags: "required, invalidEmpty" }]);
+          }
+          return url.searchParams.get("fields") === "Custom.Estimate"
+            ? Response.json({ id: 1, rev: 4, fields: {} })
+            : workItemResponse(1, item("Busy server", { _rev: 4, "System.State": "New" }));
+        }),
+      );
+
+      const first = await statePatch(task.id, { state: "Active", expectedState: "New" });
+      expect(first.status).toBe(400);
+      expect(await first.json()).toMatchObject({ code: "adoFetchFailed" });
+
+      busy = false;
+      const second = await statePatch(task.id, { state: "Active", expectedState: "New" });
+      expect(await second.json()).toMatchObject({
+        outcome: "fields_required",
+        fields: [{ referenceName: "Custom.Estimate", kind: "number", problem: "required" }],
+        unsupported: [],
+      });
+    });
   });
 
   it("refuses invalid values, unsupported kinds, System.*, identity, list mismatches, non-integers, bad dates, and non-finite numbers on submit without sending PATCH", async () => {

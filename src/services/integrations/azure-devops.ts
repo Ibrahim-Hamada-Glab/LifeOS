@@ -842,6 +842,16 @@ export function validateSubmittedFieldValue(
   return isoDateToAdoDateTime(value);
 }
 
+/** A definition that Azure DevOps does not know (404) is null. Any other failure is thrown, so the user can try again. */
+async function nullIfNotFound<T>(lookup: Promise<T>): Promise<T | null> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof AzureResponseError && error.httpStatus === 404) return null;
+    throw error;
+  }
+}
+
 /** Looks up both the work item type field metadata and organization field definition in parallel. */
 export async function fetchWorkItemFieldDefinition(
   { orgUrl, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "pat">,
@@ -851,22 +861,21 @@ export async function fetchWorkItemFieldDefinition(
 ): Promise<WorkItemFieldDefinitionRaw> {
   if (!isValidFieldReferenceName(referenceName)) throw fieldInvalid();
   const encodedRef = encodeURIComponent(referenceName);
-  const typeFieldPromise = workItemType
-    ? requestAzure(
-        `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(workItemType)}/fields/${encodedRef}?$expand=all&api-version=${API_VERSION}`,
-        { pat, orgUrl },
-      ).then((raw) => parse(workItemTypeFieldSchema, raw))
-    : Promise.reject(fetchFailed());
-  const orgFieldPromise = requestAzure(`${orgUrl}/_apis/wit/fields/${encodedRef}?api-version=${API_VERSION}`, {
-    pat,
-    orgUrl,
-  }).then((raw) => parse(orgFieldSchema, raw));
-
-  const [typeRes, orgRes] = await Promise.allSettled([typeFieldPromise, orgFieldPromise]);
-  return {
-    typeField: typeRes.status === "fulfilled" ? typeRes.value : null,
-    orgField: orgRes.status === "fulfilled" ? orgRes.value : null,
-  };
+  const typeFieldLookup = workItemType
+    ? nullIfNotFound(
+        requestAzure(
+          `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(workItemType)}/fields/${encodedRef}?$expand=all&api-version=${API_VERSION}`,
+          { pat, orgUrl },
+        ).then((raw) => parse(workItemTypeFieldSchema, raw)),
+      )
+    : null;
+  const orgFieldLookup = nullIfNotFound(
+    requestAzure(`${orgUrl}/_apis/wit/fields/${encodedRef}?api-version=${API_VERSION}`, { pat, orgUrl }).then((raw) =>
+      parse(orgFieldSchema, raw),
+    ),
+  );
+  const [typeField, orgField] = await Promise.all([typeFieldLookup, orgFieldLookup]);
+  return { typeField, orgField };
 }
 
 /** Reads the requested field values and current rev for a single work item. */
