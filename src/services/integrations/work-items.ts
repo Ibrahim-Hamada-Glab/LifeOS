@@ -621,7 +621,7 @@ export async function updateWorkItemState(
       "adoTransitionInvalid",
     );
   } else {
-    // Timeout or connection drop: read once more to see if ADO accepted the change. Never retry PATCH.
+    // No usable answer: read once more to see if ADO accepted the change. Never retry PATCH.
     let reread: WorkItem;
     try {
       reread = await fetchWorkItem(config, workItemId, resolveCtx);

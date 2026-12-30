@@ -772,6 +772,7 @@ export function TasksWorkspace({
           onQuickAdd={handleColumnQuickAdd}
         />
       ) : (
+        // Not clipped, so the state menu can open past the edge. The first and last rows round their own corners.
         <section className="rounded-2xl border border-line bg-surface">
           {filteredTasks.length === 0 ? (
             <div className="p-10 text-center">
@@ -949,11 +950,15 @@ export function TasksWorkspace({
             };
 
             if (!groupedListTasks) {
-              return <ul className="divide-y divide-line">{filteredTasks.map(renderTaskRow)}</ul>;
+              return (
+                <ul className="divide-y divide-line [&>li:first-child]:rounded-t-2xl [&>li:last-child]:rounded-b-2xl">
+                  {filteredTasks.map(renderTaskRow)}
+                </ul>
+              );
             }
 
             return (
-              <div className="divide-y divide-line">
+              <div className="divide-y divide-line [&>div:first-child>div]:rounded-t-2xl [&>div:last-child>ul>li:last-child]:rounded-b-2xl">
                 {groupedListTasks.groups.map((group) => (
                   <div key={group.state}>
                     <div className="flex items-center gap-2 bg-bg/70 px-4 py-2 text-xs font-semibold text-fg">

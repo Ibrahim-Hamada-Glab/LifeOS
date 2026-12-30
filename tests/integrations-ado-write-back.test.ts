@@ -552,6 +552,69 @@ describe("state write-back sequence", () => {
     expect((await listTaskLinks())[task.id]).toMatchObject({ state: "Closed", metadata: { rev: 5 } });
   });
 
+  describe.each([
+    ["a server error", () => new Response("Bad gateway", { status: 502 })],
+    ["an unreadable answer", () => new Response("<html>not JSON</html>", { status: 200 })],
+    ["an answer without the expected fields", () => Response.json({ unexpected: true })],
+    ["an answer over the size limit", () => new Response("x".repeat(2_000_001), { status: 200 })],
+  ])("when the PATCH gets %s", (_name, answer) => {
+    it.each([true, false])("reads the item again and never retries (change saved: %s)", async (saved) => {
+      const task = await connectAndSeed({ 1: item("Task", { _rev: 4 }) });
+      let patches = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: URL, init?: RequestInit) => {
+          if (init?.method === "PATCH") {
+            patches += 1;
+            return answer();
+          }
+          return patches > 0 && saved
+            ? workItemResponse(1, item("Task", { _rev: 5, "System.State": "Closed" }))
+            : workItemResponse(1, item("Task", { _rev: 4, "System.State": "Active" }));
+        }),
+      );
+
+      const res = await statePatch(task.id, { state: "Closed", expectedState: "Active" });
+      expect(patches).toBe(1);
+      if (saved) {
+        expect(res.status).toBe(200);
+        expect((await listTasks())[0]).toMatchObject({ status: "done" });
+        expect((await listTaskLinks())[task.id]).toMatchObject({ state: "Closed", metadata: { rev: 5 } });
+      } else {
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ code: "adoFetchFailed" });
+        expect((await listTasks())[0]).toMatchObject({ status: "in_progress" });
+      }
+    });
+  });
+
+  it("reports adoWrittenLocalFailed when the task was saved but its link was not, and the next sync repairs it", async () => {
+    const task = await connectAndSeed({ 1: item("Task", { _rev: 4 }) });
+    const closed = item("Task", { _rev: 5, "System.State": "Closed" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: URL, init?: RequestInit) =>
+        workItemResponse(1, init?.method === "PATCH" ? closed : item("Task", { _rev: 4, "System.State": "Active" })),
+      ),
+    );
+
+    const db = await getDb();
+    const spy = vi.spyOn(db, "batch").mockRejectedValueOnce(new Error("SQLITE_IOERR"));
+    try {
+      const res = await statePatch(task.id, { state: "Closed", expectedState: "Active" });
+      expect(await res.json()).toMatchObject({ code: "adoWrittenLocalFailed" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await listTasks())[0]).toMatchObject({ status: "done" });
+    expect((await listTaskLinks())[task.id]).toMatchObject({ state: "Active", metadata: { rev: 4 } });
+
+    serveSync([1], { 1: closed });
+    await syncAzureDevOps();
+    expect((await listTasks())[0]).toMatchObject({ status: "done" });
+    expect((await listTaskLinks())[task.id]).toMatchObject({ state: "Closed", metadata: { rev: 5 } });
+  });
+
   it("returns adoWrittenLocalFailed when ADO accepted the write but the local save fails", async () => {
     const task = await connectAndSeed({ 1: item("Task", { _rev: 4 }) });
     vi.stubGlobal(

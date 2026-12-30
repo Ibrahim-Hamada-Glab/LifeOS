@@ -54,13 +54,12 @@ const writeForbidden = () =>
     "adoWriteForbidden",
   );
 
-/** Carries HTTP status or transport failure details inside this module without exposing raw ADO text. */
+/** Carries the HTTP status inside this module without exposing raw ADO text. */
 class AzureResponseError extends InvalidInputError {
   constructor(
     message: string,
     code: ErrorCode,
-    readonly httpStatus?: number,
-    readonly transportFailure = false,
+    readonly httpStatus: number,
   ) {
     super(message, code);
   }
@@ -157,9 +156,7 @@ export async function requestAzure(
     }
     throw fetchFailed();
   } catch (error) {
-    if (error instanceof InvalidInputError) throw error;
-    if (error instanceof SyntaxError) throw fetchFailed();
-    throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", undefined, true);
+    throw error instanceof InvalidInputError ? error : fetchFailed();
   }
 }
 
@@ -531,7 +528,8 @@ export async function fetchWorkItemStateOptions(
 
 export type PatchWorkItemStateResult =
   | { ok: true; item: WorkItem }
-  | { ok: false; reason: "rejected" | "transport" };
+  /** `unconfirmed`: no usable answer arrived, so the change may or may not have been saved. */
+  | { ok: false; reason: "rejected" | "unconfirmed" };
 
 /**
  * Patches only System.State guarded by a /rev test. Never sends bypassRules and refuses every redirect.
@@ -557,16 +555,15 @@ export async function patchWorkItemState(
     });
     return { ok: true, item: toWorkItem(parse(itemSchema, raw), project, { stateMap, knownStates }) };
   } catch (error) {
-    if (error instanceof AzureResponseError) {
-      if (error.httpStatus === 401 || error.httpStatus === 403 || error.httpStatus === 203) {
-        throw writeForbidden();
-      }
-      if (error.httpStatus === 400 || error.httpStatus === 409 || error.httpStatus === 412) {
-        return { ok: false, reason: "rejected" };
-      }
-      if (error.transportFailure) {
-        return { ok: false, reason: "transport" };
-      }
+    // A timeout, a dropped connection, a server error or an unreadable answer does not say whether the change was saved.
+    if (!(error instanceof AzureResponseError) || error.httpStatus >= 500) {
+      return { ok: false, reason: "unconfirmed" };
+    }
+    if (error.httpStatus === 401 || error.httpStatus === 403 || error.httpStatus === 203) {
+      throw writeForbidden();
+    }
+    if (error.httpStatus === 400 || error.httpStatus === 409 || error.httpStatus === 412) {
+      return { ok: false, reason: "rejected" };
     }
     throw error;
   }

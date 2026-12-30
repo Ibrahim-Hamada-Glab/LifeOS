@@ -2,7 +2,7 @@
 
 import { ChevronDown, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShell } from "@/components/shell/shell-context";
 import { errorText } from "@/i18n/error-text";
@@ -17,6 +17,9 @@ export type AdoStatePatchResponse = {
   nextOccurrence?: TaskItem;
   link: TaskLink;
 };
+
+/** Space kept between the menu and the sides of the screen, in pixels. */
+const VIEWPORT_MARGIN = 8;
 
 /**
  * Separate state button and popover picker shown next to the #123 link in the /tasks list
@@ -42,7 +45,6 @@ export function AdoStatePicker({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const loadSeqRef = useRef(0);
-  const mountedRef = useRef(false);
 
   const [open, setOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
@@ -53,12 +55,15 @@ export function AdoStatePicker({
   const [loadedCurrentState, setLoadedCurrentState] = useState<string | null>(null);
   const [transitions, setTransitions] = useState<WorkItemStateOption[] | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  // The button can sit anywhere in a wrapped row, so move the menu back when it would leave the screen.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    const { left, right } = menu.getBoundingClientRect();
+    const maxRight = document.documentElement.clientWidth - VIEWPORT_MARGIN;
+    const shift = left < VIEWPORT_MARGIN ? VIEWPORT_MARGIN - left : Math.min(0, maxRight - right);
+    menu.style.transform = shift ? `translateX(${shift}px)` : "";
+  }, [open]);
 
   // Load valid transitions whenever the picker opens. Aborting in cleanup keeps React Strict Mode from sticking in loading.
   useEffect(() => {
@@ -135,7 +140,7 @@ export function AdoStatePicker({
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
     );
     if (items.length === 0) return;
     event.preventDefault();
@@ -166,21 +171,23 @@ export function AdoStatePicker({
           },
         },
       );
-      if (!mountedRef.current) return;
+      // The row may be gone by now (another view or filter), but the page still needs the result.
       onUpdated(result);
       closeAndFocusButton();
     } catch (cause) {
-      if (!mountedRef.current) return;
       const message = errorText(t, cause, t("adoState.updateError"));
       if (cause instanceof ApiError && (cause.code === "adoStateChanged" || cause.code === "adoWrittenLocalFailed")) {
         notify(message);
         closeAndFocusButton();
         router.refresh();
-      } else {
+      } else if (containerRef.current) {
         setSaveError(message);
+      } else {
+        // The row is gone, so its menu cannot show the error.
+        notify(message);
       }
     } finally {
-      if (mountedRef.current) setSaving(false);
+      setSaving(false);
     }
   }
 
@@ -197,10 +204,13 @@ export function AdoStatePicker({
         aria-controls={open ? menuId : undefined}
         aria-label={t("adoState.buttonAria", { number: link.number, state: displayState })}
         title={t("adoState.buttonAria", { number: link.number, state: displayState })}
-        disabled={saving}
-        onClick={() => setOpen((current) => !current)}
+        // Not `disabled`, which would drop the keyboard focus while saving.
+        aria-disabled={saving}
+        onClick={() => {
+          if (!saving) setOpen((current) => !current);
+        }}
         onKeyDown={handleTriggerKeyDown}
-        className="inline-flex items-center gap-1 rounded-md border border-line bg-bg px-2 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent-fg disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex items-center gap-1 rounded-md border border-line bg-bg px-2 py-0.5 text-xs font-medium text-fg hover:border-accent hover:text-accent-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
       >
         {stateColor && (
           <span
@@ -256,9 +266,9 @@ export function AdoStatePicker({
                   key={option.state}
                   type="button"
                   role="menuitem"
-                  disabled={saving}
+                  aria-disabled={saving}
                   onClick={() => void handleSelect(option.state)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-fg hover:bg-bg focus:bg-bg focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-fg hover:bg-bg focus:bg-bg focus:outline-none aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                 >
                   {option.color && (
                     <span
