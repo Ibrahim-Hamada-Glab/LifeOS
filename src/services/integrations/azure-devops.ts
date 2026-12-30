@@ -10,7 +10,7 @@ import {
   resolveTaskStatus,
   wiqlExcludedStates,
 } from "@/lib/ado-states";
-import { toDateInTimeZone } from "@/lib/date";
+import { dayStartsAt, toDateInTimeZone } from "@/lib/date";
 import { MAX_TITLE } from "@/lib/limits";
 import { InvalidInputError } from "@/services/errors";
 import type { ExternalMetadata, SyncedSnapshot } from "@/services/validation";
@@ -23,6 +23,12 @@ const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2_000_000;
 /** Work item type definitions include form XML and can be much larger than normal responses. */
 const WORK_ITEM_TYPES_MAX_BYTES = 10_000_000;
+/** Cap for reading HTTP 400 rule validation error bodies on state PATCH. */
+const ERROR_BODY_MAX_BYTES = 200_000;
+const MAX_RULE_FIELDS = 10;
+const MAX_ALLOWED_VALUES = 500;
+const MAX_TEXT_FIELD_LENGTH = 255;
+const FIELD_REF_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const MAX_REDIRECTS = 3;
 const STATES_CONCURRENCY = 5;
 /** The most open work items one sync adds. */
@@ -48,11 +54,91 @@ const FIELDS = [
 
 const fetchFailed = () => new InvalidInputError("Could not reach Azure DevOps", "adoFetchFailed");
 const tooLarge = () => new InvalidInputError("The Azure DevOps answer is too large", "adoTooLarge");
+export const fieldInvalid = () =>
+  new InvalidInputError("One or more field values are not valid for Azure DevOps.", "adoFieldInvalid");
 const writeForbidden = () =>
   new InvalidInputError(
     "Azure DevOps refused the state change. Check that the server token has Work Items (Read & Write) permission.",
     "adoWriteForbidden",
   );
+
+export type AdoFieldStatusFlag =
+  | "required"
+  | "hasValues"
+  | "limitedToValues"
+  | "invalidEmpty"
+  | "invalidListValue";
+
+const KNOWN_STATUS_FLAGS = new Map<string, AdoFieldStatusFlag>([
+  ["required", "required"],
+  ["hasvalues", "hasValues"],
+  ["limitedtovalues", "limitedToValues"],
+  ["invalidempty", "invalidEmpty"],
+  ["invalidlistvalue", "invalidListValue"],
+]);
+
+export type AdoRuleValidationField = {
+  referenceName: string;
+  flags: AdoFieldStatusFlag[];
+};
+
+export function isValidFieldReferenceName(value: string): boolean {
+  return FIELD_REF_RE.test(value) && !/^\.+$/.test(value);
+}
+
+function parseFieldStatusFlags(raw: unknown): AdoFieldStatusFlag[] {
+  if (typeof raw !== "string") return [];
+  const found = new Set<AdoFieldStatusFlag>();
+  for (const token of raw.split(",")) {
+    const flag = KNOWN_STATUS_FLAGS.get(token.trim().toLowerCase());
+    if (flag) found.add(flag);
+  }
+  return [...found];
+}
+
+function extractRuleValidationFields(raw: unknown): AdoRuleValidationField[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const customProps = (raw as Record<string, unknown>).customProperties;
+  if (!customProps || typeof customProps !== "object" || Array.isArray(customProps)) return [];
+  const props = customProps as Record<string, unknown>;
+
+  const rawErrors = props.RuleValidationErrors;
+  if (Array.isArray(rawErrors) && rawErrors.length > 0) {
+    const byKey = new Map<string, AdoRuleValidationField>();
+    for (const entry of rawErrors) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const rec = entry as Record<string, unknown>;
+      const rawRef =
+        typeof rec.fieldReferenceName === "string"
+          ? rec.fieldReferenceName
+          : typeof rec.FieldReferenceName === "string"
+            ? rec.FieldReferenceName
+            : null;
+      if (rawRef === null) continue;
+      if (!isValidFieldReferenceName(rawRef)) return [];
+      const key = rawRef.toLowerCase();
+      const flags = parseFieldStatusFlags(rec.fieldStatusFlags ?? rec.FieldStatusFlags);
+      if (key === "system.state") {
+        return [{ referenceName: rawRef, flags }];
+      }
+      const existing = byKey.get(key);
+      if (existing) {
+        for (const flag of flags) {
+          if (!existing.flags.includes(flag)) existing.flags.push(flag);
+        }
+      } else if (byKey.size < MAX_RULE_FIELDS) {
+        byKey.set(key, { referenceName: rawRef, flags });
+      }
+    }
+    return [...byKey.values()];
+  }
+
+  if (typeof props.FieldReferenceName === "string" && props.FieldReferenceName.length > 0) {
+    if (!isValidFieldReferenceName(props.FieldReferenceName)) return [];
+    return [{ referenceName: props.FieldReferenceName, flags: [] }];
+  }
+  return [];
+}
 
 /** Carries the HTTP status inside this module without exposing raw ADO text. */
 class AzureResponseError extends InvalidInputError {
@@ -60,6 +146,7 @@ class AzureResponseError extends InvalidInputError {
     message: string,
     code: ErrorCode,
     readonly httpStatus: number,
+    readonly ruleFields?: AdoRuleValidationField[],
   ) {
     super(message, code);
   }
@@ -76,6 +163,8 @@ type RequestOptions = {
   maxBytes?: number;
   /** Whether to follow redirects within the same organization prefix. Defaults to true. */
   allowRedirects?: boolean;
+  /** When true, reads HTTP 400 JSON up to ERROR_BODY_MAX_BYTES to extract safe rule field references and flags. */
+  readBadRequestRuleFields?: boolean;
 };
 
 /**
@@ -84,7 +173,16 @@ type RequestOptions = {
  */
 export async function requestAzure(
   address: string,
-  { pat, orgUrl, method, contentType, body, maxBytes = MAX_BYTES, allowRedirects = true }: RequestOptions,
+  {
+    pat,
+    orgUrl,
+    method,
+    contentType,
+    body,
+    maxBytes = MAX_BYTES,
+    allowRedirects = true,
+    readBadRequestRuleFields = false,
+  }: RequestOptions,
 ): Promise<unknown> {
   const hasBody = body !== undefined;
   const httpMethod = method ?? (hasBody ? "POST" : "GET");
@@ -149,6 +247,17 @@ export async function requestAzure(
       if (response.status === 404) {
         throw new AzureResponseError("The organization or project was not found", "adoNotFound", 404);
       }
+      if (response.status === 400 && readBadRequestRuleFields) {
+        let ruleFields: AdoRuleValidationField[] = [];
+        try {
+          const text = await readLimited(response, ERROR_BODY_MAX_BYTES, tooLarge);
+          ruleFields = extractRuleValidationFields(JSON.parse(text));
+        } catch {
+          // Unreadable, oversized or timed out 400 body means no field details; the 400 refusal itself stays definite.
+          ruleFields = [];
+        }
+        throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", 400, ruleFields);
+      }
       if (!response.ok) {
         throw new AzureResponseError("Could not reach Azure DevOps", "adoFetchFailed", response.status);
       }
@@ -199,9 +308,29 @@ const PRIORITIES: Record<number, SyncedSnapshot["priority"]> = { 1: "high", 2: "
 
 export { isDoneState };
 
-function dayOf(value: unknown): string | null {
+export function dayOf(value: unknown): string | null {
   const time = typeof value === "string" ? Date.parse(value) : NaN;
   return Number.isFinite(time) ? toDateInTimeZone(new Date(time)) : null;
+}
+
+export function isValidIsoCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1753 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() + 1 === month &&
+    probe.getUTCDate() === day
+  );
+}
+
+/** Converts a validated YYYY-MM-DD date to a UTC ISO timestamp that `dayOf` reads back as the same calendar day. */
+export function isoDateToAdoDateTime(isoDate: string): string {
+  return new Date(dayStartsAt(isoDate)).toISOString();
 }
 
 function isoInstantOf(value: unknown): string | undefined {
@@ -526,21 +655,276 @@ export async function fetchWorkItemStateOptions(
   }
 }
 
+const workItemFieldsSchema = z.object({
+  id: z.number().int().positive(),
+  rev: z.number().int().min(0).optional(),
+  fields: z.record(z.string(), z.unknown()).optional().default({}),
+});
+
+const workItemTypeFieldSchema = z.object({
+  name: z.string().nullable().optional(),
+  allowedValues: z.array(z.unknown()).nullable().optional(),
+});
+
+const orgFieldSchema = z.object({
+  name: z.string().nullable().optional(),
+  type: z.string().nullable().optional(),
+  readOnly: z.boolean().nullable().optional(),
+  isIdentity: z.boolean().nullable().optional(),
+});
+
+export type WorkItemFieldDefinitionRaw = {
+  typeField: z.infer<typeof workItemTypeFieldSchema> | null;
+  orgField: z.infer<typeof orgFieldSchema> | null;
+};
+
+export type AdoRequiredFieldKind = "number" | "text" | "date" | "list";
+
+export type AdoClassifiedField =
+  | {
+      fillable: true;
+      referenceName: string;
+      name: string;
+      kind: AdoRequiredFieldKind;
+      adoType: "double" | "integer" | "string" | "dateTime";
+      allowedValues?: (string | number)[];
+    }
+  | {
+      fillable: false;
+      referenceName: string;
+      name: string;
+    };
+
+function parseAllowedValues(raw: unknown[] | null | undefined): { present: boolean; values?: (string | number)[] } {
+  if (!Array.isArray(raw) || raw.length === 0) return { present: false };
+  if (raw.length > MAX_ALLOWED_VALUES) return { present: true };
+  const values: (string | number)[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      if (entry.trim().length > 0) values.push(entry);
+    } else if (typeof entry === "number" && Number.isFinite(entry)) {
+      values.push(entry);
+    } else {
+      return { present: true };
+    }
+  }
+  return values.length > 0 ? { present: true, values } : { present: true };
+}
+
+/** Classifies a field definition into a fillable input kind or marks it unsupported. */
+export function classifyFieldDefinition(
+  referenceName: string,
+  { typeField, orgField }: WorkItemFieldDefinitionRaw,
+  flags: readonly AdoFieldStatusFlag[] = [],
+): AdoClassifiedField {
+  const name = textOf(typeField?.name).slice(0, 128) || textOf(orgField?.name).slice(0, 128) || referenceName;
+  const unsupported: AdoClassifiedField = { fillable: false, referenceName, name };
+
+  if (referenceName.toLowerCase().startsWith("system.")) return unsupported;
+  if (!typeField || !orgField) return unsupported;
+  if (orgField.readOnly || orgField.isIdentity) return unsupported;
+
+  const rawType = textOf(orgField.type).toLowerCase();
+  const scalarTypeMap: Record<string, "double" | "integer" | "string" | "dateTime"> = {
+    double: "double",
+    integer: "integer",
+    string: "string",
+    datetime: "dateTime",
+  };
+  const picklistTypeMap: Record<string, "double" | "integer" | "string"> = {
+    picklistdouble: "double",
+    picklistinteger: "integer",
+    pickliststring: "string",
+  };
+
+  const scalarType = scalarTypeMap[rawType];
+  const picklistType = picklistTypeMap[rawType];
+  if (!scalarType && !picklistType) return unsupported;
+
+  const allowed = parseAllowedValues(typeField.allowedValues);
+  if (allowed.present) {
+    if (!allowed.values) return unsupported;
+    return {
+      fillable: true,
+      referenceName,
+      name,
+      kind: "list",
+      adoType: scalarType ?? picklistType!,
+      allowedValues: allowed.values,
+    };
+  }
+
+  if (picklistType || flags.includes("limitedToValues")) return unsupported;
+
+  if (scalarType === "double" || scalarType === "integer") {
+    return { fillable: true, referenceName, name, kind: "number", adoType: scalarType };
+  }
+  if (scalarType === "string") {
+    return { fillable: true, referenceName, name, kind: "text", adoType: "string" };
+  }
+  return { fillable: true, referenceName, name, kind: "date", adoType: "dateTime" };
+}
+
+export function findFieldValue(fields: Record<string, unknown>, referenceName: string): unknown {
+  if (referenceName in fields) return fields[referenceName];
+  const lower = referenceName.toLowerCase();
+  for (const [key, value] of Object.entries(fields)) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
+export function isRawFieldValueEmpty(rawValue: unknown): boolean {
+  return rawValue === undefined || rawValue === null || (typeof rawValue === "string" && rawValue.trim() === "");
+}
+
+export function extractCurrentFieldValue(
+  definition: Extract<AdoClassifiedField, { fillable: true }>,
+  rawValue: unknown,
+): string | number | undefined {
+  if (rawValue === undefined || rawValue === null) return undefined;
+  if (definition.kind === "number") {
+    if (typeof rawValue === "number" && Number.isFinite(rawValue)) return rawValue;
+    if (typeof rawValue === "string" && rawValue.trim() !== "") {
+      const parsed = Number(rawValue);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return undefined;
+  }
+  if (definition.kind === "date") {
+    return dayOf(rawValue) ?? undefined;
+  }
+  if (definition.kind === "text") {
+    if (typeof rawValue !== "string") return undefined;
+    const trimmed = rawValue.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, MAX_TEXT_FIELD_LENGTH) : undefined;
+  }
+  if (typeof rawValue === "string") {
+    return rawValue.trim().length > 0 ? rawValue : undefined;
+  }
+  if (typeof rawValue === "number" && Number.isFinite(rawValue)) {
+    return rawValue;
+  }
+  return undefined;
+}
+
+/** Validates a browser-submitted field value against its freshly loaded ADO definition and returns the PATCH value. */
+export function validateSubmittedFieldValue(
+  definition: Extract<AdoClassifiedField, { fillable: true }>,
+  value: string | number,
+): string | number {
+  if (typeof value === "string" && value.trim().length === 0) throw fieldInvalid();
+
+  if (definition.kind === "list") {
+    const allowed = definition.allowedValues ?? [];
+    if (!allowed.includes(value)) throw fieldInvalid();
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw fieldInvalid();
+      if (definition.adoType === "integer" && !Number.isInteger(value)) throw fieldInvalid();
+    }
+    return value;
+  }
+
+  if (definition.kind === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw fieldInvalid();
+    if (definition.adoType === "integer" && !Number.isInteger(value)) throw fieldInvalid();
+    return value;
+  }
+
+  if (definition.kind === "text") {
+    if (typeof value !== "string") throw fieldInvalid();
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || value.length > MAX_TEXT_FIELD_LENGTH) throw fieldInvalid();
+    return trimmed;
+  }
+
+  if (typeof value !== "string" || !isValidIsoCalendarDate(value)) throw fieldInvalid();
+  return isoDateToAdoDateTime(value);
+}
+
+/** A definition that Azure DevOps does not know (404) is null. Any other failure is thrown, so the user can try again. */
+async function nullIfNotFound<T>(lookup: Promise<T>): Promise<T | null> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof AzureResponseError && error.httpStatus === 404) return null;
+    throw error;
+  }
+}
+
+/** Looks up both the work item type field metadata and organization field definition in parallel. */
+export async function fetchWorkItemFieldDefinition(
+  { orgUrl, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "pat">,
+  project: string,
+  workItemType: string | undefined,
+  referenceName: string,
+): Promise<WorkItemFieldDefinitionRaw> {
+  if (!isValidFieldReferenceName(referenceName)) throw fieldInvalid();
+  const encodedRef = encodeURIComponent(referenceName);
+  const typeFieldLookup = workItemType
+    ? nullIfNotFound(
+        requestAzure(
+          `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(workItemType)}/fields/${encodedRef}?$expand=all&api-version=${API_VERSION}`,
+          { pat, orgUrl },
+        ).then((raw) => parse(workItemTypeFieldSchema, raw)),
+      )
+    : null;
+  const orgFieldLookup = nullIfNotFound(
+    requestAzure(`${orgUrl}/_apis/wit/fields/${encodedRef}?api-version=${API_VERSION}`, { pat, orgUrl }).then((raw) =>
+      parse(orgFieldSchema, raw),
+    ),
+  );
+  const [typeField, orgField] = await Promise.all([typeFieldLookup, orgFieldLookup]);
+  return { typeField, orgField };
+}
+
+/** Reads the requested field values and current rev for a single work item. */
+export async function fetchWorkItemFields(
+  { orgUrl, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "pat">,
+  id: number,
+  referenceNames: readonly string[],
+): Promise<{ rev?: number; fields: Record<string, unknown> }> {
+  for (const ref of referenceNames) {
+    if (!isValidFieldReferenceName(ref)) throw fieldInvalid();
+  }
+  const params = new URLSearchParams({
+    fields: referenceNames.join(","),
+    "api-version": API_VERSION,
+  });
+  const raw = await requestAzure(`${orgUrl}/_apis/wit/workitems/${id}?${params}`, { pat, orgUrl });
+  const parsed = parse(workItemFieldsSchema, raw);
+  return { rev: parsed.rev, fields: parsed.fields };
+}
+
+export type WorkItemFieldPatch = {
+  referenceName: string;
+  value: string | number;
+};
+
 export type PatchWorkItemStateResult =
   | { ok: true; item: WorkItem }
+  /** `rejected`: definite refusal (400/409/412). `fieldErrors` holds safe field references/flags from HTTP 400 only. */
+  | { ok: false; reason: "rejected"; fieldErrors: AdoRuleValidationField[] }
   /** `unconfirmed`: no usable answer arrived, so the change may or may not have been saved. */
-  | { ok: false; reason: "rejected" | "unconfirmed" };
+  | { ok: false; reason: "unconfirmed" };
 
 /**
- * Patches only System.State guarded by a /rev test. Never sends bypassRules and refuses every redirect.
+ * Patches optional field values and System.State guarded by a /rev test. Never sends bypassRules and refuses every redirect.
  */
 export async function patchWorkItemState(
   { orgUrl, project, pat }: Pick<AzureDevOpsConfig, "orgUrl" | "project" | "pat">,
   id: number,
   rev: number,
   state: string,
-  { stateMap = EMPTY_ADO_STATE_MAP, knownStates = [] }: Partial<ResolveContext> = {},
+  {
+    stateMap = EMPTY_ADO_STATE_MAP,
+    knownStates = [],
+    fields = [],
+  }: Partial<ResolveContext> & { fields?: readonly WorkItemFieldPatch[] } = {},
 ): Promise<PatchWorkItemStateResult> {
+  for (const field of fields) {
+    if (!isValidFieldReferenceName(field.referenceName)) throw fieldInvalid();
+  }
   try {
     const raw = await requestAzure(`${orgUrl}/_apis/wit/workitems/${id}?api-version=${API_VERSION}`, {
       pat,
@@ -548,8 +932,14 @@ export async function patchWorkItemState(
       method: "PATCH",
       contentType: "application/json-patch+json",
       allowRedirects: false,
+      readBadRequestRuleFields: true,
       body: [
         { op: "test", path: "/rev", value: rev },
+        ...fields.map((field) => ({
+          op: "add",
+          path: `/fields/${field.referenceName}`,
+          value: field.value,
+        })),
         { op: "add", path: "/fields/System.State", value: state },
       ],
     });
@@ -563,7 +953,7 @@ export async function patchWorkItemState(
       throw writeForbidden();
     }
     if (error.httpStatus === 400 || error.httpStatus === 409 || error.httpStatus === 412) {
-      return { ok: false, reason: "rejected" };
+      return { ok: false, reason: "rejected", fieldErrors: error.ruleFields ?? [] };
     }
     throw error;
   }
